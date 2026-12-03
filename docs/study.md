@@ -79,7 +79,7 @@ Configuration languages:
   - meros units, per-unit lineage, `--check`, `--adopt`;
   - a fragment author learns 17 rules (20 before Nickel `include`).
 - Running it on real projects:
-  - A crate that grows into a workspace leaves empty `[lints.*]` parents, which Cargo rejects while `--check` passes.
+  - A crate that grows into a workspace left empty `[lints.*]` parents, which Cargo rejects while `--check` passes. meros now removes a table its removals leave empty unless the table holds a comment.
   - A member selection built from raw glob strings misses members Cargo adds implicitly through path dependencies, and matches excludes written with `./`.
   - Grain carried by fragment syntax drifts on a reformat. meros writes a newly created atomic map as a `[header]` table.
 - meros gained named-member refinement during this work (commit `7cc0840`).
@@ -181,12 +181,11 @@ Partly published, so no new vocabulary is needed: the layering principle (system
 
 1. Should `--check` fail when a user layer shadows a module value (mise, ruff, hk), using `mise config explain`, `ruff --show-settings` or hk's config sources?
 2. Does the record of managed values live inside `gens.lock` or beside it, and what does a sync from a local registry checkout write?
-3. meros: should retracting the last owned value remove the parents the record created (two-phase retire, then create)? Today a member leaving a workspace keeps empty lint tables Cargo rejects.
-4. Is phora's library (`config`, `projection`, `sync`, `lock`) stable enough to depend on, or does phora need a narrow embedding API?
-5. Should `--adopt` write a user's edit to a managed value into `gens.ncl` as an override, so the declaration stays the single source?
-6. Should comments in fragments be carried into targets? That needs comment-carrying declarations in meros.
-7. Line formats (`.gitignore`, `.editorconfig`): whole-file or out of scope. Marker blocks are rejected.
-8. `.golangci.yml` stays a template until a fragment can read the module path from `go.mod`.
+3. Is phora's library (`config`, `projection`, `sync`, `lock`) stable enough to depend on, or does phora need a narrow embedding API?
+4. Should `--adopt` write a user's edit to a managed value into `gens.ncl` as an override, so the declaration stays the single source?
+5. Should comments in fragments be carried into targets? That needs comment-carrying declarations in meros.
+6. Line formats (`.gitignore`, `.editorconfig`): whole-file or out of scope. Marker blocks are rejected.
+7. `.golangci.yml` stays a template until a fragment can read the module path from `go.mod`.
 
 ## Sources
 
@@ -199,4 +198,4 @@ Partly published, so no new vocabulary is needed: the layering principle (system
 - Scaffolding and extends: https://copier.readthedocs.io/en/stable/updating/ ; https://cruft.github.io/cruft/ ; https://nx.dev/docs/features/automate-updating-dependencies ; https://backstage.io/docs/features/software-templates/ ; https://docs.renovatebot.com/config-presets/ ; https://docs.astral.sh/ruff/settings/#extend ; https://www.typescriptlang.org/tsconfig/#extends ; https://augeas.net/docs/lenses.html
 - Layering: https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html ; https://www.kicksecure.com/wiki/Configuration_Files ; https://www.debian.org/doc/debian-policy/ch-files.html
 - Languages: nickel-lang/nickel#747, nickel-lang/nickel#2177; cue-lang/cue#1180, cue-lang/cue#3102; Pkl language reference (`amends`, `import*`)
-- Project: loqui `blueprints/`, `bin/loqui`, `languages/rust/quality.md`, `languages/rust/modules.md`; phora `README.md`; meros `README.md`; the Cargo prototype (`cargo-lints-proto`)
+- Project: loqui `blueprints/`, `bin/loqui`, `languages/rust/quality.md`, `languages/rust/modules.md`; phora `README.md`; meros `README.md`; the prototype in this repository (`src/`, `nickel/`, `demo.sh`)
