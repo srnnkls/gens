@@ -257,9 +257,11 @@ dependencies = [
 name = "gens"
 version = "0.1.0"
 dependencies = [
+ "codespan-reporting",
  "glob",
+ "malachite",
  "meros",
- "nickel-lang",
+ "nickel-lang-core",
  "serde",
  "serde_json",
 ]
@@ -576,23 +578,6 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
-
-[[package]]
-name = "nickel-lang"
-version = "2.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5242161492409bbb82716f52e7af9c7d4ce8423d3b31d648fa818518c4d82295"
-dependencies = [
- "codespan-reporting",
- "indexmap",
- "malachite",
- "nickel-lang-core",
- "nickel-lang-vector",
- "serde",
- "serde_json",
- "serde_yaml",
- "toml",
-]
 
 [[package]]
 name = "nickel-lang-core"

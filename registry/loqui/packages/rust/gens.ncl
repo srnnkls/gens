@@ -13,7 +13,7 @@ let rustfmt = import "rust/rustfmt.ncl" in
     lints = core.mergeable (import "lints.toml"),
     package = { edition = "2024", rust-version = "1.98.1" },
     format = core.mergeable (import "rustfmt.toml"),
-    toolchain = { channel = core.seed "1.100.1", components = ["clippy", "rustfmt"] },
+    toolchain = { channel | core.Seed = "1.100.1", components = ["clippy", "rustfmt"] },
     release = { lto = "thin", codegen-units = 1 },
     deny = core.mergeable (import "deny.toml"),
 

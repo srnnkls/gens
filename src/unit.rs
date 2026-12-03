@@ -1,0 +1,331 @@
+//! The simple types every workflow shares: where a unit lives, and where its value comes from.
+
+use std::cmp::Ordering;
+use std::error::Error;
+use std::fmt;
+use std::path::{Component, Path, PathBuf};
+
+use meros::{Format, Identity, UnitKey};
+use serde::{Deserialize, Serialize};
+
+/// A file inside the project, by its path relative to the root, in a format meros can edit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "PathBuf", into = "PathBuf")]
+pub(crate) struct ProjectFile {
+    path: PathBuf,
+    format: Format,
+}
+
+/// Why a path names no project file.
+#[derive(Debug)]
+pub(crate) enum FileError {
+    Outside(PathBuf),
+    NoFormat(PathBuf),
+}
+
+impl ProjectFile {
+    /// Parses a path relative to the project root.
+    pub(crate) fn parse(path: impl Into<PathBuf>) -> Result<Self, FileError> {
+        let path = path.into();
+        if !path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+        {
+            return Err(FileError::Outside(path));
+        }
+        let format = match path.extension().and_then(|extension| extension.to_str()) {
+            Some("toml") => Format::Toml,
+            Some("json") => Format::Json,
+            Some("yaml" | "yml") => Format::Yaml,
+            _ => return Err(FileError::NoFormat(path)),
+        };
+        Ok(Self { path, format })
+    }
+
+    /// The project file an absolute path below `root` names.
+    pub(crate) fn within(root: &Path, file: &Path) -> Result<Self, FileError> {
+        let relative = file
+            .strip_prefix(root)
+            .map_err(|_| FileError::Outside(file.to_owned()))?;
+        Self::parse(relative)
+    }
+
+    pub(crate) fn format(&self) -> Format {
+        self.format
+    }
+
+    /// The file's absolute path below `root`.
+    pub(crate) fn under(&self, root: &Path) -> PathBuf {
+        root.join(&self.path)
+    }
+}
+
+impl PartialEq for ProjectFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+}
+
+impl Eq for ProjectFile {}
+
+impl PartialOrd for ProjectFile {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ProjectFile {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.path.cmp(&other.path)
+    }
+}
+
+impl TryFrom<PathBuf> for ProjectFile {
+    type Error = FileError;
+
+    fn try_from(path: PathBuf) -> Result<Self, FileError> {
+        Self::parse(path)
+    }
+}
+
+impl From<ProjectFile> for PathBuf {
+    fn from(file: ProjectFile) -> Self {
+        file.path
+    }
+}
+
+impl fmt::Display for ProjectFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.path.display().fmt(f)
+    }
+}
+
+impl fmt::Display for FileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Outside(path) => write!(f, "{}: outside the project", path.display()),
+            Self::NoFormat(path) => write!(f, "{}: no format for this extension", path.display()),
+        }
+    }
+}
+
+impl Error for FileError {}
+
+/// A unit's address in its file, as meros path text: keys, quoted where not bare, then the
+/// selector meros adds for a list element, as in `a.b[="x"]`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub(crate) struct UnitPath(String);
+
+/// An empty unit address.
+#[derive(Debug)]
+pub(crate) struct EmptyUnit;
+
+impl UnitPath {
+    /// The unit at a top-level key.
+    pub(crate) fn top(key: &str) -> Self {
+        let mut text = String::new();
+        push_key(&mut text, key);
+        Self(text)
+    }
+
+    /// The unit at `key` inside this one.
+    pub(crate) fn child(&self, key: &str) -> Self {
+        let mut text = self.0.clone();
+        text.push('.');
+        push_key(&mut text, key);
+        Self(text)
+    }
+
+    /// The unit meros records under `key`.
+    pub(crate) fn recorded(key: &UnitKey) -> Self {
+        Self(key.as_str().to_owned())
+    }
+
+    /// The declared unit an address lies in: the address before its first selector.
+    pub(crate) fn declared(&self) -> Self {
+        Self(self.0[..self.0.find('[').unwrap_or(self.0.len())].to_owned())
+    }
+
+    /// Whether `other` is this unit or lies inside it.
+    pub(crate) fn covers(&self, other: &Self) -> bool {
+        other
+            .0
+            .strip_prefix(&self.0)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.') || rest.starts_with('['))
+    }
+
+    /// Whether two units are the same or one lies inside the other.
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+        self.covers(other) || other.covers(self)
+    }
+
+    pub(crate) fn to_meros(&self) -> Result<meros::Path, meros::PathError> {
+        meros::Path::parse(&self.0)
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn push_key(text: &mut String, key: &str) {
+    let bare = !key.is_empty()
+        && key
+            .chars()
+            .all(|char| char.is_ascii_alphanumeric() || char == '_' || char == '-');
+    if bare {
+        text.push_str(key);
+    } else {
+        text.push_str(&serde_json::Value::String(key.to_owned()).to_string());
+    }
+}
+
+impl TryFrom<String> for UnitPath {
+    type Error = EmptyUnit;
+
+    fn try_from(text: String) -> Result<Self, EmptyUnit> {
+        if text.is_empty() {
+            Err(EmptyUnit)
+        } else {
+            Ok(Self(text))
+        }
+    }
+}
+
+impl From<UnitPath> for String {
+    fn from(unit: UnitPath) -> Self {
+        unit.0
+    }
+}
+
+impl fmt::Display for UnitPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl fmt::Display for EmptyUnit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a unit address is not empty")
+    }
+}
+
+impl Error for EmptyUnit {}
+
+/// How a declared table or list is owned: each member, or each element, on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Container {
+    Members,
+    Set,
+}
+
+impl Container {
+    pub(crate) fn identity(self) -> Identity {
+        match self {
+            Self::Members => Identity::Members,
+            Self::Set => Identity::Set,
+        }
+    }
+}
+
+/// The package part a unit's value comes from, written `package/part`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub(crate) struct Origin {
+    package: String,
+    part: String,
+}
+
+/// Origin text without a `/` between package and part.
+#[derive(Debug)]
+pub(crate) struct MalformedOrigin(String);
+
+impl Origin {
+    pub(crate) fn new(package: &str, part: &str) -> Self {
+        Self {
+            package: package.to_owned(),
+            part: part.to_owned(),
+        }
+    }
+}
+
+impl TryFrom<String> for Origin {
+    type Error = MalformedOrigin;
+
+    fn try_from(text: String) -> Result<Self, MalformedOrigin> {
+        match text.split_once('/') {
+            Some((package, part)) => Ok(Self::new(package, part)),
+            None => Err(MalformedOrigin(text)),
+        }
+    }
+}
+
+impl From<Origin> for String {
+    fn from(origin: Origin) -> Self {
+        origin.to_string()
+    }
+}
+
+impl fmt::Display for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.package, self.part)
+    }
+}
+
+impl fmt::Display for MalformedOrigin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: an origin is written package/part", self.0)
+    }
+}
+
+impl Error for MalformedOrigin {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(text: &str) -> UnitPath {
+        UnitPath(text.to_owned())
+    }
+
+    #[test]
+    fn unit_paths_quote_keys_that_are_not_bare() {
+        let path = UnitPath::top("lint")
+            .child("per-file-ignores")
+            .child("test_*.py");
+        assert_eq!(path.as_str(), r#"lint.per-file-ignores."test_*.py""#);
+    }
+
+    #[test]
+    fn units_overlap_when_equal_or_nested() {
+        assert!(unit("lints").overlaps(&unit("lints")));
+        assert!(unit("lints.workspace").overlaps(&unit("lints")));
+        assert!(unit("lints").overlaps(&unit("lints.workspace")));
+        assert!(!unit("lints").overlaps(&unit("lints_extra")));
+        assert!(!unit("workspace.lints").overlaps(&unit("lints")));
+    }
+
+    #[test]
+    fn a_recorded_element_lies_in_its_declared_list() {
+        assert_eq!(unit(r#"members[="a"]"#).declared(), unit("members"));
+        assert_eq!(unit("lints.rust").declared(), unit("lints.rust"));
+    }
+
+    #[test]
+    fn project_files_stay_inside_the_project_and_have_a_format() {
+        assert!(ProjectFile::parse("crates/a/Cargo.toml").is_ok());
+        assert!(matches!(
+            ProjectFile::parse("../Cargo.toml"),
+            Err(FileError::Outside(_))
+        ));
+        assert!(matches!(
+            ProjectFile::parse("/etc/x.toml"),
+            Err(FileError::Outside(_))
+        ));
+        assert!(matches!(
+            ProjectFile::parse("README.md"),
+            Err(FileError::NoFormat(_))
+        ));
+    }
+}

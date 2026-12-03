@@ -123,6 +123,28 @@ error: error: non mergeable terms
 [1]
 ```
 
+A seeded value is the project's once written: a bump in the file stays.
+
+```scrut
+$ declare_setup '  rust.lints.clippy.todo | force = "warn",
+>   rust.lints.clippy.print_stdout = "deny",' && cp "$project/rust-toolchain.toml" "$PWD/toolchain.keep" && sed -i.bak 's/^channel = .*/channel = "1.100.2"/' "$project/rust-toolchain.toml" && rm "$project/rust-toolchain.toml.bak" && gens_sync && grep '^channel' "$project/rust-toolchain.toml"
+channel = "1.100.2"
+```
+
+```scrut
+$ mv "$PWD/toolchain.keep" "$project/rust-toolchain.toml"
+```
+
+Set in `gens.ncl` instead, the value is kept in sync like every other override.
+
+```scrut
+$ declare_setup '  rust.lints.clippy.todo | force = "warn",
+>   rust.lints.clippy.print_stdout = "deny",
+>   rust.toolchain.channel | force = "1.101.0",' && gens_sync && grep '^channel' "$project/rust-toolchain.toml"
+rust-toolchain.toml#toolchain.channel: replaced ← rust/toolchain
+channel = "1.101.0"
+```
+
 ## Two packages write the same value
 
 The sync is refused, naming both packages.
@@ -137,7 +159,7 @@ $ printf 'let loqui = import "loqui/gens.ncl" in\nloqui.rust & (import "extra/ge
 
 ```scrut
 $ gens_sync --registry "$PWD/extra"
-error: rustfmt.toml#max_width: written by other/width and by rust/format as max_width
+error: rustfmt.toml#max_width: written by rust/format and by other/width as max_width
 [1]
 ```
 
