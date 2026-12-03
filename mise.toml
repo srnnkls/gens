@@ -1,2 +1,9 @@
 [tasks.loqui]
 file = "git::https://github.com/srnnkls/loqui.git//bin/loqui?ref=main"
+
+[tools]
+"github:facebookincubator/scrut" = "0.4.3"
+
+[tasks.test-scrut]
+description = "Run the scrut end-to-end suites against a fresh build"
+run = ["cargo build", "PATH=\"$PWD/target/debug:$PATH\" scrut test tests/scrut"]

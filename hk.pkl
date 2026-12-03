@@ -4,6 +4,12 @@ import ".loqui/hk/rust.pkl"
 
 hooks = gate.standard(
   new Mapping<String, Step> { ...rust.fast },
-  new Mapping<String, Step> { ...rust.heavy },
+  new Mapping<String, Step> {
+    ...rust.heavy
+    ["scrut"] {
+      glob = List("src/**/*.rs", "nickel/**", "registry/**", "tests/scrut/**", "Cargo.lock")
+      check = "mise run test-scrut"
+    }
+  },
   new Mapping<String, Step> { ...rust.fixers }
 )
