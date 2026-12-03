@@ -8,18 +8,34 @@ use meros::Record;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
-use crate::unit::{Container, Origin, ProjectFile, UnitPath};
+use crate::unit::{Container, Lineage, Origin, ProjectFile, Source, UnitPath};
 
 const STATE: &str = ".gens/state.json";
 
-/// What was last written in one file: meros's record, the origin of each unit, and the
-/// containers the units lay in, which meros needs again to retire them.
+/// What was last written in one file: meros's record, the origin of each unit, who set each
+/// unit's value where the registry did not, and the containers the units lay in, which meros needs again to
+/// retire them.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct Written {
     pub(crate) record: Record,
     pub(crate) origins: BTreeMap<UnitPath, Origin>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) sources: BTreeMap<UnitPath, Source>,
     #[serde(default)]
     pub(crate) containers: BTreeMap<UnitPath, Container>,
+}
+
+impl Written {
+    /// Where a written unit, or the list it is an element of, came from.
+    pub(crate) fn lineage(&self, unit: &UnitPath) -> Option<Lineage> {
+        let (unit, origin) = [unit.clone(), unit.declared()]
+            .into_iter()
+            .find_map(|unit| self.origins.get(&unit).map(|origin| (unit, origin)))?;
+        Some(Lineage {
+            origin: origin.clone(),
+            source: self.sources.get(&unit).copied().unwrap_or_default(),
+        })
+    }
 }
 
 /// What was last written, per file.
@@ -40,10 +56,9 @@ impl State {
         self.0.remove(file)
     }
 
-    /// The part that wrote a unit, or the list it is an element of.
-    pub(crate) fn origin(&self, file: &ProjectFile, unit: &UnitPath) -> Option<&Origin> {
-        let origins = &self.0.get(file)?.origins;
-        origins.get(unit).or_else(|| origins.get(&unit.declared()))
+    /// Where a written unit, or the list it is an element of, came from.
+    pub(crate) fn lineage(&self, file: &ProjectFile, unit: &UnitPath) -> Option<Lineage> {
+        self.0.get(file)?.lineage(unit)
     }
 }
 

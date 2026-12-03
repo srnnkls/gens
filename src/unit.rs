@@ -237,6 +237,26 @@ pub(crate) struct Origin {
     part: String,
 }
 
+/// Where a unit's value comes from: the package part declaring it, and who set the value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Lineage {
+    pub(crate) origin: Origin,
+    pub(crate) source: Source,
+}
+
+/// Who set a unit's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Source {
+    /// The registry, as its entry for the package writes the value.
+    #[default]
+    Registry,
+    /// The project's `gens.ncl`, overriding or extending the registry's entry.
+    Project,
+    /// Nobody gens can name: no registry entry provides the package.
+    Unregistered,
+}
+
 /// Origin text without a `/` between package and part.
 #[derive(Debug)]
 pub(crate) struct MalformedOrigin(String);
@@ -270,6 +290,17 @@ impl From<Origin> for String {
 impl fmt::Display for Origin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.package, self.part)
+    }
+}
+
+impl fmt::Display for Lineage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.origin)?;
+        f.write_str(match self.source {
+            Source::Registry => "",
+            Source::Project => ", set in gens.ncl",
+            Source::Unregistered => ", from no registry entry",
+        })
     }
 }
 

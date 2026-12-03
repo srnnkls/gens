@@ -87,14 +87,22 @@ $ mv "$PWD/rustfmt.keep" "$project/rustfmt.toml"
 ```scrut
 $ declare_setup '  rust.lints.clippy.todo | force = "warn",
 >   rust.lints.clippy.print_stdout = "deny",' && gens_sync
-Cargo.toml#lints.clippy.print_stdout: created ← rust/lints
-Cargo.toml#lints.clippy.todo: replaced ← rust/lints
+Cargo.toml#lints.clippy.print_stdout: created ← rust/lints, set in gens.ncl
+Cargo.toml#lints.clippy.todo: replaced ← rust/lints, set in gens.ncl
 ```
 
 ```scrut
 $ grep -E '^(todo|print_stdout)' "$project/Cargo.toml"
 todo = "warn"
 print_stdout = "deny"
+```
+
+`explain` tells the project's values from the registry's.
+
+```scrut
+$ gens_explain 'Cargo.toml#lints.clippy.todo' && gens_explain 'Cargo.toml#lints.clippy.unwrap_used'
+Cargo.toml#lints.clippy.todo ← rust/lints, set in gens.ncl (as written)
+Cargo.toml#lints.clippy.unwrap_used ← rust/lints (as written)
 ```
 
 A plain field that differs from the registry is refused, naming both values.
@@ -141,7 +149,7 @@ Set in `gens.ncl` instead, the value is kept in sync like every other override.
 $ declare_setup '  rust.lints.clippy.todo | force = "warn",
 >   rust.lints.clippy.print_stdout = "deny",
 >   rust.toolchain.channel | force = "1.101.0",' && gens_sync && grep '^channel' "$project/rust-toolchain.toml"
-rust-toolchain.toml#toolchain.channel: replaced ← rust/toolchain
+rust-toolchain.toml#toolchain.channel: replaced ← rust/toolchain, set in gens.ncl
 channel = "1.101.0"
 ```
 
@@ -248,4 +256,18 @@ deny.toml
 gens.ncl
 rust-toolchain.toml
 max_width = 100
+```
+
+## A package from no registry entry
+
+A package the project writes itself has no registry entry to compare with; its lineage says so.
+
+```scrut
+$ loose="$PWD/loose" && mkdir -p "$loose" && printf '[package]\nname = "loose"\nversion = "0.1.0"\n' >"$loose/Cargo.toml" && printf 'let loqui = import "loqui/gens.ncl" in\nloqui.rust & { local = { values.tabs = { "rustfmt.toml" = { hard_tabs = false } } } }\n' >"$loose/gens.ncl"
+```
+
+```scrut
+$ run gens sync "$loose" --registry "$registry" | grep hard_tabs; run gens explain "$loose" 'rustfmt.toml#hard_tabs'
+rustfmt.toml#hard_tabs: created ← local/tabs, from no registry entry
+rustfmt.toml#hard_tabs ← local/tabs, from no registry entry (as written)
 ```

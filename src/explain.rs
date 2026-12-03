@@ -4,6 +4,7 @@
 use std::error::Error;
 use std::fmt;
 use std::path::Path;
+use std::str::FromStr;
 
 use meros::{Force, Outcome, TargetPlan};
 
@@ -11,7 +12,7 @@ use crate::Result;
 use crate::declaration::Declaration;
 use crate::state::{self, State};
 use crate::target;
-use crate::unit::{Origin, ProjectFile, UnitPath};
+use crate::unit::{Lineage, ProjectFile, UnitPath};
 
 /// A unit in a project file, written `FILE#UNIT`.
 #[derive(Debug, Clone)]
@@ -31,7 +32,7 @@ pub(crate) enum Status {
 #[derive(Debug)]
 pub(crate) struct Explanation {
     address: Address,
-    origin: Origin,
+    lineage: Lineage,
     status: Status,
 }
 
@@ -42,8 +43,10 @@ pub(crate) enum Unexplained {
     NotOwned(Address),
 }
 
-impl Address {
-    pub(crate) fn parse(text: &str) -> Result<Self> {
+impl FromStr for Address {
+    type Err = Box<dyn Error + Send + Sync>;
+
+    fn from_str(text: &str) -> std::result::Result<Self, Self::Err> {
         let (file, unit) = text.split_once('#').ok_or("expected FILE#UNIT")?;
         Ok(Self {
             file: ProjectFile::parse(file)?,
@@ -57,7 +60,7 @@ pub(crate) fn explain(root: &Path, address: Address) -> Result<Explanation> {
     let written = state
         .remove(&address.file)
         .ok_or_else(|| Unexplained::NothingWritten(address.file.clone()))?;
-    let Some(origin) = written.origins.get(&address.unit).cloned() else {
+    let Some(lineage) = written.lineage(&address.unit) else {
         return Err(Unexplained::NotOwned(address).into());
     };
     // Retiring the unit in a dry plan tells mine from foreign: meros would remove only a unit
@@ -80,7 +83,7 @@ pub(crate) fn explain(root: &Path, address: Address) -> Result<Explanation> {
     };
     Ok(Explanation {
         address,
-        origin,
+        lineage,
         status,
     })
 }
@@ -104,10 +107,10 @@ impl fmt::Display for Explanation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
             address,
-            origin,
+            lineage,
             status,
         } = self;
-        write!(f, "{address} ← {origin} ({status})")
+        write!(f, "{address} ← {lineage} ({status})")
     }
 }
 

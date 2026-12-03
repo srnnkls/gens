@@ -11,7 +11,7 @@ use crate::declaration::Declaration;
 use crate::registry;
 use crate::state::{self, State, Written};
 use crate::target;
-use crate::unit::{Origin, ProjectFile, UnitPath};
+use crate::unit::{Lineage, ProjectFile, Source, UnitPath};
 
 /// What a sync does with its plan: write it, or only report it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +34,7 @@ pub(crate) struct Change {
     file: ProjectFile,
     unit: UnitPath,
     outcome: Outcome,
-    origin: Option<Origin>,
+    lineage: Option<Lineage>,
 }
 
 /// Where a sync leaves the project.
@@ -84,7 +84,7 @@ fn adopt(root: &Path, targets: &mut [Target], declaration: &Declaration) -> Resu
         let file = ProjectFile::within(root, &target.file)?;
         target.record = meros::adopt(&snapshot, &target.file, |unit, _| {
             declaration
-                .origin(&file, &UnitPath::recorded(unit))
+                .lineage(&file, &UnitPath::recorded(unit))
                 .map(|_| Policy::Enforce)
         })?;
     }
@@ -107,7 +107,7 @@ fn changes(
             }
             let unit = UnitPath::recorded(unit);
             changes.push(Change {
-                origin: origin(&file, &unit, declaration, state).cloned(),
+                lineage: lineage(&file, &unit, declaration, state),
                 file: file.clone(),
                 unit,
                 outcome: outcome.clone(),
@@ -131,19 +131,19 @@ fn verdict(changes: &[Change], action: Action) -> Verdict {
 }
 
 /// Where a unit comes from: the part declaring it now, else the one that wrote it.
-fn origin<'a>(
+fn lineage(
     file: &ProjectFile,
     unit: &UnitPath,
-    declaration: &'a Declaration,
-    state: &'a State,
-) -> Option<&'a Origin> {
+    declaration: &Declaration,
+    state: &State,
+) -> Option<Lineage> {
     declaration
-        .origin(file, unit)
-        .or_else(|| state.origin(file, unit))
+        .lineage(file, unit)
+        .or_else(|| state.lineage(file, unit))
 }
 
 /// The state an applied plan leaves: per file still holding owned units, its record, the
-/// origin of each unit, and the containers they lie in.
+/// lineage of each unit, and the containers they lie in.
 fn written(
     root: &Path,
     applied: Applied,
@@ -157,19 +157,28 @@ fn written(
         .map(|target| {
             let file = ProjectFile::within(root, &target.file)?;
             let containers = target::containers(declaration.file(&file), before.get(&file));
-            let origins = target
+            let lineages: Vec<(UnitPath, Lineage)> = target
                 .record
                 .entries
                 .keys()
                 .map(UnitPath::recorded)
                 .filter_map(|unit| {
-                    let origin = origin(&file, &unit, declaration, before)?.clone();
-                    Some((unit, origin))
+                    let lineage = lineage(&file, &unit, declaration, before)?;
+                    Some((unit, lineage))
                 })
+                .collect();
+            let sources = lineages
+                .iter()
+                .filter(|(_, lineage)| lineage.source != Source::Registry)
+                .map(|(unit, lineage)| (unit.clone(), lineage.source))
                 .collect();
             let written = Written {
                 record: target.record,
-                origins,
+                origins: lineages
+                    .into_iter()
+                    .map(|(unit, lineage)| (unit, lineage.origin))
+                    .collect(),
+                sources,
                 containers,
             };
             Ok((file, written))
@@ -180,9 +189,9 @@ fn written(
 impl fmt::Display for Change {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let origin = self
-            .origin
+            .lineage
             .as_ref()
-            .map_or_else(|| "unknown".to_owned(), Origin::to_string);
+            .map_or_else(|| "unknown".to_owned(), Lineage::to_string);
         write!(
             f,
             "{}#{}: {} ← {origin}",

@@ -48,11 +48,12 @@ pub(crate) fn parts(root: &Path, registries: &[PathBuf]) -> Result<Vec<PartDecla
         .into_values()
         .flat_map(|package| package.parts)
         .map(|mut part| {
-            if let Some(proposal) = proposed
+            match proposed
                 .iter()
                 .find(|proposal| proposal.origin == part.origin)
             {
-                part.enforce_overrides(proposal);
+                Some(proposal) => part.note_project_values(proposal),
+                None => part.note_unregistered(),
             }
             part
         })

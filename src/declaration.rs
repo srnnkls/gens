@@ -7,13 +7,15 @@ use std::fmt;
 
 use meros::{Declared, Policy};
 
-use crate::unit::{Container, Origin, ProjectFile, UnitPath};
+use crate::unit::{Container, Lineage, Origin, ProjectFile, Source, UnitPath};
 
-/// What one package part declares for one file: its units, and the containers they lie in.
+/// What one package part declares for one file: its units, the containers they lie in, and who
+/// set each unit's value where the registry did not.
 #[derive(Debug, Default)]
 pub(crate) struct FileDeclaration {
     pub(crate) units: BTreeMap<UnitPath, Declared>,
     pub(crate) containers: BTreeMap<UnitPath, Container>,
+    pub(crate) sources: BTreeMap<UnitPath, Source>,
 }
 
 /// What one package part declares, per file.
@@ -24,19 +26,28 @@ pub(crate) struct PartDeclaration {
 }
 
 impl PartDeclaration {
-    /// Keeps in sync every seeded unit whose value the project changed: one the part, as its
-    /// registry writes it, proposes with another value.
-    pub(crate) fn enforce_overrides(&mut self, proposed: &Self) {
+    /// Notes every unit as set by nobody gens can name: no registry entry provides the part.
+    pub(crate) fn note_unregistered(&mut self) {
+        for declaration in self.files.values_mut() {
+            let units = declaration.units.keys().cloned();
+            declaration
+                .sources
+                .extend(units.map(|unit| (unit, Source::Unregistered)));
+        }
+    }
+
+    /// Notes every unit whose value the project set: one the part, as its registry writes it,
+    /// proposes with another value or not at all. A seeded unit the project set is kept in sync.
+    pub(crate) fn note_project_values(&mut self, proposed: &Self) {
         for (file, declaration) in &mut self.files {
-            let Some(proposed) = proposed.files.get(file) else {
-                continue;
-            };
+            let proposed = proposed.files.get(file);
             for (unit, declared) in &mut declaration.units {
-                let overridden = proposed
-                    .units
-                    .get(unit)
-                    .is_some_and(|proposed| proposed.value != declared.value);
-                if declared.policy == Policy::CreateOnly && overridden {
+                let proposed = proposed.and_then(|proposed| proposed.units.get(unit));
+                if proposed.is_some_and(|proposed| proposed.value == declared.value) {
+                    continue;
+                }
+                declaration.sources.insert(unit.clone(), Source::Project);
+                if declared.policy == Policy::CreateOnly {
                     declared.policy = Policy::Enforce;
                 }
             }
@@ -44,11 +55,12 @@ impl PartDeclaration {
     }
 }
 
-/// A declared unit and the part declaring it.
+/// A declared unit, the part declaring it, and who set its value.
 #[derive(Debug)]
 pub(crate) struct Claim {
     pub(crate) declared: Declared,
     pub(crate) origin: Origin,
+    pub(crate) source: Source,
 }
 
 /// What all parts declare for one file.
@@ -91,8 +103,12 @@ impl Declaration {
                             owner: claim.origin.clone(),
                         }));
                     }
-                    let origin = part.origin.clone();
-                    claimed.units.insert(unit, Claim { declared, origin });
+                    let claim = Claim {
+                        declared,
+                        origin: part.origin.clone(),
+                        source: declaration.sources.get(&unit).copied().unwrap_or_default(),
+                    };
+                    claimed.units.insert(unit, claim);
                 }
                 claimed.containers.extend(declaration.containers);
             }
@@ -108,13 +124,16 @@ impl Declaration {
         self.0.keys()
     }
 
-    /// The part declaring a unit, or the list it is an element of.
-    pub(crate) fn origin(&self, file: &ProjectFile, unit: &UnitPath) -> Option<&Origin> {
+    /// Where a unit, or the list it is an element of, comes from.
+    pub(crate) fn lineage(&self, file: &ProjectFile, unit: &UnitPath) -> Option<Lineage> {
         let units = &self.0.get(file)?.units;
         units
             .get(unit)
             .or_else(|| units.get(&unit.declared()))
-            .map(|claim| &claim.origin)
+            .map(|claim| Lineage {
+                origin: claim.origin.clone(),
+                source: claim.source,
+            })
     }
 }
 
@@ -155,7 +174,7 @@ mod tests {
             .collect::<Result<_, Box<dyn Error>>>()?;
         let declaration = FileDeclaration {
             units,
-            containers: BTreeMap::new(),
+            ..FileDeclaration::default()
         };
         Ok(PartDeclaration {
             origin: Origin::new(package, "part"),
@@ -181,8 +200,11 @@ mod tests {
         let parts = vec![part("a", &["lints"])?, part("b", &["profile"])?];
         let declaration = Declaration::combine(parts)?;
         let file = ProjectFile::parse("Cargo.toml")?;
-        let origin = declaration.origin(&file, &UnitPath::top("profile"));
-        assert_eq!(origin, Some(&Origin::new("b", "part")));
+        let lineage = declaration.lineage(&file, &UnitPath::top("profile"));
+        assert_eq!(
+            lineage.map(|lineage| lineage.origin),
+            Some(Origin::new("b", "part"))
+        );
         Ok(())
     }
 }
