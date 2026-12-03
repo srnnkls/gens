@@ -11,7 +11,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use meros::{Force, Format, Identity, Outcome, Plan, Policy, Record, Schema, Target, Value};
+use meros::{
+    Cause, Force, Format, Identity, Outcome, Plan, Policy, Record, Schema, Target, Value,
+    ValueCause,
+};
 use serde::{Deserialize, Serialize};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -501,12 +504,43 @@ fn report(root: &Path, plan: &Plan, origins: &Origins, state: &State) {
             if *outcome != Outcome::Unchanged {
                 let origin = origin(file, unit.as_str(), origins, state);
                 println!(
-                    "{}#{}: {outcome:?} ← {origin}",
+                    "{}#{}: {} ← {origin}",
                     file.display(),
-                    unit.as_str()
+                    unit.as_str(),
+                    described(outcome)
                 );
             }
         }
+    }
+}
+
+fn described(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Unchanged => "unchanged".to_owned(),
+        Outcome::Created => "created".to_owned(),
+        Outcome::Replaced => "replaced".to_owned(),
+        Outcome::Removed => "removed".to_owned(),
+        Outcome::Released => "released".to_owned(),
+        Outcome::Forced(cause) => format!("forced, {}", value_cause(*cause)),
+        Outcome::Conflict(conflict) => format!("conflict, {}", cause(conflict.cause)),
+    }
+}
+
+fn cause(cause: Cause) -> &'static str {
+    match cause {
+        Cause::Value(cause) => value_cause(cause),
+        Cause::Duplicate => "several entries share its key",
+        Cause::ScalarParent => "a parent is not a table",
+        Cause::WrongContainerKind => "its container is the wrong kind",
+        Cause::Unhashable => "the current value has no canonical form",
+    }
+}
+
+fn value_cause(cause: ValueCause) -> &'static str {
+    match cause {
+        ValueCause::ForeignEdit => "edited since written",
+        ValueCause::ForeignDeletion => "deleted since written",
+        ValueCause::InnerComment => "holds a comment",
     }
 }
 
@@ -574,7 +608,7 @@ fn explain(root: &Path, address: &str) -> Result<ExitCode> {
     let status = if as_written {
         "as written"
     } else {
-        "changed since written"
+        "edited since written"
     };
     println!("{address} ← {origin} ({status})");
     Ok(ExitCode::SUCCESS)

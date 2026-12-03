@@ -27,10 +27,10 @@ $ cat >"$project/Cargo.toml" <<'TOML'
 
 ```scrut
 $ declare_setup "" && gens_sync | outcomes
-  23 Cargo.toml Created
-  10 deny.toml Created
-   3 rust-toolchain.toml Created
-   4 rustfmt.toml Created
+  23 Cargo.toml created
+  10 deny.toml created
+   3 rust-toolchain.toml created
+   4 rustfmt.toml created
 ```
 
 ```scrut
@@ -67,12 +67,12 @@ $ cp "$project/rustfmt.toml" "$PWD/rustfmt.keep" && sed -i.bak 's/^max_width = 1
 
 ```scrut
 $ gens_explain 'rustfmt.toml#max_width'
-rustfmt.toml#max_width ← rust/format (changed since written)
+rustfmt.toml#max_width ← rust/format (edited since written)
 ```
 
 ```scrut
 $ gens_sync
-rustfmt.toml#max_width: Conflict(Conflict { unit: UnitKey("max_width"), cause: Value(ForeignEdit) }) ← rust/format
+rustfmt.toml#max_width: conflict, edited since written ← rust/format
 [1]
 ```
 
@@ -87,8 +87,8 @@ $ mv "$PWD/rustfmt.keep" "$project/rustfmt.toml"
 ```scrut
 $ declare_setup '  rust.lints.clippy.todo | force = "warn",
 >   rust.lints.clippy.print_stdout = "deny",' && gens_sync
-Cargo.toml#lints.clippy.print_stdout: Created ← rust/lints
-Cargo.toml#lints.clippy.todo: Replaced ← rust/lints
+Cargo.toml#lints.clippy.print_stdout: created ← rust/lints
+Cargo.toml#lints.clippy.todo: replaced ← rust/lints
 ```
 
 ```scrut
@@ -152,11 +152,11 @@ $ declare_setup '  rust.lints.clippy.todo | force = "warn",
 
 ```scrut
 $ gens_sync | outcomes
-  24 Cargo.toml Created
-  20 Cargo.toml Removed
-   2 Cargo.toml Replaced
-   3 crates/alpha/Cargo.toml Created
-   3 crates/beta/Cargo.toml Created
+  24 Cargo.toml created
+  20 Cargo.toml removed
+   2 Cargo.toml replaced
+   3 crates/alpha/Cargo.toml created
+   3 crates/beta/Cargo.toml created
 ```
 
 ```scrut
@@ -173,12 +173,12 @@ With `rust.options.lints = 'package`, each member holds the table and the root k
 
 ```scrut
 $ declare_setup "  rust.options.lints = 'package," && gens_sync | outcomes
-  19 Cargo.toml Created
-  21 Cargo.toml Removed
-  19 crates/alpha/Cargo.toml Created
-   1 crates/alpha/Cargo.toml Removed
-  19 crates/beta/Cargo.toml Created
-   1 crates/beta/Cargo.toml Removed
+  19 Cargo.toml created
+  21 Cargo.toml removed
+  19 crates/alpha/Cargo.toml created
+   1 crates/alpha/Cargo.toml removed
+  19 crates/beta/Cargo.toml created
+   1 crates/beta/Cargo.toml removed
 ```
 
 ```scrut
@@ -203,9 +203,9 @@ $ declare_setup "" && gens_sync >/dev/null && sed -i.bak 's|^members = \["crates
 
 ```scrut
 $ gens_sync && cat "$project/crates/beta/Cargo.toml"
-crates/beta/Cargo.toml#lints.workspace: Removed ← rust/lints
-crates/beta/Cargo.toml#package.edition: Removed ← rust/package
-crates/beta/Cargo.toml#package.rust-version: Removed ← rust/package
+crates/beta/Cargo.toml#lints.workspace: removed ← rust/lints
+crates/beta/Cargo.toml#package.edition: removed ← rust/package
+crates/beta/Cargo.toml#package.rust-version: removed ← rust/package
 [package]
 name = "beta"
 version = "0.1.0"
