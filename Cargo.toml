@@ -45,5 +45,5 @@ expect_used = "warn"
 # shortcut: until nickel-lang/nickel#2736 (TOML imports panic on merge, nickel#2653), #2738
 # (package imports from files a package imports by path) and template imports
 # (`import "…" as 'Template`, branch feat/template-import) are released.
-nickel-lang-core = { git = "https://github.com/srnnkls/nickel", rev = "cd0bdadb561b13fdeb95ad75e50285bea484c37d" }
-nickel-lang-parser = { git = "https://github.com/srnnkls/nickel", rev = "cd0bdadb561b13fdeb95ad75e50285bea484c37d" }
+nickel-lang-core = { git = "https://github.com/srnnkls/nickel", rev = "370baa318015bd46e2333d1e86ac4099bc52b99f" }
+nickel-lang-parser = { git = "https://github.com/srnnkls/nickel", rev = "370baa318015bd46e2333d1e86ac4099bc52b99f" }
