@@ -1,4 +1,4 @@
-//! The explain workflow: which part a written unit comes from, and whether the file still
+//! The explain workflow: which output a written unit comes from, and whether the file still
 //! holds what was written.
 
 use std::error::Error;
@@ -28,7 +28,7 @@ pub(crate) enum Status {
     EditedSinceWritten,
 }
 
-/// The part a written unit comes from, and the unit's status.
+/// The output a written unit comes from, and the unit's status.
 #[derive(Debug)]
 pub(crate) struct Explanation {
     address: Address,

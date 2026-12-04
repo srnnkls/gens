@@ -16,10 +16,10 @@ setup in `gens.ncl`, a Nickel file that merges packages from a registry and cust
 
 The files stay the user's. gens edits them in place through
 [meros](https://github.com/srnnkls/meros) and leaves alone every key and comment it did not
-write; what it did write goes into a record, `.gens/state.json`, committed with the files. A
+write; what it did write goes into a record, `.gens/state.ncl`, committed with the files. A
 managed value the user has since changed comes back as a conflict and is never overwritten.
-Values a package drops get removed. Ask about any value and gens names the package part that set
-it, or the override in `gens.ncl`.
+Values a package drops get removed. Ask about any value and gens names where it is defined, the
+path a project overrides it at, and whether `gens.ncl` set it.
 
 Reach for it when several projects follow one set of conventions and each still needs its own
 exceptions — the case where copied config drifts and regenerated config eats local edits.
@@ -36,41 +36,58 @@ cargo install --path .
 
 ## Getting started
 
-A registry is a directory of named registries; this repository ships one, `registry/loqui`, with
-a `rust` package. Point a project at it with a `gens.ncl`:
+A registry is a repository of packages; this repository ships one, `registry/loqui`, with a
+`rust` package. A project's `gens.ncl` declares the registries it uses under `registries`, then
+imports each by name:
 
 ```nickel
-let loqui = import "loqui/gens.ncl" in
-loqui.rust & {
-  rust.lints.clippy.todo | force = "warn",
-}
+let loqui = import loqui in
+{ registries.loqui.git = "https://github.com/srnnkls/loqui" }
+& loqui.rust
+& { rust.lints.clippy.todo | force = "warn" }
 ```
 
-Then sync, passing the registry directory:
+`registries` is read before anything is imported, so it holds literal data: `git` with one of
+`branch`, `tag` or `rev` and optionally the `dir` inside the repository, or a `path` relative to
+the project. Sync:
 
 ```console
-$ gens sync . --registry ~/src/gens/registry
-Cargo.toml#lints.clippy.allow_attributes: created ← rust/lints
-Cargo.toml#lints.clippy.dbg_macro: created ← rust/lints
+$ gens sync .
+Cargo.toml#lints.clippy.allow_attributes: created ← rust.lints.clippy.allow_attributes @ loqui 2d4fa52
+Cargo.toml#lints.clippy.dbg_macro: created ← rust.lints.clippy.dbg_macro @ loqui 2d4fa52
 …
-Cargo.toml#lints.clippy.todo: created ← rust/lints, set in gens.ncl
+Cargo.toml#lints.clippy.todo: created ← rust.lints.clippy.todo @ loqui 2d4fa52, set in gens.ncl
 …
 ```
 
-Each line is one value, addressed as `FILE#UNIT`, with what happened to it and where it came
+A git registry is pinned to a commit in `gens.lock`, committed with the project, and fetched
+into a store every project shares: one read-only directory per commit under
+`$XDG_CACHE_HOME/gens/sources`. A sync keeps every pin that still matches `gens.ncl`;
+`gens update . [NAME…]` moves pins to their revisions' current commits. gens fetches through
+[phora](https://github.com/srnnkls/phora)'s git mirrors, shared with a system phora.
+`--registry NAME=DIR` stands in a local directory for a registry, for one run, without
+fetching it or touching its pin.
+
+gens's core library is a registry too: `import core` finds the `core` directory of the gens
+repository at the running gens's tag, pinned in `gens.lock` like any other. Declaring a registry
+`core` in `gens.ncl` replaces it; `GENS_CORE_GIT` names another repository to fetch it from, as
+a mirror or a local clone.
+
+Each line is one value, addressed as `FILE#UNIT`, with what happened to it and where it is
+defined: the path in the package a project overrides it at, and the registry and commit it came
 from. `--check` makes the same comparison without writing and exits 1 if anything would change,
-which is the form for CI. `explain` reads the record:
+which is the form for CI; it also needs every git registry pinned. `explain` reads the record:
 
 ```console
 $ gens explain . 'Cargo.toml#lints.clippy.todo'
-Cargo.toml#lints.clippy.todo ← rust/lints, set in gens.ncl (as written)
+Cargo.toml#lints.clippy.todo ← rust.lints.clippy.todo @ loqui 2d4fa52, set in gens.ncl (as written)
 ```
 
 Edit a managed value by hand and the next sync stops on it:
 
 ```console
-$ gens sync . --registry ~/src/gens/registry
-rustfmt.toml#max_width: conflict, edited since written ← rust/format
+$ gens sync .
+rustfmt.toml#max_width: conflict, edited since written ← rust.format.max_width @ loqui 2d4fa52
 ```
 
 Resolve it by restoring the value, or by moving the change into `gens.ncl`. `--adopt` takes
@@ -84,8 +101,8 @@ A package keeps its data under its own name, so `gens.ncl` customizes it at the 
 - a plain field adds a value: `rust.lints.clippy.print_stdout = "deny"`;
 - `| force` replaces one: `rust.lints.clippy.todo | force = "warn"`;
 - a plain field that differs from the package's value fails, naming both lines;
-- options switch whole layouts: `rust.options.lints = 'package` puts the lint table in every
-  member's `[lints]` instead of `[workspace.lints]`.
+- a kind's options switch whole layouts: `kinds.cargo.lints = 'package` puts the lint table in
+  every member's `[lints]` instead of `[workspace.lints]`.
 
 A value marked `core.Seed` in the package, like the toolchain channel, is written once and then
 belongs to the project, so a bump in `rust-toolchain.toml` stays. Overriding it in `gens.ncl`
@@ -95,11 +112,33 @@ Two packages writing the same value is an error, and the sync names both.
 
 ## Writing packages
 
-A registry's `gens.ncl` names its packages; each package's `gens.ncl` declares its data,
-the project files it reads (`inputs`) and the `values` it places into them. Plain data stays in
-its own format — the rust package imports `lints.toml`, `rustfmt.toml` and `deny.toml` as they
-are. The standard library in [`nickel/std`](nickel/std) selects Cargo members and places
-values; [`nickel/README.md`](nickel/README.md) covers it and the naming rules packages follow.
+A directory with a `main.ncl` is a registry. Its `main.ncl` names the entries a project merges,
+each a record of packages, and a `manifest.ncl` next to it, when present, declares what the
+registry needs, in literal data like `gens.ncl`'s `registries`:
+
+```nickel
+{ gens = "0.1", registries.base = { git = "https://github.com/srnnkls/base", tag = "v2" } }
+```
+
+`gens` is the oldest gens the registry works with; an older one refuses it. `registries` are the
+registry's own, imported under its own names: `import base` in the registry finds them, `import
+base` in the project does not. A `path` there is relative to the registry and stays in its
+checkout. Every registry imports `core` without declaring it. The project's `gens.lock` pins every
+registry, its own and those registries import; a registry `gens.ncl` declares serves every
+registry importing the same repository and directory, and two registries asking for one at
+different revisions conflict.
+
+Each package's `main.ncl` declares its data and its `outputs`: per file, what goes into it, written
+as for a single crate with default file names, mostly references to the data
+(`"Cargo.toml" = { lints = rust.lints }`). gens reads those references as written, so lineage
+names `rust.lints.clippy.todo`, not just the file. Plain data stays in its own format — the rust
+package imports `lints.toml`, `rustfmt.toml` and `deny.toml` as they are.
+
+Where a file's place depends on the project, a kind in [`core/kinds`](core/kinds) owns it and
+places what every package writes there by facts gens reads: in a Cargo workspace, `[lints]` and
+`[package]` move into the root's `[workspace]` and every member inherits them; a project using
+`.rustfmt.toml` keeps that name. [`core/README.md`](core/README.md) covers the library and
+the naming rules packages follow.
 
 ## Development
 

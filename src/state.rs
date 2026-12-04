@@ -1,24 +1,28 @@
-//! What gens last wrote, kept between runs in `.gens/state.json`.
+//! What gens last wrote, kept between runs in `.gens/state.ncl`.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
 use meros::Record;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
-use crate::unit::{Container, Lineage, Origin, ProjectFile, Source, UnitPath};
+use crate::data;
+use crate::unit::{Container, Lineage, Origin, ProjectFile, Provenance, Source, UnitPath};
 
-const STATE: &str = ".gens/state.json";
+const STATE: &str = ".gens/state.ncl";
+const HEADER: &str =
+    "Written by gens sync: what it wrote into each file, and where each value came from.";
 
-/// What was last written in one file: meros's record, the origin of each unit, who set each
-/// unit's value where the registry did not, and the containers the units lay in, which meros needs again to
-/// retire them.
+/// What was last written in one file: meros's record, the origin of each unit, the registry
+/// each package came from, who set each unit's value where the registry did not, and the
+/// containers the units lay in, which meros needs again to retire them.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct Written {
     pub(crate) record: Record,
     pub(crate) origins: BTreeMap<UnitPath, Origin>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) registries: BTreeMap<String, Provenance>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) sources: BTreeMap<UnitPath, Source>,
     #[serde(default)]
@@ -33,6 +37,7 @@ impl Written {
             .find_map(|unit| self.origins.get(&unit).map(|origin| (unit, origin)))?;
         Some(Lineage {
             origin: origin.clone(),
+            registry: self.registries.get(origin.package()).cloned(),
             source: self.sources.get(&unit).copied().unwrap_or_default(),
         })
     }
@@ -69,16 +74,9 @@ impl FromIterator<(ProjectFile, Written)> for State {
 }
 
 pub(crate) fn load(root: &Path) -> Result<State> {
-    match fs::read(root.join(STATE)) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
-        Err(error) => Err(error.into()),
-    }
+    Ok(data::read(&root.join(STATE))?.unwrap_or_default())
 }
 
 pub(crate) fn save(root: &Path, state: &State) -> Result<()> {
-    let path = root.join(STATE);
-    fs::create_dir_all(path.parent().ok_or("state path has a parent")?)?;
-    fs::write(path, serde_json::to_vec_pretty(state)?)?;
-    Ok(())
+    data::write(&root.join(STATE), HEADER, state)
 }

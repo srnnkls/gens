@@ -229,19 +229,31 @@ impl Container {
     }
 }
 
-/// The package part a unit's value comes from, written `package/part`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Where a unit's value is defined: the package declaring it, and the Nickel path a project
+/// overrides it at, such as `rust.lints.clippy.todo`. Stored as `package/path`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub(crate) struct Origin {
     package: String,
-    part: String,
+    path: String,
 }
 
-/// Where a unit's value comes from: the package part declaring it, and who set the value.
+/// Where a unit's value comes from: where it is defined, the registry providing its package, and
+/// who set the value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Lineage {
     pub(crate) origin: Origin,
+    pub(crate) registry: Option<Provenance>,
     pub(crate) source: Source,
+}
+
+/// The registry a package comes from, and the commit it was pinned to; a registry read
+/// from a directory has none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Provenance {
+    pub(crate) registry: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) commit: Option<String>,
 }
 
 /// Who set a unit's value.
@@ -257,17 +269,34 @@ pub(crate) enum Source {
     Unregistered,
 }
 
-/// Origin text without a `/` between package and part.
+/// Origin text without a `/` between package and path.
 #[derive(Debug)]
 pub(crate) struct MalformedOrigin(String);
 
 impl Origin {
-    pub(crate) fn new(package: &str, part: &str) -> Self {
+    pub(crate) fn new(package: &str, path: &str) -> Self {
         Self {
             package: package.to_owned(),
-            part: part.to_owned(),
+            path: path.to_owned(),
         }
     }
+
+    pub(crate) fn package(&self) -> &str {
+        &self.package
+    }
+
+    /// The origin of a value inside this one, `inner` its path there.
+    pub(crate) fn within(&self, inner: Option<&str>) -> Self {
+        match inner {
+            Some(inner) => Self::new(&self.package, &format!("{}.{inner}", self.path)),
+            None => self.clone(),
+        }
+    }
+}
+
+/// A commit's abbreviated hash.
+pub(crate) fn short(commit: &str) -> &str {
+    commit.get(..7).unwrap_or(commit)
 }
 
 impl TryFrom<String> for Origin {
@@ -275,7 +304,7 @@ impl TryFrom<String> for Origin {
 
     fn try_from(text: String) -> Result<Self, MalformedOrigin> {
         match text.split_once('/') {
-            Some((package, part)) => Ok(Self::new(package, part)),
+            Some((package, path)) => Ok(Self::new(package, path)),
             None => Err(MalformedOrigin(text)),
         }
     }
@@ -283,19 +312,22 @@ impl TryFrom<String> for Origin {
 
 impl From<Origin> for String {
     fn from(origin: Origin) -> Self {
-        origin.to_string()
+        format!("{}/{}", origin.package, origin.path)
     }
 }
 
 impl fmt::Display for Origin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.package, self.part)
+        f.write_str(&self.path)
     }
 }
 
 impl fmt::Display for Lineage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.origin)?;
+        if let Some(registry) = &self.registry {
+            write!(f, " @ {registry}")?;
+        }
         f.write_str(match self.source {
             Source::Registry => "",
             Source::Project => ", set in gens.ncl",
@@ -304,9 +336,19 @@ impl fmt::Display for Lineage {
     }
 }
 
+impl fmt::Display for Provenance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.registry)?;
+        match &self.commit {
+            Some(commit) => write!(f, " {}", short(commit)),
+            None => Ok(()),
+        }
+    }
+}
+
 impl fmt::Display for MalformedOrigin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: an origin is written package/part", self.0)
+        write!(f, "{}: an origin is written package/path", self.0)
     }
 }
 

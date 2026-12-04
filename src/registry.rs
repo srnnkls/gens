@@ -1,32 +1,47 @@
-//! Evaluates the project's `gens.ncl` with Nickel and reads what each package part declares.
+//! Evaluates the project's `gens.ncl` with Nickel and reads what each package output declares.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use malachite::base::num::conversion::traits::RoundingFrom;
-use malachite::base::rounding_modes::RoundingMode;
 use meros::{Declared, Policy, Value};
+use nickel_lang_core::ast::record::FieldPathElem;
+use nickel_lang_core::ast::{Ast, Node};
 use nickel_lang_core::eval::value::NickelValue;
+use nickel_lang_core::identifier::Ident;
+use nickel_lang_core::position::TermPos;
+use nickel_lang_core::pretty::ident_quoted;
 use nickel_lang_core::term::record::Field;
 
 use crate::Result;
-use crate::declaration::{FileDeclaration, PartDeclaration};
+use crate::declaration::{FileDeclaration, OutputDeclaration};
+use crate::facts;
+use crate::fetch::Pins;
+use crate::graph::{self, CORE};
 use crate::nickel::{self, Nickel};
-use crate::unit::{Container, Origin, ProjectFile, UnitPath};
+use crate::sources::{self, Registry};
+use crate::unit::{Container, Origin, ProjectFile, Provenance, UnitPath};
 
 const DECLARATION: &str = "gens.ncl";
-// shortcut: the std library is found in the source tree; ship it with the binary once this leaves the prototype.
-const STDLIB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/nickel/std");
+/// The field of a package that names the values it writes into which files.
+const OUTPUTS: &str = "outputs";
+/// The field of `gens.ncl` that sets the kinds' options.
+const KINDS_FIELD: &str = "kinds";
 
-/// What each package part declares, with every seeded unit the project changed kept in sync.
-// shortcut: registries are local directories; fetch and pin them (phora, gens.lock) once this leaves the prototype.
-pub(crate) fn parts(root: &Path, registries: &[PathBuf]) -> Result<Vec<PartDeclaration>> {
-    let mut nickel = Nickel::new(std::iter::once(STDLIB.into()).chain(registries.iter().cloned()));
+/// What each package output declares, with every seeded unit the project changed kept in sync.
+/// `overrides` replaces declared registries with local directories; `pins` says which pins
+/// fetching the git registries may move.
+pub(crate) fn outputs(
+    root: &Path,
+    overrides: &BTreeMap<String, PathBuf>,
+    pins: &Pins,
+) -> Result<Vec<OutputDeclaration>> {
+    let graph = graph::resolve(root, &registries(root)?, overrides, pins.clone())?;
+    let mut nickel = Nickel::new([]);
+    let (top_level, imports) = graph.package_map();
+    nickel.packages(top_level, imports);
     let declaration = nickel.load(&root.join(DECLARATION))?;
-    let files = inputs(&mut nickel, &declaration, root)?;
-    let project = project(&mut nickel, root, &files)?;
-    let declared = nickel.merge(declaration, project.clone());
-    let declared = packages(&mut nickel, declared)?;
+    let place = placement(&mut nickel, &declaration, &graph.dirs[CORE], root)?;
+    let declared = packages(&mut nickel, declaration, &place)?;
     for (name, package) in &declared {
         if let Some(required) = package
             .requires
@@ -38,37 +53,96 @@ pub(crate) fn parts(root: &Path, registries: &[PathBuf]) -> Result<Vec<PartDecla
             );
         }
     }
-    let proposed = proposals(&mut nickel, registries, &declared)?;
-    let proposed = nickel.merge(proposed, project);
-    let proposed: Vec<PartDeclaration> = packages(&mut nickel, proposed)?
+    let registries: BTreeMap<String, PathBuf> = graph
+        .dirs
+        .iter()
+        .filter(|(key, _)| graph.declared.contains(*key))
+        .map(|(key, dir)| (key.clone(), dir.clone()))
+        .collect();
+    let (proposed, providers) = proposals(&mut nickel, &registries, &declared)?;
+    let proposed: Vec<OutputDeclaration> = packages(&mut nickel, proposed, &place)?
         .into_values()
-        .flat_map(|package| package.parts)
+        .flat_map(|package| package.outputs)
         .collect();
     Ok(declared
         .into_values()
-        .flat_map(|package| package.parts)
-        .map(|mut part| {
-            match proposed
-                .iter()
-                .find(|proposal| proposal.origin == part.origin)
-            {
-                Some(proposal) => part.note_project_values(proposal),
-                None => part.note_unregistered(),
+        .flat_map(|package| package.outputs)
+        .map(|mut output| {
+            match providers.get(output.origin.package()) {
+                Some(registry) => {
+                    output.note_project_values(&proposed);
+                    output.registry = Some(Provenance {
+                        registry: registry.clone(),
+                        commit: graph.commits.get(registry).cloned(),
+                    });
+                }
+                None => output.note_unregistered(),
             }
-            part
+            output
         })
         .collect())
 }
 
-/// A package as evaluated: the packages it requires and what its parts declare.
-struct Package {
-    requires: Vec<String>,
-    parts: Vec<PartDeclaration>,
+/// The registries the project's `gens.ncl` declares, read without evaluating it.
+pub(crate) fn registries(root: &Path) -> Result<BTreeMap<String, Registry>> {
+    Nickel::new([]).parse(&root.join(DECLARATION), sources::declared)
 }
 
-/// The packages a record holds. A package lists the packages it `requires` and its `values`:
-/// per part, a record of project files.
-fn packages(nickel: &mut Nickel, record: NickelValue) -> Result<BTreeMap<String, Package>> {
+/// A package as evaluated: the packages it requires and what its outputs declare.
+struct Package {
+    requires: Vec<String>,
+    outputs: Vec<OutputDeclaration>,
+}
+
+/// `core.place` given core's kinds, with the options `gens.ncl` sets for them, and the facts each
+/// kind reads.
+fn placement(
+    nickel: &mut Nickel,
+    declaration: &NickelValue,
+    core: &Path,
+    root: &Path,
+) -> Result<NickelValue> {
+    let core = nickel.load_package(core)?;
+    let core = nickel.shallow(core)?;
+    let kinds = nickel::field(&core, KINDS_FIELD).ok_or("core has no `kinds`")?;
+    let declaration = nickel.shallow(declaration.clone())?;
+    let kinds = match nickel::field(&declaration, KINDS_FIELD) {
+        Some(options) => nickel.merge(kinds, options),
+        None => kinds,
+    };
+    let kinds = nickel.shallow(kinds)?;
+    let mut facts = BTreeMap::new();
+    for (name, kind) in fields(&kinds)? {
+        let kind = nickel.shallow(kind)?;
+        let provider = nickel::field(&kind, "facts").ok_or(format!("kind {name}: no `facts`"))?;
+        let provider = nickel.shallow(provider)?;
+        let provider = provider
+            .as_enum_variant()
+            .map(|variant| variant.tag.label().to_owned())
+            .ok_or(format!(
+                "kind {name}: `facts` names a provider, as in 'cargo_workspace"
+            ))?;
+        if let std::collections::btree_map::Entry::Vacant(entry) = facts.entry(provider) {
+            let read = Nickel::data(facts::read(entry.key(), root)?)?;
+            entry.insert(read);
+        }
+    }
+    let facts = nickel.record(
+        facts
+            .iter()
+            .map(|(name, read)| (name.as_str(), read.clone())),
+    );
+    let place = nickel::field(&core, "place").ok_or("core has no `place`")?;
+    Ok(nickel.apply(place, [kinds, facts]))
+}
+
+/// The packages a record holds. A package lists the packages it `requires` and its `outputs`:
+/// per output, a record of files, which `place` puts into the project's files.
+fn packages(
+    nickel: &mut Nickel,
+    record: NickelValue,
+    place: &NickelValue,
+) -> Result<BTreeMap<String, Package>> {
     let record = nickel.shallow(record)?;
     let mut packages = BTreeMap::new();
     for (name, package) in package_fields(&record)? {
@@ -80,32 +154,200 @@ fn packages(nickel: &mut Nickel, record: NickelValue) -> Result<BTreeMap<String,
         let requires = nickel::fields(&requires)
             .map(|(required, _)| required.to_owned())
             .collect();
-        let values = match nickel::field(&package, "values") {
-            Some(values) => nickel.deep(values)?,
-            None => nickel.record([]),
-        };
-        let parts = nickel::fields(&values)
-            .map(|(part, files)| {
-                let origin = Origin::new(&name, part);
-                let files = files.value.as_ref().ok_or(format!("{origin}: no files"))?;
-                Ok(PartDeclaration {
-                    files: files_declared(files)?,
-                    origin,
-                })
-            })
-            .collect::<Result<_>>()?;
-        packages.insert(name, Package { requires, parts });
+        let mut declared = Vec::new();
+        if let Some(outputs) = nickel::field(&package, OUTPUTS) {
+            for binding in bindings(nickel, &name, &package, &outputs)? {
+                declared.push(declare(nickel, &name, &outputs, &binding, place)?);
+            }
+        }
+        packages.insert(
+            name,
+            Package {
+                requires,
+                outputs: declared,
+            },
+        );
     }
     Ok(packages)
 }
 
-/// The packages of an evaluated record: its fields but the hidden `project`.
+/// One value an output writes: the file, the path inside it, and where the value is defined.
+struct Binding {
+    keys: Vec<String>,
+    origin: String,
+}
+
+/// The values a package's `outputs` writes, read from where `outputs` is defined: each file's
+/// record literal down to the values in it. A value written as an expression is defined where
+/// the expression points, `rust.lints`; a literal value is defined in `outputs` itself. Outputs
+/// that are no literal give one binding per file.
+fn bindings(
+    nickel: &mut Nickel,
+    package: &str,
+    record: &NickelValue,
+    outputs: &NickelValue,
+) -> Result<Vec<Binding>> {
+    let at = nickel::name_position(record, OUTPUTS);
+    let found = nickel.definition(at, |ast, text| {
+        let mut found = Vec::new();
+        walk(ast, text, package, &mut Vec::new(), &mut found);
+        found
+    })?;
+    if let Some(found) = found.filter(|found| found.iter().all(|binding| !binding.keys.is_empty()))
+    {
+        return Ok(found);
+    }
+    let outputs = nickel.shallow(outputs.clone())?;
+    Ok(nickel::fields(&outputs)
+        .map(|(file, _)| Binding {
+            keys: vec![file.to_owned()],
+            origin: defined_in(package, &[file.to_owned()]),
+        })
+        .collect())
+}
+
+fn walk(ast: &Ast<'_>, text: &str, package: &str, keys: &mut Vec<String>, into: &mut Vec<Binding>) {
+    match &ast.node {
+        Node::Record(record) if record.includes.is_empty() => {
+            for def in record.field_defs {
+                let Some(value) = &def.value else { continue };
+                let names: Option<Vec<String>> = def
+                    .path
+                    .iter()
+                    .map(|element| match element {
+                        FieldPathElem::Ident(ident) => Some(ident.label().to_owned()),
+                        FieldPathElem::Expr(expr) => match &expr.node {
+                            Node::String(name) => Some((*name).to_owned()),
+                            _ => None,
+                        },
+                    })
+                    .collect();
+                let Some(names) = names else { continue };
+                let depth = keys.len();
+                keys.extend(names);
+                walk(value, text, package, keys, into);
+                keys.truncate(depth);
+            }
+        }
+        Node::Null
+        | Node::Bool(_)
+        | Node::Number(_)
+        | Node::String(_)
+        | Node::StringChunks(_)
+        | Node::Array(_)
+        | Node::EnumVariant { .. }
+        | Node::Record(_) => into.push(Binding {
+            keys: keys.clone(),
+            origin: defined_in(package, keys),
+        }),
+        _ => {
+            let written = match ast.pos {
+                TermPos::Original(span) | TermPos::Inherited(span) => {
+                    text.get(span.start.to_usize()..span.end.to_usize())
+                }
+                TermPos::None => None,
+            };
+            let origin = written.map_or_else(
+                || defined_in(package, keys),
+                |written| written.split_whitespace().collect::<Vec<_>>().join(" "),
+            );
+            into.push(Binding {
+                keys: keys.clone(),
+                origin,
+            });
+        }
+    }
+}
+
+/// The path of a value written in a package's `outputs`.
+fn defined_in(package: &str, keys: &[String]) -> String {
+    std::iter::once(package.to_owned())
+        .chain(std::iter::once(OUTPUTS.to_owned()))
+        .chain(keys.iter().map(|key| ident_quoted(Ident::new(key))))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// What one binding declares, placed into the project's files, each unit with its path inside the
+/// binding's value.
+fn declare(
+    nickel: &mut Nickel,
+    package: &str,
+    outputs: &NickelValue,
+    binding: &Binding,
+    place: &NickelValue,
+) -> Result<OutputDeclaration> {
+    let mut value = outputs.clone();
+    for key in &binding.keys {
+        let record = nickel.shallow(value)?;
+        value = nickel::field(&record, key).ok_or(format!("{package}: no output {key}"))?;
+    }
+    let inner = inner_paths(&nickel.deep(value.clone())?, None);
+    let nested = binding
+        .keys
+        .iter()
+        .rev()
+        .fold(value, |value, key| nickel.record([(key.as_str(), value)]));
+    let placed = nickel.apply(place.clone(), [nested]);
+    let mut files = files_declared(&nickel.deep(placed)?)?;
+    for declaration in files.values_mut() {
+        declaration.inner = declaration
+            .units
+            .keys()
+            .filter_map(|unit| {
+                let unit_path = unit.as_str();
+                inner
+                    .iter()
+                    .filter(|inner| {
+                        unit_path == inner.as_str() || unit_path.ends_with(&format!(".{inner}"))
+                    })
+                    .max_by_key(|inner| inner.len())
+                    .map(|inner| (unit.clone(), inner.clone()))
+            })
+            .collect();
+    }
+    Ok(OutputDeclaration {
+        origin: Origin::new(package, &binding.origin),
+        registry: None,
+        files,
+    })
+}
+
+/// Every path inside an evaluated value's records, as unit paths are written.
+fn inner_paths(value: &NickelValue, under: Option<&UnitPath>) -> Vec<String> {
+    nickel::fields(value)
+        .flat_map(|(key, field)| {
+            let path = under.map_or_else(|| UnitPath::top(key), |under| under.child(key));
+            let deeper = field
+                .value
+                .as_ref()
+                .map_or_else(Vec::new, |value| inner_paths(value, Some(&path)));
+            std::iter::once(path.as_str().to_owned()).chain(deeper)
+        })
+        .collect()
+}
+
+/// A record's fields and their values, unevaluated.
+fn fields(record: &NickelValue) -> Result<Vec<(String, NickelValue)>> {
+    nickel::fields(record)
+        .map(|(name, field)| {
+            let value = field
+                .value_with_pending_contracts()
+                .ok_or(format!("{name}: no value"))?;
+            Ok((name.to_owned(), value))
+        })
+        .collect()
+}
+
+/// The packages of an evaluated record: its fields but `registries`, `kinds` and hidden ones.
 fn package_fields(record: &NickelValue) -> Result<Vec<(String, NickelValue)>> {
     if record.as_record().is_none() {
         return Err("gens.ncl is a record of packages".into());
     }
     nickel::fields(record)
-        .filter(|(_, field)| !nickel::is_hidden(field))
+        .filter(|(name, field)| {
+            *name != sources::FIELD && *name != KINDS_FIELD && !nickel::is_hidden(field)
+        })
         .map(|(name, field)| {
             let package = field
                 .value_with_pending_contracts()
@@ -115,93 +357,44 @@ fn package_fields(record: &NickelValue) -> Result<Vec<(String, NickelValue)>> {
         .collect()
 }
 
-/// What gens knows of the project, as the hidden field `project`: its files, parsed.
-fn project(nickel: &mut Nickel, root: &Path, files: &[PathBuf]) -> Result<NickelValue> {
-    let mut loaded = Vec::new();
-    for file in files {
-        loaded.push((
-            file.to_string_lossy().into_owned(),
-            nickel.load(&root.join(file))?,
-        ));
-    }
-    let files = nickel.record(
-        loaded
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.clone())),
-    );
-    let project = nickel.record([("files", files)]);
-    Ok(nickel.hidden("project", project))
-}
-
-/// The registry entries the declaration merges, as the registries write them: a registry's
-/// `gens.ncl` names its entries, and an entry is taken when gens.ncl merges all its packages.
+/// The registry entries the declaration merges, as the registries write them, and the registry
+/// providing each package they hold: an entry is taken when gens.ncl merges all its packages.
 fn proposals(
     nickel: &mut Nickel,
-    registries: &[PathBuf],
+    registries: &BTreeMap<String, PathBuf>,
     declared: &BTreeMap<String, Package>,
-) -> Result<NickelValue> {
+) -> Result<(NickelValue, BTreeMap<String, String>)> {
     let mut proposed = nickel.record([]);
-    for registry in registries {
-        for index in glob::glob(&registry.join("*").join(DECLARATION).to_string_lossy())? {
-            let index = nickel.load(&index?)?;
-            let index = nickel.shallow(index)?;
-            for (_, entry) in nickel::fields(&index) {
-                let Some(entry) = entry.value_with_pending_contracts() else {
-                    continue;
-                };
-                let entry = nickel.shallow(entry)?;
-                let packages: Vec<&str> = nickel::fields(&entry)
-                    .map(|(name, _)| name)
-                    .filter(|name| *name != "project")
-                    .collect();
-                let merged = packages
-                    .iter()
-                    .all(|package| declared.contains_key(*package));
-                if !packages.is_empty() && merged {
-                    proposed = nickel.merge(proposed, entry);
-                }
-            }
-        }
-    }
-    Ok(proposed)
-}
-
-/// The packages' input files, relative to the root: each package's `inputs` lists globs over
-/// the files loaded so far, until the files they match stop changing.
-fn inputs(nickel: &mut Nickel, declaration: &NickelValue, root: &Path) -> Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    for _round in 0..8 {
-        let project = project(nickel, root, &files)?;
-        let record = nickel.merge(declaration.clone(), project);
-        let record = nickel.shallow(record)?;
-        let mut matched = BTreeSet::new();
-        for (_, package) in package_fields(&record)? {
-            let package = nickel.shallow(package)?;
-            let Some(globs) = nickel::field(&package, "inputs") else {
+    let mut providers = BTreeMap::new();
+    for (name, dir) in registries {
+        let index = nickel.load_package(dir)?;
+        let index = nickel.shallow(index)?;
+        for (_, entry) in nickel::fields(&index) {
+            let Some(entry) = entry.value_with_pending_contracts() else {
                 continue;
             };
-            let globs = nickel.deep(globs)?;
-            let globs = globs.as_array().ok_or("`inputs` is a list of globs")?;
-            for glob in globs.iter() {
-                let glob = glob.as_string().ok_or("`inputs` is a list of globs")?;
-                for file in glob::glob(&root.join(glob.as_str()).to_string_lossy())? {
-                    matched.insert(file?.strip_prefix(root)?.to_owned());
-                }
+            let entry = nickel.shallow(entry)?;
+            let packages: Vec<&str> = nickel::fields(&entry).map(|(name, _)| name).collect();
+            let merged = packages
+                .iter()
+                .all(|package| declared.contains_key(*package));
+            if !packages.is_empty() && merged {
+                providers.extend(
+                    packages
+                        .iter()
+                        .map(|package| ((*package).to_owned(), name.clone())),
+                );
+                proposed = nickel.merge(proposed, entry);
             }
         }
-        let matched: Vec<_> = matched.into_iter().collect();
-        if matched == files {
-            return Ok(files);
-        }
-        files = matched;
     }
-    Err("`inputs` did not settle within 8 rounds".into())
+    Ok((proposed, providers))
 }
 
-/// The units one part declares, per file.
+/// The units one output declares, per file.
 fn files_declared(files: &NickelValue) -> Result<BTreeMap<ProjectFile, FileDeclaration>> {
     if files.as_record().is_none() {
-        return Err("a part is a record of files".into());
+        return Err("an output is a record of files".into());
     }
     nickel::fields(files)
         .map(|(file, values)| {
@@ -306,10 +499,7 @@ fn value(expr: &NickelValue) -> Result<Value> {
     } else if let Some(boolean) = expr.as_bool() {
         Ok(Value::Boolean(boolean))
     } else if let Some(number) = expr.as_number() {
-        Ok(i64::try_from(number).map_or_else(
-            |_| Value::Float(f64::rounding_from(number, RoundingMode::Nearest).0),
-            Value::Integer,
-        ))
+        Ok(i64::try_from(number).map_or_else(|_| Value::Float(number.to_f64()), Value::Integer))
     } else {
         Err("a fragment value has no TOML form".into())
     }

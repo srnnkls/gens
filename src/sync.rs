@@ -1,6 +1,7 @@
 //! The sync workflow: declaration and last state in, the changes to the project and the
 //! state they leave out.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -8,6 +9,7 @@ use meros::{Applied, Cause, Force, Outcome, Plan, Policy, Target, ValueCause};
 
 use crate::Result;
 use crate::declaration::Declaration;
+use crate::fetch::Pins;
 use crate::registry;
 use crate::state::{self, State, Written};
 use crate::target;
@@ -28,7 +30,7 @@ pub(crate) enum Existing {
     Leave,
 }
 
-/// A unit the sync changes or cannot change, with the part its value comes from.
+/// A unit the sync changes or cannot change, with the output its value comes from.
 #[derive(Debug)]
 pub(crate) struct Change {
     file: ProjectFile,
@@ -57,11 +59,15 @@ pub(crate) struct Synced {
 
 pub(crate) fn sync(
     root: &Path,
-    registries: &[PathBuf],
+    registries: &BTreeMap<String, PathBuf>,
     action: Action,
     existing: Existing,
 ) -> Result<Synced> {
-    let declaration = Declaration::combine(registry::parts(root, registries)?)?;
+    let pins = match action {
+        Action::Check => Pins::Locked,
+        Action::Apply => Pins::Keep,
+    };
+    let declaration = Declaration::combine(registry::outputs(root, registries, &pins)?)?;
     let state = state::load(root)?;
     let mut targets = target::targets(root, &declaration, &state)?;
     if existing == Existing::Adopt {
@@ -77,7 +83,7 @@ pub(crate) fn sync(
     Ok(Synced { changes, verdict })
 }
 
-/// Takes over, as enforced, every value the files already hold where a part declares a unit.
+/// Takes over, as enforced, every value the files already hold where an output declares a unit.
 fn adopt(root: &Path, targets: &mut [Target], declaration: &Declaration) -> Result<()> {
     let snapshot = meros::read(targets.to_vec())?;
     for target in targets {
@@ -130,7 +136,7 @@ fn verdict(changes: &[Change], action: Action) -> Verdict {
     }
 }
 
-/// Where a unit comes from: the part declaring it now, else the one that wrote it.
+/// Where a unit comes from: the output declaring it now, else the one that wrote it.
 fn lineage(
     file: &ProjectFile,
     unit: &UnitPath,
@@ -172,8 +178,16 @@ fn written(
                 .filter(|(_, lineage)| lineage.source != Source::Registry)
                 .map(|(unit, lineage)| (unit.clone(), lineage.source))
                 .collect();
+            let registries = lineages
+                .iter()
+                .filter_map(|(_, lineage)| {
+                    let registry = lineage.registry.clone()?;
+                    Some((lineage.origin.package().to_owned(), registry))
+                })
+                .collect();
             let written = Written {
                 record: target.record,
+                registries,
                 origins: lineages
                     .into_iter()
                     .map(|(unit, lineage)| (unit, lineage.origin))

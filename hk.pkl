@@ -7,7 +7,7 @@ hooks = gate.standard(
   new Mapping<String, Step> {
     ...rust.heavy
     ["scrut"] {
-      glob = List("src/**/*.rs", "nickel/**", "registry/**", "tests/scrut/**", "Cargo.lock")
+      glob = List("src/**/*.rs", "core/**", "registry/**", "tests/scrut/**", "Cargo.lock")
       check = "mise run test-scrut"
     }
   },
