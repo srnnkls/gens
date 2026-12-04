@@ -1377,7 +1377,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19753d40da53d0ec41604750eeb969097a90fb2d7f7992730d904541c04e2c19"
 dependencies = [
  "bstr",
- "hashbrown 0.16.1",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]
@@ -2250,6 +2250,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "indicatif"
+version = "0.18.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9433806cd6b4ec1aba79c021c7e4c58fb4c3b9977c085062e611ac929998fb0c"
+dependencies = [
+ "console",
+ "portable-atomic",
+ "unicode-width",
+ "unit-prefix",
+ "web-time",
+]
+
+[[package]]
 name = "indoc"
 version = "2.0.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2608,7 +2621,8 @@ checksum = "38d1115007560874e373613744c6fba374c17688327a71c1476d1a5954cc857b"
 
 [[package]]
 name = "meros"
-version = "0.2.0"
+version = "0.3.0"
+source = "git+https://github.com/srnnkls/meros?tag=v0.3.0#e8b1efa7d83893d88b4706dadcc4d1f1bb52fdda"
 dependencies = [
  "jsonc-parser",
  "saphyr-parser 0.4.1",
@@ -2872,17 +2886,19 @@ dependencies = [
 [[package]]
 name = "phora"
 version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4878dd816f15fd1112cff1a9c03e356aac110ea07279a7539be7e742ac9522b0"
 dependencies = [
  "blake3",
  "chrono",
  "clap",
- "console",
  "dirs",
  "filetime",
  "flate2",
  "getrandom 0.3.4",
  "gix",
  "globset",
+ "indicatif",
  "libc",
  "minijinja",
  "rayon",
@@ -4036,6 +4052,12 @@ name = "unicode-xid"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
+
+[[package]]
+name = "unit-prefix"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81e544489bf3d8ef66c953931f56617f423cd4b5494be343d9b9d3dda037b9a3"
 
 [[package]]
 name = "untrusted"

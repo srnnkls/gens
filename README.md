@@ -26,12 +26,10 @@ exceptions — the case where copied config drifts and regenerated config eats l
 
 ## Installation
 
-gens builds from source with Rust 1.96 or newer. It takes meros by path, so clone meros next to
-the gens checkout first:
+gens builds from source with Rust 1.96 or newer:
 
 ```sh
-git clone https://github.com/srnnkls/meros ../meros
-cargo install --path .
+cargo install --locked --git https://github.com/srnnkls/gens
 ```
 
 ## Getting started
