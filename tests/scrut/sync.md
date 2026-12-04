@@ -317,7 +317,7 @@ state.ncl
 # Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
 {
   registries = {
-    core = {
+    gens = {
       git = "<ROOT>/gens-git",
       tag = "v0.1.0",
       dir = "core",
@@ -340,7 +340,7 @@ $ sed -i.bak 's/lto = "thin"/lto = "fat"/' "$loqui_git/packages/rust/main.ncl" &
 
 ```scrut
 $ run gens update "$fetched" | commits; run gens sync "$fetched" | head_commit
-core: <core> is current
+gens: <core> is current
 loqui: <commit> → <commit>
 Cargo.toml#profile.release.lto: replaced ← rust.release.lto @ loqui <head>
 ```
@@ -356,7 +356,7 @@ A check needs every git registry pinned.
 
 ```scrut
 $ mv "$fetched/gens.lock" "$PWD/gens.lock.keep" && run gens sync "$fetched" --check; status=$?; mv "$PWD/gens.lock.keep" "$fetched/gens.lock"; (exit "$status")
-error: registry core is not pinned in gens.lock; a sync pins it
+error: registry gens is not pinned in gens.lock; a sync pins it
 [1]
 ```
 
@@ -376,7 +376,7 @@ rustfmt.toml#max_width: created ← base.format.max_width @ extra
 max_width = 90
 ```
 
-A registry needing a newer gens is refused, and so is one declaring gens's core itself.
+A registry needing a newer gens is refused, and so is one declaring gens's core library, `gens`, itself.
 
 ```scrut
 $ printf '{ gens = "99.0" }\n' >"$extra/manifest.ncl" && run gens sync "$PWD/nested"
@@ -385,7 +385,7 @@ error: registry extra needs gens 99.0 or newer; this is gens 0.1.0
 ```
 
 ```scrut
-$ printf '{ registries.core.path = "base" }\n' >"$extra/manifest.ncl" && run gens sync "$PWD/nested"
-error: registry extra: gens provides core; a manifest names the gens it needs as `gens`
+$ printf '{ registries.gens.path = "base" }\n' >"$extra/manifest.ncl" && run gens sync "$PWD/nested"
+error: registry extra: `gens` is gens's core library, which every registry imports; a manifest names the gens it needs as `gens = "0.1"`
 [1]
 ```

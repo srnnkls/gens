@@ -94,7 +94,7 @@ struct Package {
     outputs: Vec<OutputDeclaration>,
 }
 
-/// `core.place` given core's kinds, with the options `gens.ncl` sets for them, and the facts each
+/// `gens.place` given the core library's kinds, with the options `gens.ncl` sets for them, and the facts each
 /// kind reads.
 fn placement(
     nickel: &mut Nickel,
@@ -416,7 +416,7 @@ fn files_declared(files: &NickelValue) -> Result<BTreeMap<ProjectFile, FileDecla
         .collect()
 }
 
-/// Splits a field's value under the policy its contracts mark: `core.Seed` writes once.
+/// Splits a field's value under the policy its contracts mark: `gens.Seed` writes once.
 fn split_field(
     path: UnitPath,
     field: &Field,
@@ -434,7 +434,7 @@ fn split_field(
 }
 
 /// Splits a declared value into the units it owns: a record's fields and a list's elements one
-/// by one, down to plain values. `core.freeze` owns a value as written.
+/// by one, down to plain values. `gens.freeze` owns a value as written.
 fn split(
     path: UnitPath,
     expr: &NickelValue,
@@ -468,7 +468,7 @@ fn split(
             .any(|item| matches!(item, Value::Map(_) | Value::List(_)))
         {
             return Err(format!(
-                "{path}: elements of a list of tables have no identity; use core.freeze"
+                "{path}: elements of a list of tables have no identity; use gens.freeze"
             )
             .into());
         }

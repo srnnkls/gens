@@ -68,9 +68,9 @@ into a store every project shares: one read-only directory per commit under
 `--registry NAME=DIR` stands in a local directory for a registry, for one run, without
 fetching it or touching its pin.
 
-gens's core library is a registry too: `import core` finds the `core` directory of the gens
+gens's core library is a registry too: `import gens` finds the `core` directory of the gens
 repository at the running gens's tag, pinned in `gens.lock` like any other. Declaring a registry
-`core` in `gens.ncl` replaces it; `GENS_CORE_GIT` names another repository to fetch it from, as
+`gens` in `gens.ncl` replaces it; `GENS_CORE_GIT` names another repository to fetch it from, as
 a mirror or a local clone.
 
 Each line is one value, addressed as `FILE#UNIT`, with what happened to it and where it is
@@ -104,7 +104,7 @@ A package keeps its data under its own name, so `gens.ncl` customizes it at the 
 - a kind's options switch whole layouts: `kinds.cargo.lints = 'package` puts the lint table in
   every member's `[lints]` instead of `[workspace.lints]`.
 
-A value marked `core.Seed` in the package, like the toolchain channel, is written once and then
+A value marked `gens.Seed` in the package, like the toolchain channel, is written once and then
 belongs to the project, so a bump in `rust-toolchain.toml` stays. Overriding it in `gens.ncl`
 puts it back under management.
 
@@ -123,7 +123,7 @@ registry needs, in literal data like `gens.ncl`'s `registries`:
 `gens` is the oldest gens the registry works with; an older one refuses it. `registries` are the
 registry's own, imported under its own names: `import base` in the registry finds them, `import
 base` in the project does not. A `path` there is relative to the registry and stays in its
-checkout. Every registry imports `core` without declaring it. The project's `gens.lock` pins every
+checkout. Every registry imports `gens` without declaring it. The project's `gens.lock` pins every
 registry, its own and those registries import; a registry `gens.ncl` declares serves every
 registry importing the same repository and directory, and two registries asking for one at
 different revisions conflict.

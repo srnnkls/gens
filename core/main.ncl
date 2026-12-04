@@ -1,4 +1,4 @@
-# gens's core library, which every package imports as `import core`: placing outputs into files,
+# gens's core library, which every package imports as `import gens`: placing outputs into files,
 # the kinds of file whose place depends on the project, and markers gens reads.
 {
   # Places an output's files into the project. A file a kind owns goes through the kind's rules,
@@ -28,7 +28,7 @@
   freeze = fun value => 'Freeze value,
 
   # Writes a field's value once when absent; the project owns it from then on. A marker gens
-  # reads from the field, `channel | core.Seed = "1.100.1"`: the value stays as written, and an
+  # reads from the field, `channel | gens.Seed = "1.100.1"`: the value stays as written, and an
   # override of the field keeps the mark.
   Seed = std.contract.custom (fun _label value => 'Ok value),
 }

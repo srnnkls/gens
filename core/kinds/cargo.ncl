@@ -1,7 +1,7 @@
 # Cargo manifests. An output writes `Cargo.toml` as for a single crate; in a workspace, Cargo's
 # inheritance spreads it: `[lints]` and `[package]` move into the root's `[workspace]` and every
 # member inherits them, the rest stays in the root. `[workspace]` keys apply to a workspace only.
-let core = import "../main.ncl" in
+let gens = import "../main.ncl" in
 let manifest = "Cargo.toml" in
 let without = fun names table => std.record.filter (fun name _value => !(std.array.elem name names)) table in
 {
@@ -30,7 +30,7 @@ let without = fun names table => std.record.filter (fun name _value => !(std.arr
         )
         & (
           if std.record.has_field "package" written then
-            { package = std.record.map (fun _field _value => core.freeze { workspace = true }) written.package }
+            { package = std.record.map (fun _field _value => gens.freeze { workspace = true }) written.package }
           else
             {}
         )

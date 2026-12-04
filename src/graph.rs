@@ -16,11 +16,13 @@ use crate::nickel::Nickel;
 use crate::sources::{self, MANIFEST, Registry, Revision};
 
 /// The name every registry imports gens's core library by.
-pub(crate) const CORE: &str = "core";
+pub(crate) const CORE: &str = "gens";
 /// The repository gens's core library is fetched from, at the tag of the running gens.
 const CORE_GIT: &str = "https://github.com/srnnkls/gens";
 /// Replaces [`CORE_GIT`], as for a mirror or a local clone.
 const CORE_GIT_VARIABLE: &str = "GENS_CORE_GIT";
+/// The directory of [`CORE_GIT`] holding gens's core library.
+const CORE_DIR: &str = "core";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The file a registry is imported by.
 const INDEX: &str = "main.ncl";
@@ -70,12 +72,12 @@ impl Graph {
     }
 }
 
-/// gens's core library, as fetched unless `gens.ncl` declares a registry `core` itself.
+/// gens's core library, as fetched unless `gens.ncl` declares a registry `gens` itself.
 fn core() -> Registry {
     Registry::Git {
         url: std::env::var(CORE_GIT_VARIABLE).unwrap_or_else(|_| CORE_GIT.to_owned()),
         revision: Revision::Tag(format!("v{VERSION}")),
-        dir: Some(CORE.to_owned()),
+        dir: Some(CORE_DIR.to_owned()),
     }
 }
 
@@ -175,7 +177,7 @@ impl Resolver<'_> {
         for (name, registry) in manifest.registries {
             if name == CORE {
                 return Err(format!(
-                    "registry {key}: gens provides {CORE}; a manifest names the gens it needs as `gens`"
+                    "registry {key}: `{CORE}` is gens's core library, which every registry imports; a manifest names the gens it needs as `gens = \"0.1\"`"
                 )
                 .into());
             }

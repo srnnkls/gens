@@ -1,6 +1,6 @@
 # core
 
-gens's core library, which every package imports as `import core`: `place`, which puts an
+gens's core library, which every package imports as `import gens`: `place`, which puts an
 output's files into the project, the kinds of file whose place depends on the project
 (`kinds/`), and the markers gens reads (`freeze`, `Seed`). gens fetches it from this directory of
 the gens repository at the running gens's tag. The packages themselves live in registries
@@ -34,7 +34,7 @@ merges into it like into any record.
 A Nickel record's fields see each other, so `let edition = "2024" in { edition = edition }`
 refers to itself and fails. Names are chosen so that this cannot happen:
 
-1. Names are used qualified: imported packages (`core.freeze`, `core.place`) and a
+1. Names are used qualified: imported packages (`gens.freeze`, `gens.place`) and a
    package's own data, which lives in the package's namespace (`rust.lints`), the same path a
    project overrides. A qualified name cannot be mistaken for a field.
 2. Inside the namespace, fields may build on their siblings; outside, nothing is destructured.

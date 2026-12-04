@@ -255,7 +255,7 @@ pub(crate) fn field(value: &NickelValue, name: &str) -> Option<NickelValue> {
 }
 
 /// Whether a field carries the contract a name refers to, however the contract is reached:
-/// `core.Seed` and `Seed` both match `Seed`.
+/// `gens.Seed` and `Seed` both match `Seed`.
 pub(crate) fn has_contract(field: &Field, name: &str) -> bool {
     field.metadata.0.iter().any(|metadata| {
         metadata
