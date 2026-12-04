@@ -386,7 +386,7 @@ $ run gens sync "$whole" --adopt | grep common.pkl
 
 A template is a file in its own format with Nickel interpolations, `import "…" as 'Template`: a
 function of the values its interpolations name, which returns the text. A value the caller leaves
-out is a missing field.
+out breaks the template's contract.
 
 ```scrut
 $ printf 'amends "package://example/hk@1#/Config.pkl"\npython = "%%{python}"\n' >"$common/python.pkl" && printf '{ templated = { outputs = { ".loqui/hk/python.pkl" = (import "python.pkl" as '"'"'Template) { python = "3.13" } } } }\n' >"$common/templated.ncl" && printf '{ templated = import "templated.ncl" }\n' >"$common/main.ncl" && printf 'let common = import common in\n{ registries.common.path = "../common" }\n& common.templated\n' >"$whole/gens.ncl" && run gens sync "$whole" | grep python && cat "$whole/.loqui/hk/python.pkl"
@@ -396,8 +396,9 @@ python = "3.13"
 ```
 
 ```scrut
-$ printf '{ templated = { outputs = { ".loqui/hk/python.pkl" = (import "python.pkl" as '"'"'Template) {} } } }\n' >"$common/templated.ncl" && run gens sync "$whole" 2>&1 | head -1
-error: missing field `python`
+$ printf '{ templated = { outputs = { ".loqui/hk/python.pkl" = (import "python.pkl" as '"'"'Template) {} } } }\n' >"$common/templated.ncl" && run gens sync "$whole" 2>&1 | head -2
+error: contract broken by the caller
+       missing field `python`
 ```
 
 A record marked `gens.Seed` seeds every value in it.

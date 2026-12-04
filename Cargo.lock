@@ -2672,7 +2672,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 [[package]]
 name = "nickel-lang-core"
 version = "0.19.0"
-source = "git+https://github.com/srnnkls/nickel?rev=370baa318015bd46e2333d1e86ac4099bc52b99f#370baa318015bd46e2333d1e86ac4099bc52b99f"
+source = "git+https://github.com/srnnkls/nickel?rev=4415ff64f9a8893575dfc6e8fe2d0cf08e17d2ac#4415ff64f9a8893575dfc6e8fe2d0cf08e17d2ac"
 dependencies = [
  "base64 0.22.1",
  "bumpalo",
@@ -2711,7 +2711,7 @@ dependencies = [
 [[package]]
 name = "nickel-lang-parser"
 version = "0.4.0"
-source = "git+https://github.com/srnnkls/nickel?rev=370baa318015bd46e2333d1e86ac4099bc52b99f#370baa318015bd46e2333d1e86ac4099bc52b99f"
+source = "git+https://github.com/srnnkls/nickel?rev=4415ff64f9a8893575dfc6e8fe2d0cf08e17d2ac#4415ff64f9a8893575dfc6e8fe2d0cf08e17d2ac"
 dependencies = [
  "bumpalo",
  "codespan",
@@ -2739,7 +2739,7 @@ dependencies = [
 [[package]]
 name = "nickel-lang-vector"
 version = "0.2.0"
-source = "git+https://github.com/srnnkls/nickel?rev=370baa318015bd46e2333d1e86ac4099bc52b99f#370baa318015bd46e2333d1e86ac4099bc52b99f"
+source = "git+https://github.com/srnnkls/nickel?rev=4415ff64f9a8893575dfc6e8fe2d0cf08e17d2ac#4415ff64f9a8893575dfc6e8fe2d0cf08e17d2ac"
 dependencies = [
  "imbl-sized-chunks",
  "serde",

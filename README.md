@@ -143,8 +143,9 @@ what gens wrote, conflicts once someone edits it, and removes it when no package
 `gens explain . .loqui/hk/rust.pkl` names its source. A template stays a file in its own format,
 with Nickel interpolations where values go, `python = "%{python}"`, and imports as a function of
 those values: `".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) { python = "3.13" }`.
-A value the caller leaves out fails as a missing field, pointing into the template. `| gens.Seed`
-on a file's output writes the file once, as a scaffold the project then owns.
+Its type comes from the holes: a value interpolated bare is a `String`, one a hole annotates,
+`%{(port | Number)}`, takes that type, and a value the caller leaves out breaks the contract.
+`| gens.Seed` on a file's output writes the file once, as a scaffold the project then owns.
 
 Where a file's place depends on the project, a kind in [`core/kinds`](core/kinds) owns it and
 places what every package writes there by facts gens reads: in a Cargo workspace, `[lints]` and
