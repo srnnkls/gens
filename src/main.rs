@@ -15,6 +15,7 @@ mod sources;
 mod state;
 mod sync;
 mod target;
+mod text;
 mod unit;
 
 use std::collections::BTreeSet;

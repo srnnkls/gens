@@ -19,14 +19,21 @@ let without = fun names table => std.record.filter (fun name _value => !(std.arr
         (if std.record.has_field "lints" written && lints == 'workspace then { lints = written.lints } else {})
         & (if std.record.has_field "package" written then { package = written.package } else {})
       in
-      let member =
+      let member = fun path =>
         (
           if !(std.record.has_field "lints" written) then
             {}
-          else if lints == 'workspace then
-            { lints.workspace = true }
-          else
+          else if lints == 'package then
             { lints = written.lints }
+          else if std.array.elem path layout.own_lints then
+            {
+              lints.workspace =
+                gens.refuse
+                  "the member sets lints of its own, which Cargo refuses beside inherited ones; move them to gens.ncl or use #[expect]"
+                  true
+            }
+          else
+            { lints.workspace = true }
         )
         & (
           if std.record.has_field "package" written then
@@ -38,7 +45,7 @@ let without = fun names table => std.record.filter (fun name _value => !(std.arr
       let root = without ["lints", "package"] written in
       let root = if shared == {} then root else root & { workspace = shared } in
       std.array.fold_left
-        (fun placed path => placed & { "%{path}" = member })
+        (fun placed path => if member path == {} then placed else placed & { "%{path}" = member path })
         (if root == {} then {} else { "%{manifest}" = root })
-        (if member == {} then [] else layout.members),
+        layout.members,
 }

@@ -1,0 +1,208 @@
+//! Files gens writes whole, as text, under meros's rules for one unit: a file is gens's while it
+//! holds exactly what gens last wrote; gens creates it where nothing is, replaces it while it is
+//! gens's, and removes it once no output writes it. Any other file is left alone and reported.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use meros::{Cause, Policy, ValueCause};
+use sha2::{Digest, Sha256};
+
+use crate::Result;
+use crate::declaration::{Declaration, Text};
+use crate::state::{State, WrittenText};
+use crate::sync::{Changed, Existing};
+use crate::unit::ProjectFile;
+
+/// What a sync does to one file written whole, and the record it leaves.
+#[derive(Debug)]
+pub(crate) struct Planned {
+    pub(crate) file: ProjectFile,
+    pub(crate) changed: Option<Changed>,
+    pub(crate) written: Option<WrittenText>,
+    path: PathBuf,
+    read: Option<String>,
+    write: Write,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Write {
+    Keep,
+    Put(String),
+    Delete,
+}
+
+/// Plans every file declared whole or last written whole.
+pub(crate) fn plan(
+    root: &Path,
+    declaration: &Declaration,
+    state: &State,
+    existing: Existing,
+) -> Result<Vec<Planned>> {
+    let declared: BTreeMap<&ProjectFile, &Text> = declaration.texts().collect();
+    let recorded: BTreeMap<&ProjectFile, &WrittenText> = state
+        .files()
+        .filter_map(|file| Some((file, state.get(file)?.text.as_ref()?)))
+        .collect();
+    let files: BTreeSet<&ProjectFile> = declared.keys().chain(recorded.keys()).copied().collect();
+    files
+        .into_iter()
+        .map(|file| {
+            let path = file.under(root);
+            let read = match fs::read(&path) {
+                Ok(bytes) => Some(hash(&bytes)),
+                Err(error) if error.kind() == ErrorKind::NotFound => None,
+                Err(error) => return Err(format!("{file}: {error}").into()),
+            };
+            let recorded = recorded.get(file).copied();
+            let (changed, write, written) = if let Some(text) = declared.get(file) {
+                let origin = declaration
+                    .text_lineage(file)
+                    .map(|lineage| lineage.origin)
+                    .ok_or("a declared text has an origin")?;
+                let (changed, write, record) =
+                    declared_text(text, read.as_deref(), recorded, existing);
+                let written = record.map(|(hash, seeded)| WrittenText {
+                    hash,
+                    seeded,
+                    origin,
+                    source: text.source,
+                });
+                (changed, write, written)
+            } else {
+                let recorded = recorded.ok_or("an undeclared text was recorded")?;
+                let mine = !recorded.seeded && read.as_deref() == Some(recorded.hash.as_str());
+                if mine {
+                    (Some(Changed::Removed), Write::Delete, None)
+                } else {
+                    (Some(Changed::Released), Write::Keep, None)
+                }
+            };
+            Ok(Planned {
+                file: file.clone(),
+                changed,
+                written,
+                path,
+                read,
+                write,
+            })
+        })
+        .collect()
+}
+
+/// What a declared text does to its file: the change, the write, and the hash recorded after,
+/// with whether it is seeded. A seeded file keeps the hash it was written with; a file already
+/// holding the text gens did not write stays unrecorded, unless adopted.
+fn declared_text(
+    text: &Text,
+    read: Option<&str>,
+    recorded: Option<&WrittenText>,
+    existing: Existing,
+) -> (Option<Changed>, Write, Option<(String, bool)>) {
+    let desired = hash(text.body.as_bytes());
+    let put = || Write::Put(text.body.clone());
+    if text.policy == Policy::CreateOnly {
+        return match (read, recorded) {
+            (None, None) => (Some(Changed::Created), put(), Some((desired, true))),
+            (_, recorded) => (
+                None,
+                Write::Keep,
+                recorded.map(|recorded| (recorded.hash.clone(), true)),
+            ),
+        };
+    }
+    let mine = recorded.is_some_and(|recorded| read == Some(recorded.hash.as_str()));
+    let adopted = existing == Existing::Adopt && recorded.is_none() && read.is_some();
+    let owned = Some((desired.clone(), false));
+    match (read, recorded) {
+        (Some(read), _) if read == desired => {
+            let kept = mine || adopted;
+            (None, Write::Keep, if kept { owned } else { None })
+        }
+        _ if mine || adopted => (Some(Changed::Replaced), put(), owned),
+        (None, None) => (Some(Changed::Created), put(), owned),
+        (None, Some(_)) => (
+            Some(Changed::Conflict(
+                Cause::Value(ValueCause::ForeignDeletion),
+                true,
+            )),
+            Write::Keep,
+            None,
+        ),
+        (Some(_), recorded) => (
+            Some(Changed::Conflict(
+                Cause::Value(ValueCause::ForeignEdit),
+                recorded.is_some(),
+            )),
+            Write::Keep,
+            None,
+        ),
+    }
+}
+
+/// Writes the planned files, each only if it still holds what was read.
+pub(crate) fn apply(root: &Path, planned: &[Planned]) -> Result<()> {
+    for planned in planned {
+        if planned.write == Write::Keep {
+            continue;
+        }
+        let now = match fs::read(&planned.path) {
+            Ok(bytes) => Some(hash(&bytes)),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        if now != planned.read {
+            return Err(format!("{}: changed while gens was syncing", planned.file).into());
+        }
+        match &planned.write {
+            Write::Keep => {}
+            Write::Delete => remove(root, &planned.path)?,
+            Write::Put(text) => put(&planned.path, text)?,
+        }
+    }
+    Ok(())
+}
+
+/// Removes a file, and the directories below `root` it leaves empty.
+pub(crate) fn remove(root: &Path, path: &Path) -> Result<()> {
+    fs::remove_file(path)?;
+    let mut dir = path.parent();
+    while let Some(parent) = dir.filter(|dir| *dir != root && dir.starts_with(root)) {
+        if fs::remove_dir(parent).is_err() {
+            break;
+        }
+        dir = parent.parent();
+    }
+    Ok(())
+}
+
+/// Writes a file aside and moves it into place, so a reader never sees it partly written.
+fn put(path: &Path, text: &str) -> Result<()> {
+    let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let dir = real.parent().ok_or("a project file lies in a directory")?;
+    fs::create_dir_all(dir)?;
+    let name = real
+        .file_name()
+        .ok_or("a project file has a name")?
+        .to_string_lossy();
+    let aside = dir.join(format!(".{name}.gens-{}", std::process::id()));
+    fs::write(&aside, text)?;
+    if let Ok(metadata) = fs::metadata(&real) {
+        fs::set_permissions(&aside, metadata.permissions())?;
+    }
+    fs::rename(&aside, &real)?;
+    Ok(())
+}
+
+/// The text's SHA-256, in hex.
+pub(crate) fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}

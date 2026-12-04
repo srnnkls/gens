@@ -11,13 +11,23 @@ use crate::unit::{Container, Lineage, Origin, ProjectFile, Provenance, Source, U
 
 /// What one package output declares for one file: its units, the containers they lie in, each
 /// unit's path inside the output's value, and who set each unit's value where the registry did
-/// not.
+/// not; or the file's whole text.
 #[derive(Debug, Default)]
 pub(crate) struct FileDeclaration {
     pub(crate) units: BTreeMap<UnitPath, Declared>,
     pub(crate) containers: BTreeMap<UnitPath, Container>,
     pub(crate) inner: BTreeMap<UnitPath, String>,
     pub(crate) sources: BTreeMap<UnitPath, Source>,
+    pub(crate) refused: BTreeMap<UnitPath, String>,
+    pub(crate) text: Option<Text>,
+}
+
+/// A file written whole, as text: kept as written, or written once when absent; and who set it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Text {
+    pub(crate) body: String,
+    pub(crate) policy: Policy,
+    pub(crate) source: Source,
 }
 
 /// What one package output declares, per file: one value the package writes, with where it is
@@ -37,6 +47,9 @@ impl OutputDeclaration {
             declaration
                 .sources
                 .extend(units.map(|unit| (unit, Source::Unregistered)));
+            if let Some(text) = &mut declaration.text {
+                text.source = Source::Unregistered;
+            }
         }
     }
 
@@ -44,6 +57,17 @@ impl OutputDeclaration {
     /// another value or not at all. A seeded unit the project set is kept in sync.
     pub(crate) fn note_project_values(&mut self, proposed: &[Self]) {
         for (file, declaration) in &mut self.files {
+            if let Some(text) = &mut declaration.text {
+                let proposed = proposed
+                    .iter()
+                    .find_map(|output| output.files.get(file)?.text.as_ref());
+                if proposed.is_none_or(|proposed| proposed.body != text.body) {
+                    text.source = Source::Project;
+                    if text.policy == Policy::CreateOnly {
+                        text.policy = Policy::Enforce;
+                    }
+                }
+            }
             for (unit, declared) in &mut declaration.units {
                 let proposed = proposed
                     .iter()
@@ -68,26 +92,47 @@ pub(crate) struct Claim {
     pub(crate) source: Source,
 }
 
-/// What all outputs declare for one file, and the registry providing each package.
+/// What all outputs declare for one file, or its whole text and the output declaring it, and the
+/// registry providing each package.
 #[derive(Debug, Default)]
 pub(crate) struct ClaimedFile {
     pub(crate) units: BTreeMap<UnitPath, Claim>,
     pub(crate) containers: BTreeMap<UnitPath, Container>,
+    pub(crate) refused: BTreeMap<UnitPath, String>,
+    pub(crate) text: Option<(Text, Origin)>,
     pub(crate) registries: BTreeMap<String, Provenance>,
+}
+
+impl ClaimedFile {
+    /// The output declaring a unit, or the whole file; the first one found.
+    fn owner(&self) -> Option<&Origin> {
+        self.text
+            .as_ref()
+            .map(|(_, origin)| origin)
+            .or_else(|| self.units.values().next().map(|claim| &claim.origin))
+    }
 }
 
 /// What all outputs declare, per file; no unit is declared twice or inside another.
 #[derive(Debug, Default)]
 pub(crate) struct Declaration(BTreeMap<ProjectFile, ClaimedFile>);
 
-/// Two outputs declaring the same unit, or one inside the other.
+/// Two outputs declaring the same unit, or one inside the other, or one a file another writes
+/// whole.
 #[derive(Debug)]
-pub(crate) struct Overlap {
-    file: ProjectFile,
-    unit: UnitPath,
-    origin: Origin,
-    other: UnitPath,
-    owner: Origin,
+pub(crate) enum Overlap {
+    Unit {
+        file: ProjectFile,
+        unit: UnitPath,
+        origin: Origin,
+        other: UnitPath,
+        owner: Origin,
+    },
+    Whole {
+        file: ProjectFile,
+        origin: Origin,
+        owner: Origin,
+    },
 }
 
 impl Declaration {
@@ -97,6 +142,15 @@ impl Declaration {
         for output in outputs {
             for (file, declaration) in output.files {
                 let claimed = files.entry(file.clone()).or_default();
+                let whole = declaration.text.is_some() || claimed.text.is_some();
+                if let Some(owner) = claimed.owner().filter(|_| whole) {
+                    return Err(Box::new(Overlap::Whole {
+                        file,
+                        origin: output.origin.clone(),
+                        owner: owner.clone(),
+                    }));
+                }
+                claimed.text = declaration.text.map(|text| (text, output.origin.clone()));
                 for (unit, declared) in declaration.units {
                     let origin = output
                         .origin
@@ -104,7 +158,7 @@ impl Declaration {
                     if let Some((other, claim)) =
                         claimed.units.iter().find(|(other, _)| unit.overlaps(other))
                     {
-                        return Err(Box::new(Overlap {
+                        return Err(Box::new(Overlap::Unit {
                             file,
                             unit,
                             origin,
@@ -120,6 +174,7 @@ impl Declaration {
                     claimed.units.insert(unit, claim);
                 }
                 claimed.containers.extend(declaration.containers);
+                claimed.refused.extend(declaration.refused);
                 if let Some(registry) = &output.registry {
                     claimed
                         .registries
@@ -136,6 +191,34 @@ impl Declaration {
 
     pub(crate) fn files(&self) -> impl Iterator<Item = &ProjectFile> {
         self.0.keys()
+    }
+
+    /// The units a kind refuses to write, and why.
+    pub(crate) fn refused(&self) -> impl Iterator<Item = (&ProjectFile, &UnitPath, &str)> {
+        self.0.iter().flat_map(|(file, claimed)| {
+            claimed
+                .refused
+                .iter()
+                .map(move |(unit, reason)| (file, unit, reason.as_str()))
+        })
+    }
+
+    /// The files written whole, with their text.
+    pub(crate) fn texts(&self) -> impl Iterator<Item = (&ProjectFile, &Text)> {
+        self.0
+            .iter()
+            .filter_map(|(file, claimed)| Some((file, &claimed.text.as_ref()?.0)))
+    }
+
+    /// Where a file written whole comes from.
+    pub(crate) fn text_lineage(&self, file: &ProjectFile) -> Option<Lineage> {
+        let claimed = self.0.get(file)?;
+        let (text, origin) = claimed.text.as_ref()?;
+        Some(Lineage {
+            origin: origin.clone(),
+            registry: claimed.registries.get(origin.package()).cloned(),
+            source: text.source,
+        })
     }
 
     /// Where a unit, or the list it is an element of, comes from.
@@ -155,17 +238,26 @@ impl Declaration {
 
 impl fmt::Display for Overlap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            file,
-            unit,
-            origin,
-            other,
-            owner,
-        } = self;
-        write!(
-            f,
-            "{file}#{unit}: written by {origin} and by {owner} as {other}"
-        )
+        match self {
+            Self::Unit {
+                file,
+                unit,
+                origin,
+                other,
+                owner,
+            } => write!(
+                f,
+                "{file}#{unit}: written by {origin} and by {owner} as {other}"
+            ),
+            Self::Whole {
+                file,
+                origin,
+                owner,
+            } => write!(
+                f,
+                "{file}: written by {origin} and by {owner}; a file written whole has one writer"
+            ),
+        }
     }
 }
 

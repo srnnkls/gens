@@ -27,6 +27,10 @@
   # Owns a table or list exactly as written: nothing may be added, and a list keeps its order.
   freeze = fun value => 'Freeze value,
 
+  # Declares a value but refuses to write it while the project holds something the file's tool
+  # rejects beside it: the sync conflicts, saying why, until the project changes.
+  refuse = fun why held => 'Refuse { reason = why, value = held },
+
   # Writes a field's value once when absent; the project owns it from then on. A marker gens
   # reads from the field, `channel | gens.Seed = "1.100.1"`: the value stays as written, and an
   # override of the field keeps the mark.

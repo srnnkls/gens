@@ -2,7 +2,7 @@
 
 gens's core library, which every package imports as `import gens`: `place`, which puts an
 output's files into the project, the kinds of file whose place depends on the project
-(`kinds/`), and the markers gens reads (`freeze`, `Seed`). gens fetches it from this directory of
+(`kinds/`), and the markers gens reads (`freeze`, `refuse`, `Seed`). gens fetches it from this directory of
 the gens repository at the running gens's tag. The packages themselves live in registries
 (`../registry/loqui/`): a registry's `main.ncl` names them, and each package's `main.ncl`
 declares data and `outputs`, per file what goes into it.

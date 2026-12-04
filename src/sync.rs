@@ -1,8 +1,9 @@
 //! The sync workflow: declaration and last state in, the changes to the project and the
 //! state they leave out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use meros::{Applied, Cause, Force, Outcome, Plan, Policy, Target, ValueCause};
@@ -13,6 +14,7 @@ use crate::fetch::Pins;
 use crate::registry;
 use crate::state::{self, State, Written};
 use crate::target;
+use crate::text;
 use crate::unit::{Lineage, ProjectFile, Source, UnitPath};
 
 /// What a sync does with its plan: write it, or only report it.
@@ -30,13 +32,42 @@ pub(crate) enum Existing {
     Leave,
 }
 
-/// A unit the sync changes or cannot change, with the output its value comes from.
+/// A unit, or a file written whole, that the sync changes or cannot change, with the output its
+/// value comes from.
 #[derive(Debug)]
 pub(crate) struct Change {
     file: ProjectFile,
-    unit: UnitPath,
-    outcome: Outcome,
+    unit: Option<UnitPath>,
+    changed: Changed,
     lineage: Option<Lineage>,
+}
+
+/// What a sync does to a unit or a file written whole, when it does anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Changed {
+    Created,
+    Replaced,
+    Removed,
+    Released,
+    Forced(ValueCause),
+    /// Left as it is, and why; whether gens had written it.
+    Conflict(Cause, bool),
+    /// Left as it is, for the reason a kind gives.
+    Refused(String),
+}
+
+impl Changed {
+    fn of(outcome: &Outcome, recorded: bool) -> Option<Self> {
+        Some(match outcome {
+            Outcome::Unchanged => return None,
+            Outcome::Created => Self::Created,
+            Outcome::Replaced => Self::Replaced,
+            Outcome::Removed => Self::Removed,
+            Outcome::Released => Self::Released,
+            Outcome::Forced(cause) => Self::Forced(*cause),
+            Outcome::Conflict(conflict) => Self::Conflict(conflict.cause, recorded),
+        })
+    }
 }
 
 /// Where a sync leaves the project.
@@ -69,18 +100,84 @@ pub(crate) fn sync(
     };
     let declaration = Declaration::combine(registry::outputs(root, registries, &pins)?)?;
     let state = state::load(root)?;
+    switched(&declaration, &state)?;
     let mut targets = target::targets(root, &declaration, &state)?;
     if existing == Existing::Adopt {
         adopt(root, &mut targets, &declaration)?;
     }
+    let absent = targets
+        .iter()
+        .filter(|target| fs::symlink_metadata(&target.file).is_err())
+        .map(|target| ProjectFile::within(root, &target.file))
+        .collect::<std::result::Result<BTreeSet<_>, _>>()?;
     let plan = meros::plan(&meros::read(targets)?, Force::Off)?;
-    let changes = changes(root, &plan, &declaration, &state)?;
+    let texts = text::plan(root, &declaration, &state, existing)?;
+    let mut changes = changes(root, &plan, &declaration, &state)?;
+    changes.extend(texts.iter().filter_map(|planned| {
+        Some(Change {
+            file: planned.file.clone(),
+            unit: None,
+            changed: planned.changed.clone()?,
+            lineage: declaration
+                .text_lineage(&planned.file)
+                .or_else(|| state.get(&planned.file)?.text_lineage()),
+        })
+    }));
+    changes.retain(|change| {
+        !declaration
+            .refused()
+            .any(|(file, unit, _)| change.file == *file && change.unit.as_ref() == Some(unit))
+    });
+    changes.extend(declaration.refused().map(|(file, unit, reason)| Change {
+        file: file.clone(),
+        unit: Some(unit.clone()),
+        changed: Changed::Refused(reason.to_owned()),
+        lineage: declaration.lineage(file, unit),
+    }));
+    changes.sort_by(|change, other| change.file.cmp(&other.file));
     let verdict = verdict(&changes, action);
     if action == Action::Apply && verdict == Verdict::Aligned {
-        let written = written(root, meros::apply(plan)?, &declaration, &state)?;
+        let applied = meros::apply(plan)?;
+        text::apply(root, &texts)?;
+        let mut written = written(root, applied, &declaration, &state, &absent)?;
+        for planned in texts {
+            let Some(text) = planned.written else {
+                continue;
+            };
+            let registries = declaration
+                .text_lineage(&planned.file)
+                .and_then(|lineage| Some((text.origin.package().to_owned(), lineage.registry?)))
+                .into_iter()
+                .collect();
+            let file = Written {
+                text: Some(text),
+                registries,
+                ..Written::default()
+            };
+            written.insert(planned.file, file);
+        }
         state::save(root, &written)?;
     }
     Ok(Synced { changes, verdict })
+}
+
+/// Fails for a file an output now writes whole that gens wrote values into, or the other way
+/// round: the two would write one file in one sync.
+fn switched(declaration: &Declaration, state: &State) -> Result<()> {
+    for file in declaration.files() {
+        let whole = declaration.text_lineage(file).is_some();
+        let Some(written) = state.get(file) else {
+            continue;
+        };
+        let before = written.text.is_some();
+        if whole != before && (before || !written.record.entries.is_empty()) {
+            return Err(format!(
+                "{file}: switches between values and a whole file; sync once without it first"
+            )
+            .into());
+        }
+    }
+    Ok(())
 }
 
 /// Takes over, as enforced, every value the files already hold where an output declares a unit.
@@ -104,29 +201,31 @@ fn changes(
     declaration: &Declaration,
     state: &State,
 ) -> Result<Vec<Change>> {
-    let mut changes = Vec::new();
+    let mut reported = Vec::new();
     for target in plan.targets() {
         let file = ProjectFile::within(root, target.file())?;
-        for (unit, outcome) in target.outcomes() {
-            if *outcome == Outcome::Unchanged {
+        let entries = state.get(&file).map(|written| &written.record.entries);
+        for (key, outcome) in target.outcomes() {
+            let recorded = entries.is_some_and(|entries| entries.contains_key(key));
+            let Some(changed) = Changed::of(outcome, recorded) else {
                 continue;
-            }
-            let unit = UnitPath::recorded(unit);
-            changes.push(Change {
+            };
+            let unit = UnitPath::recorded(key);
+            reported.push(Change {
                 lineage: lineage(&file, &unit, declaration, state),
                 file: file.clone(),
-                unit,
-                outcome: outcome.clone(),
+                unit: Some(unit),
+                changed,
             });
         }
     }
-    Ok(changes)
+    Ok(reported)
 }
 
 fn verdict(changes: &[Change], action: Action) -> Verdict {
     if changes
         .iter()
-        .any(|change| matches!(change.outcome, Outcome::Conflict(_)))
+        .any(|change| matches!(change.changed, Changed::Conflict(..) | Changed::Refused(_)))
     {
         Verdict::Conflicted
     } else if action == Action::Check && !changes.is_empty() {
@@ -149,55 +248,74 @@ fn lineage(
 }
 
 /// The state an applied plan leaves: per file still holding owned units, its record, the
-/// lineage of each unit, and the containers they lie in.
+/// lineage of each unit, and the containers they lie in. A file gens created that it no longer
+/// writes into is removed once empty.
 fn written(
     root: &Path,
     applied: Applied,
     declaration: &Declaration,
     before: &State,
+    absent: &BTreeSet<ProjectFile>,
 ) -> Result<State> {
-    applied
-        .targets
-        .into_iter()
-        .filter(|target| !target.record.entries.is_empty())
-        .map(|target| {
-            let file = ProjectFile::within(root, &target.file)?;
-            let containers = target::containers(declaration.file(&file), before.get(&file));
-            let lineages: Vec<(UnitPath, Lineage)> = target
-                .record
-                .entries
-                .keys()
-                .map(UnitPath::recorded)
-                .filter_map(|unit| {
-                    let lineage = lineage(&file, &unit, declaration, before)?;
-                    Some((unit, lineage))
-                })
-                .collect();
-            let sources = lineages
-                .iter()
-                .filter(|(_, lineage)| lineage.source != Source::Registry)
-                .map(|(unit, lineage)| (unit.clone(), lineage.source))
-                .collect();
-            let registries = lineages
-                .iter()
-                .filter_map(|(_, lineage)| {
-                    let registry = lineage.registry.clone()?;
-                    Some((lineage.origin.package().to_owned(), registry))
-                })
-                .collect();
-            let written = Written {
-                record: target.record,
-                registries,
-                origins: lineages
-                    .into_iter()
-                    .map(|(unit, lineage)| (unit, lineage.origin))
-                    .collect(),
-                sources,
-                containers,
-            };
-            Ok((file, written))
-        })
-        .collect()
+    let mut state = State::default();
+    for target in applied.targets {
+        let file = ProjectFile::within(root, &target.file)?;
+        let created =
+            absent.contains(&file) || before.get(&file).is_some_and(|written| written.created);
+        if target.record.entries.is_empty() {
+            if created {
+                remove_empty(root, &target.file)?;
+            }
+            continue;
+        }
+        let containers = target::containers(declaration.file(&file), before.get(&file));
+        let lineages: Vec<(UnitPath, Lineage)> = target
+            .record
+            .entries
+            .keys()
+            .map(UnitPath::recorded)
+            .filter_map(|unit| {
+                let lineage = lineage(&file, &unit, declaration, before)?;
+                Some((unit, lineage))
+            })
+            .collect();
+        let sources = lineages
+            .iter()
+            .filter(|(_, lineage)| lineage.source != Source::Registry)
+            .map(|(unit, lineage)| (unit.clone(), lineage.source))
+            .collect();
+        let registries = lineages
+            .iter()
+            .filter_map(|(_, lineage)| {
+                let registry = lineage.registry.clone()?;
+                Some((lineage.origin.package().to_owned(), registry))
+            })
+            .collect();
+        let written = Written {
+            record: target.record,
+            registries,
+            origins: lineages
+                .into_iter()
+                .map(|(unit, lineage)| (unit, lineage.origin))
+                .collect(),
+            sources,
+            containers,
+            text: None,
+            created,
+        };
+        state.insert(file, written);
+    }
+    Ok(state)
+}
+
+/// Removes a file holding nothing: no value, no comment.
+fn remove_empty(root: &Path, path: &Path) -> Result<()> {
+    match fs::read_to_string(path) {
+        Ok(text) if matches!(text.trim(), "" | "{}") => text::remove(root, path),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 impl fmt::Display for Change {
@@ -206,25 +324,26 @@ impl fmt::Display for Change {
             .lineage
             .as_ref()
             .map_or_else(|| "unknown".to_owned(), Lineage::to_string);
-        write!(
-            f,
-            "{}#{}: {} ← {origin}",
-            self.file,
-            self.unit,
-            described(&self.outcome)
-        )
+        write!(f, "{}", self.file)?;
+        if let Some(unit) = &self.unit {
+            write!(f, "#{unit}")?;
+        }
+        write!(f, ": {} ← {origin}", described(&self.changed))
     }
 }
 
-fn described(outcome: &Outcome) -> String {
-    match outcome {
-        Outcome::Unchanged => "unchanged".to_owned(),
-        Outcome::Created => "created".to_owned(),
-        Outcome::Replaced => "replaced".to_owned(),
-        Outcome::Removed => "removed".to_owned(),
-        Outcome::Released => "released".to_owned(),
-        Outcome::Forced(cause) => format!("forced, {}", value_cause(*cause)),
-        Outcome::Conflict(conflict) => format!("conflict, {}", cause(conflict.cause)),
+fn described(changed: &Changed) -> String {
+    match changed {
+        Changed::Created => "created".to_owned(),
+        Changed::Replaced => "replaced".to_owned(),
+        Changed::Removed => "removed".to_owned(),
+        Changed::Released => "released".to_owned(),
+        Changed::Forced(cause) => format!("forced, {}", value_cause(*cause)),
+        Changed::Conflict(Cause::Value(ValueCause::ForeignEdit), false) => {
+            "conflict, set outside gens; --adopt takes it over".to_owned()
+        }
+        Changed::Conflict(conflict, _) => format!("conflict, {}", cause(*conflict)),
+        Changed::Refused(reason) => format!("conflict, {reason}"),
     }
 }
 

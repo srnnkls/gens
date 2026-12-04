@@ -3,6 +3,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -12,13 +13,14 @@ use crate::Result;
 use crate::declaration::Declaration;
 use crate::state::{self, State};
 use crate::target;
+use crate::text;
 use crate::unit::{Lineage, ProjectFile, UnitPath};
 
-/// A unit in a project file, written `FILE#UNIT`.
+/// A unit in a project file, written `FILE#UNIT`, or a file written whole, `FILE`.
 #[derive(Debug, Clone)]
 pub(crate) struct Address {
     file: ProjectFile,
-    unit: UnitPath,
+    unit: Option<UnitPath>,
 }
 
 /// Whether a file still holds the value gens wrote for a unit.
@@ -47,10 +49,13 @@ impl FromStr for Address {
     type Err = Box<dyn Error + Send + Sync>;
 
     fn from_str(text: &str) -> std::result::Result<Self, Self::Err> {
-        let (file, unit) = text.split_once('#').ok_or("expected FILE#UNIT")?;
+        let (file, unit) = match text.split_once('#') {
+            Some((file, unit)) => (file, Some(UnitPath::try_from(unit.to_owned())?)),
+            None => (text, None),
+        };
         Ok(Self {
             file: ProjectFile::parse(file)?,
-            unit: UnitPath::try_from(unit.to_owned())?,
+            unit,
         })
     }
 }
@@ -60,7 +65,23 @@ pub(crate) fn explain(root: &Path, address: Address) -> Result<Explanation> {
     let written = state
         .remove(&address.file)
         .ok_or_else(|| Unexplained::NothingWritten(address.file.clone()))?;
-    let Some(lineage) = written.lineage(&address.unit) else {
+    let Some(unit) = &address.unit else {
+        let (Some(lineage), Some(text)) = (written.text_lineage(), &written.text) else {
+            return Err(Unexplained::NotOwned(address).into());
+        };
+        let held = fs::read(address.file.under(root)).map(|bytes| text::hash(&bytes));
+        let status = if held.is_ok_and(|held| held == text.hash) {
+            Status::AsWritten
+        } else {
+            Status::EditedSinceWritten
+        };
+        return Ok(Explanation {
+            address,
+            lineage,
+            status,
+        });
+    };
+    let Some(lineage) = written.lineage(unit) else {
         return Err(Unexplained::NotOwned(address).into());
     };
     // Retiring the unit in a dry plan tells mine from foreign: meros would remove only a unit
@@ -73,9 +94,7 @@ pub(crate) fn explain(root: &Path, address: Address) -> Result<Explanation> {
     let as_written = plan
         .targets()
         .flat_map(TargetPlan::outcomes)
-        .any(|(key, outcome)| {
-            key.as_str() == address.unit.as_str() && *outcome == Outcome::Removed
-        });
+        .any(|(key, outcome)| key.as_str() == unit.as_str() && *outcome == Outcome::Removed);
     let status = if as_written {
         Status::AsWritten
     } else {
@@ -90,7 +109,11 @@ pub(crate) fn explain(root: &Path, address: Address) -> Result<Explanation> {
 
 impl fmt::Display for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}#{}", self.file, self.unit)
+        write!(f, "{}", self.file)?;
+        match &self.unit {
+            Some(unit) => write!(f, "#{unit}"),
+            None => Ok(()),
+        }
     }
 }
 

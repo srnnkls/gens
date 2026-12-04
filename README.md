@@ -134,10 +134,20 @@ as for a single crate with default file names, mostly references to the data
 names `rust.lints.clippy.todo`, not just the file. Plain data stays in its own format — the rust
 package imports `lints.toml`, `rustfmt.toml` and `deny.toml` as they are.
 
+A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =
+{ tools.hk = "1.2.0" }` keeps lineage per value and lets a project override one, and a file gens
+created goes once nothing it wrote is left in it. Text writes a file whole, for formats gens
+cannot edit, like Pkl: `".loqui/hk/rust.pkl" = import "hk.pkl" as 'Text`. gens owns the whole
+text and reports and retracts it like a value: it creates the file, replaces it while it holds
+what gens wrote, conflicts once someone edits it, and removes it when no package writes it.
+`gens explain . .loqui/hk/rust.pkl` names its source. `| gens.Seed` on a file's output writes
+the file once, as a scaffold the project then owns.
+
 Where a file's place depends on the project, a kind in [`core/kinds`](core/kinds) owns it and
 places what every package writes there by facts gens reads: in a Cargo workspace, `[lints]` and
 `[package]` move into the root's `[workspace]` and every member inherits them; a project using
-`.rustfmt.toml` keeps that name. [`core/README.md`](core/README.md) covers the library and
+`.rustfmt.toml` keeps that name. A member with lints of its own conflicts instead, since Cargo
+refuses them beside inherited ones. [`core/README.md`](core/README.md) covers the library and
 the naming rules packages follow.
 
 ## Development

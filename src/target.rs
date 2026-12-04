@@ -11,7 +11,8 @@ use crate::state::{State, Written};
 use crate::unit::{Container, ProjectFile, UnitPath};
 
 /// Pairs each file's declared units with what was last written there; a file that is only
-/// recorded gets an empty declaration, so the units still mine are removed.
+/// recorded gets an empty declaration, so the units still mine are removed. Files written whole
+/// are left to [`crate::text`].
 pub(crate) fn targets(
     root: &Path,
     declaration: &Declaration,
@@ -20,6 +21,10 @@ pub(crate) fn targets(
     let files: BTreeSet<&ProjectFile> = declaration.files().chain(state.files()).collect();
     files
         .into_iter()
+        .filter(|file| match declaration.file(file) {
+            Some(_) => declaration.text_lineage(file).is_none(),
+            None => state.get(file).is_some_and(|last| last.text.is_none()),
+        })
         .map(|file| {
             let declared = declaration.file(file);
             let last = state.get(file);
@@ -36,7 +41,7 @@ pub(crate) fn targets(
                 })
                 .collect::<Result<_>>()?;
             Ok(Target {
-                format: file.format(),
+                format: file.format()?,
                 file: file.under(root),
                 schema,
                 declaration,

@@ -262,6 +262,21 @@ name = "beta"
 version = "0.1.0"
 ```
 
+## A member with lints of its own
+
+Cargo refuses inherited lints beside a member's own, so the sync conflicts until the member's
+lints move out; `--adopt` does not take them over.
+
+```scrut
+$ cp "$project/crates/alpha/Cargo.toml" "$PWD/alpha.keep" && printf '\n[lints.clippy]\nprint_stdout = "deny"\n' >>"$project/crates/alpha/Cargo.toml" && gens_sync && gens_sync --adopt
+crates/alpha/Cargo.toml#lints.workspace: conflict, the member sets lints of its own, which Cargo refuses beside inherited ones; move them to gens.ncl or use #[expect] ← rust.lints @ loqui
+[1]
+```
+
+```scrut
+$ mv "$PWD/alpha.keep" "$project/crates/alpha/Cargo.toml" && gens_sync --check
+```
+
 ## A project using `.rustfmt.toml` keeps that name
 
 ```scrut
@@ -292,6 +307,109 @@ $ loose="$PWD/loose" && mkdir -p "$loose" && printf '[package]\nname = "loose"\n
 $ run gens sync "$loose" --registry loqui="$registry/loqui" | grep hard_tabs; run gens explain "$loose" 'rustfmt.toml#hard_tabs'
 rustfmt.toml#hard_tabs: created ← local.outputs."rustfmt.toml".hard_tabs, from no registry entry
 rustfmt.toml#hard_tabs ← local.outputs."rustfmt.toml".hard_tabs, from no registry entry (as written)
+```
+
+## Files written whole
+
+A string writes its file whole, as text: gens owns all of it, a file in any format, and reports
+and retracts it like a value. `import "…" as 'Text` reads one from the registry. A record still
+writes values, into a file of their own too, and a file gens created goes once nothing gens
+wrote is left in it. A file marked `gens.Seed` is written once and then belongs to the project.
+
+```scrut
+$ common="$PWD/common" && whole="$PWD/whole" && mkdir -p "$common" "$whole" && printf 'amends "package://example/hk@1#/Config.pkl"\n' >"$common/hk.pkl" && printf '{ common = import "common.ncl" }\n' >"$common/main.ncl" && cat >"$common/common.ncl" <<'NCL'
+> let gens = import gens in
+> {
+>   common.outputs = {
+>     ".loqui/hk/common.pkl" = import "hk.pkl" as 'Text,
+>     ".config/mise/conf.d/loqui.toml" = { tools = { hk = "1.2.0", pkl = "0.28.0" } },
+>     "NOTES.md" | gens.Seed = "Notes for this project.\n",
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ printf 'let common = import common in\n{ registries.common.path = "../common" }\n& common.common\n' >"$whole/gens.ncl" && run gens sync "$whole" && cat "$whole/.loqui/hk/common.pkl" "$whole/.config/mise/conf.d/loqui.toml" && run gens sync "$whole" --check
+.config/mise/conf.d/loqui.toml#tools.hk: created ← common.outputs.".config/mise/conf.d/loqui.toml".tools.hk @ common
+.config/mise/conf.d/loqui.toml#tools.pkl: created ← common.outputs.".config/mise/conf.d/loqui.toml".tools.pkl @ common
+.loqui/hk/common.pkl: created ← import "hk.pkl" as 'Text @ common
+NOTES.md: created ← common.outputs."NOTES.md" @ common
+amends "package://example/hk@1#/Config.pkl"
+[tools]
+hk = "1.2.0"
+pkl = "0.28.0"
+```
+
+```scrut
+$ run gens explain "$whole" .loqui/hk/common.pkl
+.loqui/hk/common.pkl ← import "hk.pkl" as 'Text @ common (as written)
+```
+
+An edited file conflicts; an edited seeded file is the project's.
+
+```scrut
+$ echo '// mine' >>"$whole/.loqui/hk/common.pkl" && echo 'More notes.' >>"$whole/NOTES.md" && run gens sync "$whole"
+.loqui/hk/common.pkl: conflict, edited since written ← import "hk.pkl" as 'Text @ common
+[1]
+```
+
+```scrut
+$ cp "$common/hk.pkl" "$whole/.loqui/hk/common.pkl" && run gens sync "$whole" --check
+```
+
+Dropping the package removes what it wrote and releases the seeded file.
+
+```scrut
+$ printf '{}\n' >"$whole/gens.ncl" && run gens sync "$whole" && ls -A "$whole"
+.config/mise/conf.d/loqui.toml#tools.hk: removed ← common.outputs.".config/mise/conf.d/loqui.toml".tools.hk @ common
+.config/mise/conf.d/loqui.toml#tools.pkl: removed ← common.outputs.".config/mise/conf.d/loqui.toml".tools.pkl @ common
+.loqui/hk/common.pkl: removed ← import "hk.pkl" as 'Text @ common
+NOTES.md: released ← common.outputs."NOTES.md" @ common
+.gens
+NOTES.md
+gens.lock
+gens.ncl
+```
+
+A file gens did not write conflicts until `--adopt` takes it over.
+
+```scrut
+$ printf 'let common = import common in\n{ registries.common.path = "../common" }\n& common.common\n' >"$whole/gens.ncl" && mkdir -p "$whole/.loqui/hk" && echo 'amends "old.pkl"' >"$whole/.loqui/hk/common.pkl" && run gens sync "$whole" | grep common.pkl
+.loqui/hk/common.pkl: conflict, set outside gens; --adopt takes it over ← import "hk.pkl" as 'Text @ common
+```
+
+```scrut
+$ run gens sync "$whole" --adopt | grep common.pkl
+.loqui/hk/common.pkl: replaced ← import "hk.pkl" as 'Text @ common
+```
+
+A record marked `gens.Seed` seeds every value in it.
+
+```scrut
+$ printf 'let gens = import gens in\n{ seeded = { outputs = { "seed.toml" | gens.Seed = { a = 1 } } } }\n' >"$whole/gens.ncl" && run gens sync "$whole" | grep seed && sed -i.bak 's/^a = 1/a = 2/' "$whole/seed.toml" && rm "$whole/seed.toml.bak" && run gens sync "$whole" --check
+seed.toml#a: created ← seeded.outputs."seed.toml".a, from no registry entry
+```
+
+A file a kind owns takes values, a record of values needs a format gens edits, and a file written
+whole has one writer.
+
+```scrut
+$ printf '{ text = { outputs = { "rustfmt.toml" = "max_width = 80" } } }\n' >"$whole/gens.ncl" && run gens sync "$whole"
+error: text: rustfmt.toml belongs to a kind, which places values into it; its output is a record
+[1]
+```
+
+```scrut
+$ printf '{ text = { outputs = { "notes.txt" = { line = "x" } } } }\n' >"$whole/gens.ncl" && run gens sync "$whole"
+error: notes.txt: gens writes values into TOML, JSON and YAML; any other file is written whole, as text
+[1]
+```
+
+```scrut
+$ printf '{ one = { outputs = { "notes.txt" = "a" } }, two = { outputs = { "notes.txt" = "b" } } }\n' >"$whole/gens.ncl" && run gens sync "$whole"
+error: notes.txt: written by two.outputs."notes.txt" and by one.outputs."notes.txt"; a file written whole has one writer
+[1]
 ```
 
 ## A git registry

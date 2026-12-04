@@ -8,12 +8,13 @@ use std::path::{Component, Path, PathBuf};
 use meros::{Format, Identity, UnitKey};
 use serde::{Deserialize, Serialize};
 
-/// A file inside the project, by its path relative to the root, in a format meros can edit.
+/// A file inside the project, by its path relative to the root, and the format meros edits it
+/// in, when it is one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(try_from = "PathBuf", into = "PathBuf")]
 pub(crate) struct ProjectFile {
     path: PathBuf,
-    format: Format,
+    format: Option<Format>,
 }
 
 /// Why a path names no project file.
@@ -34,10 +35,10 @@ impl ProjectFile {
             return Err(FileError::Outside(path));
         }
         let format = match path.extension().and_then(|extension| extension.to_str()) {
-            Some("toml") => Format::Toml,
-            Some("json") => Format::Json,
-            Some("yaml" | "yml") => Format::Yaml,
-            _ => return Err(FileError::NoFormat(path)),
+            Some("toml") => Some(Format::Toml),
+            Some("json") => Some(Format::Json),
+            Some("yaml" | "yml") => Some(Format::Yaml),
+            _ => None,
         };
         Ok(Self { path, format })
     }
@@ -50,8 +51,10 @@ impl ProjectFile {
         Self::parse(relative)
     }
 
-    pub(crate) fn format(&self) -> Format {
+    /// The format values are written into the file in.
+    pub(crate) fn format(&self) -> Result<Format, FileError> {
         self.format
+            .ok_or_else(|| FileError::NoFormat(self.path.clone()))
     }
 
     /// The file's absolute path below `root`.
@@ -104,7 +107,11 @@ impl fmt::Display for FileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Outside(path) => write!(f, "{}: outside the project", path.display()),
-            Self::NoFormat(path) => write!(f, "{}: no format for this extension", path.display()),
+            Self::NoFormat(path) => write!(
+                f,
+                "{}: gens writes values into TOML, JSON and YAML; any other file is written whole, as text",
+                path.display()
+            ),
         }
     }
 }
@@ -386,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn project_files_stay_inside_the_project_and_have_a_format() {
+    fn project_files_stay_inside_the_project_and_values_need_a_format() {
         assert!(ProjectFile::parse("crates/a/Cargo.toml").is_ok());
         assert!(matches!(
             ProjectFile::parse("../Cargo.toml"),
@@ -397,8 +404,8 @@ mod tests {
             Err(FileError::Outside(_))
         ));
         assert!(matches!(
-            ProjectFile::parse("README.md"),
-            Err(FileError::NoFormat(_))
+            ProjectFile::parse("README.md").map(|file| file.format()),
+            Ok(Err(FileError::NoFormat(_)))
         ));
     }
 }

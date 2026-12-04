@@ -16,20 +16,53 @@ const HEADER: &str =
 
 /// What was last written in one file: meros's record, the origin of each unit, the registry
 /// each package came from, who set each unit's value where the registry did not, and the
-/// containers the units lay in, which meros needs again to retire them.
+/// containers the units lay in, which meros needs again to retire them; or the file's whole
+/// text. A file gens created goes once nothing gens wrote is left in it.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct Written {
+    #[serde(default, skip_serializing_if = "unrecorded")]
     pub(crate) record: Record,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) origins: BTreeMap<UnitPath, Origin>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) registries: BTreeMap<String, Provenance>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) sources: BTreeMap<UnitPath, Source>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) containers: BTreeMap<UnitPath, Container>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) text: Option<WrittenText>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) created: bool,
+}
+
+/// A file written whole: the hash of the text written, whether it was written once only, where
+/// it is defined and who set it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct WrittenText {
+    pub(crate) hash: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) seeded: bool,
+    pub(crate) origin: Origin,
+    #[serde(default)]
+    pub(crate) source: Source,
+}
+
+fn unrecorded(record: &Record) -> bool {
+    record.entries.is_empty()
 }
 
 impl Written {
+    /// Where the file written whole came from.
+    pub(crate) fn text_lineage(&self) -> Option<Lineage> {
+        let text = self.text.as_ref()?;
+        Some(Lineage {
+            origin: text.origin.clone(),
+            registry: self.registries.get(text.origin.package()).cloned(),
+            source: text.source,
+        })
+    }
+
     /// Where a written unit, or the list it is an element of, came from.
     pub(crate) fn lineage(&self, unit: &UnitPath) -> Option<Lineage> {
         let (unit, origin) = [unit.clone(), unit.declared()]
@@ -55,6 +88,10 @@ impl State {
 
     pub(crate) fn files(&self) -> impl Iterator<Item = &ProjectFile> {
         self.0.keys()
+    }
+
+    pub(crate) fn insert(&mut self, file: ProjectFile, written: Written) {
+        self.0.insert(file, written);
     }
 
     pub(crate) fn remove(&mut self, file: &ProjectFile) -> Option<Written> {

@@ -29,7 +29,7 @@ pub(crate) enum Command {
     Explain {
         /// The project root, holding `gens.ncl`.
         project: PathBuf,
-        /// The value, as `FILE#UNIT`.
+        /// The value, as `FILE#UNIT`, or a file written whole, as `FILE`.
         address: Address,
     },
 }

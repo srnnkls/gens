@@ -1,6 +1,6 @@
 //! Evaluates the project's `gens.ncl` with Nickel and reads what each package output declares.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use meros::{Declared, Policy, Value};
@@ -13,13 +13,14 @@ use nickel_lang_core::pretty::ident_quoted;
 use nickel_lang_core::term::record::Field;
 
 use crate::Result;
-use crate::declaration::{FileDeclaration, OutputDeclaration};
+use crate::declaration::{FileDeclaration, OutputDeclaration, Text};
 use crate::facts;
 use crate::fetch::Pins;
 use crate::graph::{self, CORE};
 use crate::nickel::{self, Nickel};
 use crate::sources::{self, Registry};
-use crate::unit::{Container, Origin, ProjectFile, Provenance, UnitPath};
+use crate::state;
+use crate::unit::{Container, Origin, ProjectFile, Provenance, Source, UnitPath};
 
 const DECLARATION: &str = "gens.ncl";
 /// The field of a package that names the values it writes into which files.
@@ -94,14 +95,20 @@ struct Package {
     outputs: Vec<OutputDeclaration>,
 }
 
-/// `gens.place` given the core library's kinds, with the options `gens.ncl` sets for them, and the facts each
-/// kind reads.
+/// How outputs are placed into the project's files: `gens.place` given the core library's kinds,
+/// with the options `gens.ncl` sets for them, and the facts each kind reads; and the files the
+/// kinds own.
+struct Placement {
+    place: NickelValue,
+    owned: BTreeSet<String>,
+}
+
 fn placement(
     nickel: &mut Nickel,
     declaration: &NickelValue,
     core: &Path,
     root: &Path,
-) -> Result<NickelValue> {
+) -> Result<Placement> {
     let core = nickel.load_package(core)?;
     let core = nickel.shallow(core)?;
     let kinds = nickel::field(&core, KINDS_FIELD).ok_or("core has no `kinds`")?;
@@ -111,9 +118,17 @@ fn placement(
         None => kinds,
     };
     let kinds = nickel.shallow(kinds)?;
+    let written = state::load(root)?;
     let mut facts = BTreeMap::new();
+    let mut owned = BTreeSet::new();
     for (name, kind) in fields(&kinds)? {
         let kind = nickel.shallow(kind)?;
+        let file = nickel::field(&kind, "file").ok_or(format!("kind {name}: no `file`"))?;
+        let file = nickel.shallow(file)?;
+        let file = file
+            .as_string()
+            .ok_or(format!("kind {name}: `file` names a file"))?;
+        owned.insert(file.as_str().to_owned());
         let provider = nickel::field(&kind, "facts").ok_or(format!("kind {name}: no `facts`"))?;
         let provider = nickel.shallow(provider)?;
         let provider = provider
@@ -123,7 +138,7 @@ fn placement(
                 "kind {name}: `facts` names a provider, as in 'cargo_workspace"
             ))?;
         if let std::collections::btree_map::Entry::Vacant(entry) = facts.entry(provider) {
-            let read = Nickel::data(facts::read(entry.key(), root)?)?;
+            let read = Nickel::data(facts::read(entry.key(), root, &written)?)?;
             entry.insert(read);
         }
     }
@@ -133,7 +148,10 @@ fn placement(
             .map(|(name, read)| (name.as_str(), read.clone())),
     );
     let place = nickel::field(&core, "place").ok_or("core has no `place`")?;
-    Ok(nickel.apply(place, [kinds, facts]))
+    Ok(Placement {
+        place: nickel.apply(place, [kinds, facts]),
+        owned,
+    })
 }
 
 /// The packages a record holds. A package lists the packages it `requires` and its `outputs`:
@@ -141,7 +159,7 @@ fn placement(
 fn packages(
     nickel: &mut Nickel,
     record: NickelValue,
-    place: &NickelValue,
+    place: &Placement,
 ) -> Result<BTreeMap<String, Package>> {
     let record = nickel.shallow(record)?;
     let mut packages = BTreeMap::new();
@@ -269,27 +287,56 @@ fn defined_in(package: &str, keys: &[String]) -> String {
 }
 
 /// What one binding declares, placed into the project's files, each unit with its path inside the
-/// binding's value.
+/// binding's value. Text for a file writes the file whole. A value marked `gens.Seed` is written
+/// once, and so is everything inside it.
 fn declare(
     nickel: &mut Nickel,
     package: &str,
     outputs: &NickelValue,
     binding: &Binding,
-    place: &NickelValue,
+    place: &Placement,
 ) -> Result<OutputDeclaration> {
     let mut value = outputs.clone();
+    let mut policy = Policy::Enforce;
     for key in &binding.keys {
         let record = nickel.shallow(value)?;
+        if nickel::fields(&record)
+            .any(|(name, field)| name == key && nickel::has_contract(field, "Seed"))
+        {
+            policy = Policy::CreateOnly;
+        }
         value = nickel::field(&record, key).ok_or(format!("{package}: no output {key}"))?;
     }
-    let inner = inner_paths(&nickel.deep(value.clone())?, None);
+    let evaluated = nickel.deep(value.clone())?;
+    if let ([file], Some(text)) = (binding.keys.as_slice(), evaluated.as_string()) {
+        if place.owned.contains(file) {
+            return Err(format!(
+                "{package}: {file} belongs to a kind, which places values into it; its output is a record"
+            )
+            .into());
+        }
+        let declaration = FileDeclaration {
+            text: Some(Text {
+                body: text.as_str().to_owned(),
+                policy,
+                source: Source::Registry,
+            }),
+            ..FileDeclaration::default()
+        };
+        return Ok(OutputDeclaration {
+            origin: Origin::new(package, &binding.origin),
+            registry: None,
+            files: BTreeMap::from([(ProjectFile::parse(file)?, declaration)]),
+        });
+    }
+    let inner = inner_paths(&evaluated, None);
     let nested = binding
         .keys
         .iter()
         .rev()
         .fold(value, |value, key| nickel.record([(key.as_str(), value)]));
-    let placed = nickel.apply(place.clone(), [nested]);
-    let mut files = files_declared(&nickel.deep(placed)?)?;
+    let placed = nickel.apply(place.place.clone(), [nested]);
+    let mut files = files_declared(&nickel.deep(placed)?, &policy)?;
     for declaration in files.values_mut() {
         declaration.inner = declaration
             .units
@@ -392,7 +439,10 @@ fn proposals(
 }
 
 /// The units one output declares, per file.
-fn files_declared(files: &NickelValue) -> Result<BTreeMap<ProjectFile, FileDeclaration>> {
+fn files_declared(
+    files: &NickelValue,
+    policy: &Policy,
+) -> Result<BTreeMap<ProjectFile, FileDeclaration>> {
     if files.as_record().is_none() {
         return Err("an output is a record of files".into());
     }
@@ -400,18 +450,15 @@ fn files_declared(files: &NickelValue) -> Result<BTreeMap<ProjectFile, FileDecla
         .map(|(file, values)| {
             let values = values.value.as_ref().ok_or(format!("{file}: no values"))?;
             if values.as_record().is_none() {
-                return Err(format!("{file}: expected a record").into());
+                return Err(format!("{file}: expected a record of values, or text").into());
             }
+            let file = ProjectFile::parse(file)?;
+            file.format()?;
             let mut declaration = FileDeclaration::default();
             for (key, field) in nickel::fields(values) {
-                split_field(
-                    UnitPath::top(key),
-                    field,
-                    &Policy::Enforce,
-                    &mut declaration,
-                )?;
+                split_field(UnitPath::top(key), field, policy, &mut declaration)?;
             }
-            Ok((ProjectFile::parse(file)?, declaration))
+            Ok((file, declaration))
         })
         .collect()
 }
@@ -434,7 +481,8 @@ fn split_field(
 }
 
 /// Splits a declared value into the units it owns: a record's fields and a list's elements one
-/// by one, down to plain values. `gens.freeze` owns a value as written.
+/// by one, down to plain values. `gens.freeze` owns a value as written; `gens.refuse` declares
+/// one and notes why it may not be written.
 fn split(
     path: UnitPath,
     expr: &NickelValue,
@@ -450,6 +498,20 @@ fn split(
             ("Freeze", Some(frozen)) => {
                 into.units.insert(path, declared(value(frozen)?));
                 Ok(())
+            }
+            ("Refuse", Some(refused)) => {
+                let field = |name| {
+                    nickel::fields(refused)
+                        .find(|(key, _)| *key == name)
+                        .and_then(|(_, field)| field.value.as_ref())
+                };
+                let reason = field("reason")
+                    .and_then(NickelValue::as_string)
+                    .ok_or(format!("{path}: a refusal gives its reason"))?;
+                into.refused
+                    .insert(path.clone(), reason.as_str().to_owned());
+                let value = field("value").ok_or(format!("{path}: a refusal has a value"))?;
+                split(path, value, policy, into)
             }
             (tag, _) => Err(format!("{path}: unknown mark '{tag}").into()),
         };
