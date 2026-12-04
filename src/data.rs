@@ -30,20 +30,27 @@ pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
 /// Writes a data file under a comment header, leaving a file that already holds the same text
 /// untouched.
 pub(crate) fn write<T: Serialize>(path: &Path, header: &str, data: &T) -> Result<()> {
-    let mut printer = Printer::default();
+    let mut text = String::new();
     for line in header.lines() {
-        writeln!(printer.out, "# {line}")?;
+        writeln!(text, "# {line}")?;
     }
-    data.serialize(&mut printer)?;
-    printer.out.push('\n');
-    if fs::read_to_string(path).ok().as_deref() == Some(printer.out.as_str()) {
+    text.push_str(&print(data)?);
+    text.push('\n');
+    if fs::read_to_string(path).ok().as_deref() == Some(text.as_str()) {
         return Ok(());
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(path, printer.out)?;
+    fs::write(path, text)?;
     Ok(())
+}
+
+/// Data as Nickel source.
+pub(crate) fn print<T: Serialize>(data: &T) -> Printed<String> {
+    let mut printer = Printer::default();
+    data.serialize(&mut printer)?;
+    Ok(printer.out)
 }
 
 /// What printing a value gives.

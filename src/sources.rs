@@ -16,6 +16,8 @@ use crate::Result;
 pub(crate) const FIELD: &str = "registries";
 /// The field of a registry's manifest naming the oldest gens it works with.
 const GENS: &str = "gens";
+/// The field of a registry's manifest naming the registry, as `gens init` declares it.
+const NAME: &str = "name";
 /// The file next to a registry's `main.ncl` declaring what the registry needs.
 pub(crate) const MANIFEST: &str = "manifest.ncl";
 
@@ -54,6 +56,7 @@ pub(crate) fn declared(ast: &Ast<'_>) -> Result<BTreeMap<String, Registry>> {
 /// works with.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Manifest {
+    pub(crate) name: Option<String>,
     pub(crate) gens: Option<String>,
     pub(crate) registries: BTreeMap<String, Registry>,
 }
@@ -61,13 +64,19 @@ pub(crate) struct Manifest {
 /// The manifest a parsed `manifest.ncl` holds.
 pub(crate) fn manifest(ast: &Ast<'_>) -> Result<Manifest> {
     let mut found = BTreeMap::new();
-    collect(ast, &[FIELD, GENS], &mut found)?;
+    collect(ast, &[FIELD, GENS, NAME], &mut found)?;
     let gens = match found.remove(GENS) {
         None => None,
         Some(Value::String(version)) => Some(version),
         Some(_) => return Err(format!("`{GENS}` is a version, as in \"0.1\"").into()),
     };
+    let name = match found.remove(NAME) {
+        None => None,
+        Some(Value::String(name)) => Some(name),
+        Some(_) => return Err(format!("`{NAME}` is a string, as in \"loqui\"").into()),
+    };
     Ok(Manifest {
+        name,
         gens,
         registries: registries(found.remove(FIELD))?,
     })
@@ -96,7 +105,10 @@ fn registry(name: &str, spec: Value) -> Result<Registry> {
         Some(_) => Err(format!("registry {name}: `{key}` is a string")),
     };
     let path = text("path")?;
-    let url = text("git")?;
+    let url = text("git")?
+        .map(|url| expand(&url))
+        .transpose()
+        .map_err(|error| format!("registry {name}: {error}"))?;
     let dir = text("dir")?;
     let revisions = [
         text("branch")?.map(Revision::Branch),
@@ -126,6 +138,33 @@ fn registry(name: &str, spec: Value) -> Result<Registry> {
         (None, Some(path)) if revision == Revision::Default => Ok(Registry::Path(path.into())),
         (None, Some(_)) => Err(format!("registry {name}: a `path` has no revision").into()),
         _ => Err(format!("registry {name}: set one of `git` and `path`").into()),
+    }
+}
+
+/// A git URL, written out from a forge's short form, as `github:srnnkls/loqui`; any other URL
+/// as it is.
+pub(crate) fn expand(url: &str) -> std::result::Result<String, String> {
+    let Some((forge, path)) = url.split_once(':') else {
+        return Ok(url.to_owned());
+    };
+    let forges = phora::config::builtin_forges();
+    match forges
+        .get(forge)
+        .and_then(|host| host.remote.as_ref()?.https_template())
+    {
+        Some(template) if !path.is_empty() && !path.starts_with('/') => {
+            Ok(phora::config::fill_template(template, path))
+        }
+        _ if path.starts_with("//") || forge.contains(['.', '@', '/']) => Ok(url.to_owned()),
+        _ => Err(format!(
+            "`{url}` is neither a URL nor a forge's short form, as `github:owner/repo`; the \
+             forges are {}",
+            forges
+                .keys()
+                .map(|forge| format!("`{forge}:`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
     }
 }
 
@@ -280,6 +319,24 @@ mod tests {
             r#"let branch = "main" in { registries.loqui = { git = "u", branch = branch } }"#,
         );
         assert!(declared.is_err_and(|error| error.to_string().contains("literal data only")));
+    }
+
+    #[test]
+    fn a_forge_short_form_is_written_out() -> TestResult {
+        assert_eq!(
+            expand("github:srnnkls/loqui")?,
+            "https://github.com/srnnkls/loqui.git"
+        );
+        for url in [
+            "https://example.com/loqui",
+            "git@github.com:srnnkls/loqui.git",
+            "/srv/git/loqui",
+            "file:///srv/git/loqui",
+        ] {
+            assert_eq!(expand(url)?, url);
+        }
+        assert!(expand("gitea:srnnkls/loqui").is_err_and(|error| error.contains("`github:")));
+        Ok(())
     }
 
     #[test]

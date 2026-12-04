@@ -47,7 +47,19 @@ let loqui = import loqui in
 
 `registries` is read before anything is imported, so it holds literal data: `git` with one of
 `branch`, `tag` or `rev` and optionally the `dir` inside the repository, or a `path` relative to
-the project. Sync:
+the project. `git` takes a URL or a forge's short form, as `github:srnnkls/loqui`, for the forges
+phora knows: `github`, `gitlab`, `codeberg`, `sr.ht` and `bitbucket`.
+
+`gens init` writes that file, declaring the registry by the name its manifest gives it, and
+syncs; run again with more packages, it appends them to the chain of `&`. A failed sync leaves
+`gens.ncl` and `gens.lock` as they were.
+
+```console
+$ gens init . --git github:srnnkls/loqui rust
+$ gens init . loqui.python
+```
+
+Sync:
 
 ```console
 $ gens sync .
@@ -116,10 +128,11 @@ each a record of packages, and a `manifest.ncl` next to it, when present, declar
 registry needs, in literal data like `gens.ncl`'s `registries`:
 
 ```nickel
-{ gens = "0.1", registries.base = { git = "https://github.com/srnnkls/base", tag = "v2" } }
+{ name = "loqui", gens = "0.1", registries.base = { git = "github:srnnkls/base", tag = "v2" } }
 ```
 
-`gens` is the oldest gens the registry works with; an older one refuses it. `registries` are the
+`name` is the name `gens init` declares the registry by; a project's `registries` may still import
+it by another. `gens` is the oldest gens the registry works with; an older one refuses it. `registries` are the
 registry's own, imported under its own names: `import base` in the registry finds them, `import
 base` in the project does not. A `path` there is relative to the registry and stays in its
 checkout. Every registry imports `gens` without declaring it. The project's `gens.lock` pins every

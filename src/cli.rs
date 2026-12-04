@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand};
 
 use crate::explain::Address;
+use crate::init::Entry;
 
 /// Keeps a project's files aligned with the packages its `gens.ncl` declares.
 #[derive(Debug, Parser)]
@@ -16,6 +17,8 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Writes `gens.ncl` merging registry packages, or merges more into it, then syncs.
+    Init(InitArgs),
     /// Writes the declared values into the project's files.
     Sync(SyncArgs),
     /// Moves registry pins in `gens.lock` to their revisions' current commits.
@@ -39,7 +42,7 @@ pub(crate) struct SyncArgs {
     /// The project root, holding `gens.ncl`.
     pub(crate) project: PathBuf,
     /// A local directory to use for a registry gens.ncl declares.
-    #[arg(long = "registry", value_name = "NAME=DIR", value_parser = registry_override)]
+    #[arg(long = "registry", value_name = "NAME=DIR", value_parser = named::<PathBuf>)]
     pub(crate) registries: Vec<(String, PathBuf)>,
     /// Reports what would change without writing; fails if anything would.
     #[arg(long)]
@@ -49,12 +52,45 @@ pub(crate) struct SyncArgs {
     pub(crate) adopt: bool,
 }
 
-fn registry_override(argument: &str) -> Result<(String, PathBuf), String> {
+#[derive(Debug, Args)]
+pub(crate) struct InitArgs {
+    /// The project root, where `gens.ncl` goes.
+    pub(crate) project: PathBuf,
+    /// The packages to merge, as `loqui.rust`, or `rust` from the registry --git or --path
+    /// declares.
+    #[arg(required = true, value_name = "PACKAGE")]
+    pub(crate) entries: Vec<Entry>,
+    /// Declares a git registry, by URL or a forge's short form, as `github:srnnkls/loqui`; its
+    /// manifest names it.
+    #[arg(long, value_name = "URL", conflicts_with = "path")]
+    pub(crate) git: Option<String>,
+    /// Declares a registry in a directory, absolute or relative to the project; its manifest
+    /// names it.
+    #[arg(long, value_name = "DIR")]
+    pub(crate) path: Option<String>,
+    /// The directory inside the git repository holding the registry.
+    #[arg(long, requires = "git")]
+    pub(crate) dir: Option<String>,
+    /// The branch to follow; the repository's default branch when no revision is given.
+    #[arg(long, requires = "git", conflicts_with_all = ["tag", "rev"])]
+    pub(crate) branch: Option<String>,
+    /// The tag to pin.
+    #[arg(long, requires = "git", conflicts_with = "rev")]
+    pub(crate) tag: Option<String>,
+    /// The commit to pin.
+    #[arg(long, requires = "git")]
+    pub(crate) rev: Option<String>,
+    /// Takes over values already present where a package declares them.
+    #[arg(long)]
+    pub(crate) adopt: bool,
+}
+
+fn named<T: From<String>>(argument: &str) -> Result<(String, T), String> {
     match argument.split_once('=') {
-        Some((name, dir)) if !name.is_empty() && !dir.is_empty() => {
-            Ok((name.to_owned(), dir.into()))
+        Some((name, value)) if !name.is_empty() && !value.is_empty() => {
+            Ok((name.to_owned(), value.to_owned().into()))
         }
-        _ => Err(format!("expected NAME=DIR, got `{argument}`")),
+        _ => Err(format!("expected NAME=VALUE, got `{argument}`")),
     }
 }
 

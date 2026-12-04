@@ -18,7 +18,7 @@ use crate::data;
 use crate::sources::Revision;
 use crate::unit::short;
 
-const LOCK: &str = "gens.lock";
+pub(crate) const LOCK: &str = "gens.lock";
 const HEADER: &str =
     "Written by gens: the commit each git registry is pinned to. `gens update` moves pins.";
 

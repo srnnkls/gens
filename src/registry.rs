@@ -23,7 +23,7 @@ use crate::sources::{self, Registry};
 use crate::state;
 use crate::unit::{Container, Origin, ProjectFile, Provenance, Source, UnitPath};
 
-const DECLARATION: &str = "gens.ncl";
+pub(crate) const DECLARATION: &str = "gens.ncl";
 /// The field of a package that names the values it writes into which files.
 const OUTPUTS: &str = "outputs";
 /// The field of `gens.ncl` that sets the kinds' options.

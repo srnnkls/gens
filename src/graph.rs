@@ -81,6 +81,44 @@ fn core() -> Registry {
     }
 }
 
+/// The name a registry's manifest gives it. A git registry is fetched at the revision it names
+/// now, without pinning it.
+pub(crate) fn name(root: &Path, registry: &Registry) -> Result<String> {
+    let dir = match registry {
+        Registry::Git { url, revision, dir } => {
+            let key = url
+                .trim_end_matches('/')
+                .rsplit(['/', ':'])
+                .next()
+                .map_or("registry", |name| name.trim_end_matches(".git"));
+            let checkout = Fetcher::open(root, Pins::Keep)?.fetch(
+                key,
+                &Source {
+                    url,
+                    revision,
+                    dir: dir.as_deref(),
+                },
+            )?;
+            dir.as_ref()
+                .map_or_else(|| checkout.dir.clone(), |dir| checkout.dir.join(dir))
+        }
+        Registry::Path(path) => root.join(path),
+    };
+    let manifest = dir.join(MANIFEST);
+    let name = if manifest.is_file() {
+        Nickel::new([]).parse(&manifest, sources::manifest)?.name
+    } else {
+        None
+    };
+    name.ok_or_else(|| {
+        format!(
+            "{}: the registry names itself in {MANIFEST}, as `name = \"loqui\"`",
+            dir.display()
+        )
+        .into()
+    })
+}
+
 /// Where a registry was found.
 struct Located {
     dir: PathBuf,

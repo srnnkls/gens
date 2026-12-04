@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use codespan_reporting::term::termcolor::NoColor;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, AstAlloc, Node};
-use nickel_lang_core::cache::{CacheHub, InputFormat};
+use nickel_lang_core::cache::{CacheHub, InputFormat, SourcePath};
 use nickel_lang_core::closurize::Closurize;
 use nickel_lang_core::error::{Error as NickelError, IntoDiagnostics, NullReporter};
 use nickel_lang_core::eval::cache::CacheImpl;
@@ -77,6 +77,22 @@ impl Nickel {
             .context
             .import_resolver
             .sources
+            .parse_nickel(&alloc, file)
+            .map_err(|errors| self.report(errors.into()))?;
+        read(&ast)
+    }
+
+    /// Reads the syntax tree of Nickel source text, reported as the file at `path`.
+    pub(crate) fn parse_text<T>(
+        &mut self,
+        path: &Path,
+        text: String,
+        read: impl FnOnce(&Ast<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let sources = &mut self.context.import_resolver.sources;
+        let file = sources.add_string(SourcePath::Path(path.to_owned(), InputFormat::Nickel), text);
+        let alloc = AstAlloc::new();
+        let ast = sources
             .parse_nickel(&alloc, file)
             .map_err(|errors| self.report(errors.into()))?;
         read(&ast)
