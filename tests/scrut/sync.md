@@ -384,6 +384,21 @@ $ run gens sync "$whole" --adopt | grep common.pkl
 .loqui/hk/common.pkl: replaced ← import "hk.pkl" as 'Text @ common
 ```
 
+A template is a Nickel file that is a function of its values, returning the text; its argument
+pattern names what it needs, and a caller that leaves one out fails to evaluate.
+
+```scrut
+$ printf 'fun { python, .. } => m%%"\n  amends "package://example/hk@1#/Config.pkl"\n  python = "%%{python}"\n\n"%%\n' >"$common/hk.pkl.ncl" && printf '{ templated = { outputs = { ".loqui/hk/python.pkl" = (import "hk.pkl.ncl") { python = "3.13" } } } }\n' >"$common/templated.ncl" && printf '{ templated = import "templated.ncl" }\n' >"$common/main.ncl" && printf 'let common = import common in\n{ registries.common.path = "../common" }\n& common.templated\n' >"$whole/gens.ncl" && run gens sync "$whole" | grep python && cat "$whole/.loqui/hk/python.pkl"
+.loqui/hk/python.pkl: created ← (import "hk.pkl.ncl") { python = "3.13" } @ common
+amends "package://example/hk@1#/Config.pkl"
+python = "3.13"
+```
+
+```scrut
+$ printf '{ templated = { outputs = { ".loqui/hk/python.pkl" = (import "hk.pkl.ncl") {} } } }\n' >"$common/templated.ncl" && run gens sync "$whole" 2>&1 | head -1
+error: error: destructuring failed
+```
+
 A record marked `gens.Seed` seeds every value in it.
 
 ```scrut
