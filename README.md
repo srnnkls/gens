@@ -52,7 +52,11 @@ phora knows: `github`, `gitlab`, `codeberg`, `sr.ht` and `bitbucket`.
 
 `gens init` writes that file, declaring the registry by the name its manifest gives it, and
 syncs; run again with more packages, it appends them to the chain of `&`. A failed sync leaves
-`gens.ncl` and `gens.lock` as they were.
+`gens.ncl` and `gens.lock` as they were. In a project that already has its setup, `--keep` writes
+each value it holds where a package declares another into `gens.ncl`, as an override at the path
+the package defines it at, so the project's deviations from the registry are listed there;
+`--adopt` takes the registry's values instead. `--set go.module=example.com/demo` writes a value
+into `gens.ncl`, as for one a package leaves to the project.
 
 ```console
 $ gens init . --git github:srnnkls/loqui rust
@@ -123,22 +127,32 @@ Two packages writing the same value is an error, and the sync names both.
 
 ## Writing packages
 
-A directory with a `main.ncl` is a registry. Its `main.ncl` names the entries a project merges,
-each a record of packages, and a `manifest.ncl` next to it, when present, declares what the
-registry needs, in literal data like `gens.ncl`'s `registries`:
+A registry is a directory whose `gens.ncl` names it, the gens it needs, and the directory of
+each entry a project merges, in literal data like `registries`:
 
 ```nickel
-{ name = "loqui", gens = "0.1", registries.base = { git = "github:srnnkls/base", tag = "v2" } }
+{
+  name = "loqui",
+  gens = "0.1",
+  packages = { rust = "rust/gens", python = "python/gens" },
+  registries.base = { git = "github:srnnkls/base", tag = "v2" },
+}
 ```
 
-`name` is the name `gens init` declares the registry by; a project's `registries` may still import
-it by another. `gens` is the oldest gens the registry works with; an older one refuses it. `registries` are the
-registry's own, imported under its own names: `import base` in the registry finds them, `import
-base` in the project does not. A `path` there is relative to the registry and stays in its
-checkout. Every registry imports `gens` without declaring it. The project's `gens.lock` pins every
-registry, its own and those registries import; a registry `gens.ncl` declares serves every
-registry importing the same repository and directory, and two registries asking for one at
-different revisions conflict.
+Each entry's directory holds a `main.ncl`, a record of packages: `loqui.rust` is
+`rust/gens/main.ncl`. A registry without `packages` names its entries in a root `main.ncl`
+instead. `name` is the name `gens init` declares the registry by; a project's `registries` may
+still import it by another. `gens` is the oldest gens the registry works with; an older one
+refuses it. `registries` are the registry's own, imported under its own names: `import base` in
+the registry finds them, `import base` in the project does not. A `path` there is relative to the
+registry and stays in its checkout. Every registry imports `gens` without declaring it. The
+project's `gens.lock` pins every registry, its own and those registries import; a registry
+`gens.ncl` declares serves every registry importing the same repository and directory, and two
+registries asking for one at different revisions conflict.
+
+The same `gens.ncl` is a project's declaration once evaluated, so a registry's repository can
+use its own packages: it imports itself by its own name, `let loqui = import loqui in { name =
+"loqui", … } & loqui.python`, and a project importing the registry reads only the literal fields.
 
 Each package's `main.ncl` declares its data and its `outputs`: per file, what goes into it, written
 as for a single crate with default file names, mostly references to the data
@@ -147,7 +161,9 @@ names `rust.lints.clippy.todo`, not just the file. Plain data stays in its own f
 package imports `lints.toml`, `rustfmt.toml` and `deny.toml` as they are. Every value is a
 default the project can override, so a package declares its data through `gens.defaults`,
 `rust = gens.defaults { lints = import "lints.toml", … } & { outputs = { … } }`, and a marked
-value beside it with `| default`; gens refuses a value at any other priority.
+value beside it with `| default`; gens refuses a value at any other priority. A value the project
+must set is declared by its contract alone beside `gens.defaults`, `module | String`; the project
+sets it with a plain field, and a project leaving it out fails the sync.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =
 { tools.hk = "1.2.0" }` keeps lineage per value and lets a project override one, and a file gens

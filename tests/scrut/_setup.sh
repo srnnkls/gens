@@ -58,7 +58,7 @@ loqui_repo() {
 	loqui_git="$PWD/loqui-git"
 	cp -R "$registry/loqui" "$loqui_git"
 	git -C "$loqui_git" init -q -b main
-	git -C "$loqui_git" add main.ncl manifest.ncl packages
+	git -C "$loqui_git" add gens.ncl packages
 	git -C "$loqui_git" commit -qm "loqui"
 }
 

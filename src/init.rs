@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -16,8 +17,10 @@ use serde::Serialize;
 
 use crate::Result;
 use crate::data;
-use crate::nickel::Nickel;
+use crate::nickel::{self, Nickel};
 use crate::sources::{self, Registry};
+use crate::sync::Change;
+use crate::unit::{ProjectFile, UnitPath};
 
 /// A value a registry exports, merged into the project as `loqui.rust`; a bare `rust` names one
 /// of the registry `gens init` declares.
@@ -132,7 +135,7 @@ fn top(nickel: &mut Nickel, path: &Path, text: String) -> Result<Top> {
         let mut merged = BTreeSet::new();
         operands(ast, &mut merged);
         Ok(Top {
-            declared: sources::declared(ast)?,
+            declared: sources::project(ast)?,
             imported,
             merged,
         })
@@ -266,4 +269,129 @@ fn merges<'a>(entries: impl Iterator<Item = &'a Entry>) -> String {
         .map(|entry| format!("& {entry}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A value the project held where a package declares another, kept as an override in `gens.ncl`.
+pub(crate) struct Kept {
+    file: ProjectFile,
+    unit: Option<UnitPath>,
+    at: Entry,
+}
+
+impl fmt::Display for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.file)?;
+        if let Some(unit) = &self.unit {
+            write!(f, "#{}", unit.as_str())?;
+        }
+        write!(f, ": kept in gens.ncl as {}", self.at)
+    }
+}
+
+/// The values set outside gens, as a record overriding each where its package defines it.
+pub(crate) fn keep<'a>(
+    root: &Path,
+    changes: impl IntoIterator<Item = &'a Change>,
+) -> Result<(Vec<Kept>, Option<String>)> {
+    let mut nickel = Nickel::new([]);
+    let mut kept = Vec::new();
+    let mut overrides = serde_json::Map::new();
+    for (file, unit, lineage) in changes.into_iter().filter_map(Change::foreign) {
+        let origin = lineage.origin.to_string();
+        let at = nickel
+            .parse_text(Path::new("lineage"), origin, |ast| Ok(accessed(ast)))
+            .ok()
+            .flatten()
+            .filter(|names| names.get(1).is_none_or(|name| name != "outputs"));
+        let Some(at) = at else { continue };
+        let value = match unit {
+            None => serde_json::Value::String(fs::read_to_string(file.under(root))?),
+            Some(unit) => {
+                let Some(keys) = unit_keys(unit.as_str()) else {
+                    continue;
+                };
+                let mut value = nickel.load(&file.under(root))?;
+                for key in &keys {
+                    let record = nickel.shallow(value)?;
+                    value = nickel::field(&record, key)
+                        .ok_or_else(|| format!("{file}#{}: no value", unit.as_str()))?;
+                }
+                serde_json::to_value(nickel.deep(value)?)?
+            }
+        };
+        if insert(&mut overrides, &at, value) {
+            kept.push(Kept {
+                file: file.clone(),
+                unit: unit.cloned(),
+                at: Entry(at),
+            });
+        }
+    }
+    let record = (!overrides.is_empty())
+        .then(|| data::print(&overrides))
+        .transpose()?;
+    Ok((kept, record))
+}
+
+/// The keys of a unit's address, unless it selects a list element.
+fn unit_keys(mut text: &str) -> Option<Vec<String>> {
+    let mut keys = Vec::new();
+    loop {
+        if text.starts_with('"') {
+            let mut stream = serde_json::Deserializer::from_str(text).into_iter::<String>();
+            keys.push(stream.next()?.ok()?);
+            text = &text[stream.byte_offset()..];
+        } else {
+            let end = text.find(['.', '[']).unwrap_or(text.len());
+            keys.push(text[..end].to_owned());
+            text = &text[end..];
+        }
+        match text.strip_prefix('.') {
+            Some(rest) => text = rest,
+            None if text.is_empty() => return Some(keys),
+            None => return None,
+        }
+    }
+}
+
+/// Places a value at a path of nested records, unless the path crosses one already placed.
+fn insert(
+    into: &mut serde_json::Map<String, serde_json::Value>,
+    path: &[String],
+    value: serde_json::Value,
+) -> bool {
+    let Some((last, parents)) = path.split_last() else {
+        return false;
+    };
+    let mut record = into;
+    for name in parents {
+        let entry = record
+            .entry(name.clone())
+            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+        let serde_json::Value::Object(inner) = entry else {
+            return false;
+        };
+        record = inner;
+    }
+    if record.contains_key(last) {
+        return false;
+    }
+    record.insert(last.clone(), value);
+    true
+}
+
+/// A record setting each path to its string value.
+pub(crate) fn assign(sets: &[(String, String)]) -> Result<String> {
+    let mut record = serde_json::Map::new();
+    for (path, value) in sets {
+        let Entry(names) = path.parse()?;
+        if !insert(
+            &mut record,
+            &names,
+            serde_json::Value::String(value.clone()),
+        ) {
+            return Err(format!("--set {path}: set twice, or inside another value set").into());
+        }
+    }
+    Ok(data::print(&record)?)
 }

@@ -10,7 +10,11 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 
+use nickel_lang_core::identifier::Ident;
+use nickel_lang_core::pretty::ident_quoted;
+
 use crate::Result;
+use crate::data;
 use crate::fetch::{Fetcher, Moved, Pins, Source};
 use crate::nickel::Nickel;
 use crate::sources::{self, MANIFEST, Registry, Revision};
@@ -25,7 +29,7 @@ const CORE_GIT_VARIABLE: &str = "GENS_CORE_GIT";
 const CORE_DIR: &str = "core";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The file a registry is imported by.
-const INDEX: &str = "main.ncl";
+pub(crate) const INDEX: &str = "main.ncl";
 
 /// The registries a project uses. A registry's key is the name `gens.ncl` gives it, or the path
 /// of names leading to it, as `loqui/base`.
@@ -39,6 +43,9 @@ pub(crate) struct Graph {
     pub(crate) imports: BTreeMap<String, BTreeMap<String, String>>,
     /// The keys of the registries `gens.ncl` declares.
     pub(crate) declared: BTreeSet<String>,
+    /// The `main.ncl` of each registry whose manifest names its entries' directories, by the
+    /// registry's directory.
+    pub(crate) indexes: BTreeMap<PathBuf, String>,
 }
 
 impl Graph {
@@ -192,19 +199,27 @@ impl Resolver<'_> {
     /// Adds a located registry to the graph and queues the registries its manifest declares.
     fn visit(&mut self, key: String, located: &Located) -> Result<()> {
         let dir = &located.dir;
-        if !dir.join(INDEX).is_file() {
-            return Err(format!("registry {key}: {} has no {INDEX}", dir.display()).into());
-        }
-        if let Some((_, commit)) = &located.checkout {
-            self.graph.commits.insert(key.clone(), commit.clone());
-        }
-        self.graph.dirs.insert(key.clone(), dir.clone());
         let manifest = match dir.join(MANIFEST) {
             path if path.is_file() => Nickel::new([])
                 .parse(&path, sources::manifest)
                 .map_err(|error| format!("registry {key}: {error}"))?,
             _ => sources::Manifest::default(),
         };
+        if !manifest.packages.is_empty() {
+            self.graph
+                .indexes
+                .insert(dir.clone(), index(&manifest.packages)?);
+        } else if !dir.join(INDEX).is_file() {
+            return Err(format!(
+                "registry {key}: {} has no {INDEX}, and its {MANIFEST} names no `packages`",
+                dir.display()
+            )
+            .into());
+        }
+        if let Some((_, commit)) = &located.checkout {
+            self.graph.commits.insert(key.clone(), commit.clone());
+        }
+        self.graph.dirs.insert(key.clone(), dir.clone());
         if let Some(needed) = &manifest.gens {
             check_version(&key, needed)?;
         }
@@ -285,7 +300,7 @@ impl Resolver<'_> {
                 })
             }
             (Registry::Path(path), None) => Ok(Located {
-                dir: self.root.join(path),
+                dir: normalize(&self.root.join(path)),
                 checkout: None,
             }),
             (Registry::Path(path), Some(parent)) => {
@@ -346,6 +361,21 @@ pub(crate) fn update(
 }
 
 /// A path with `.` and `..` resolved lexically.
+/// A registry's `main.ncl`: a record importing each entry's.
+fn index(packages: &BTreeMap<String, PathBuf>) -> Result<String> {
+    let entries: Vec<String> = packages
+        .iter()
+        .map(|(entry, dir)| {
+            let file = data::print(&format!("{}/{INDEX}", dir.display()))?;
+            Ok(format!(
+                "  {} = import {file},\n",
+                ident_quoted(Ident::new(entry))
+            ))
+        })
+        .collect::<Result<_>>()?;
+    Ok(format!("{{\n{}}}\n", entries.concat()))
+}
+
 fn normalize(path: &Path) -> PathBuf {
     let mut normal = PathBuf::new();
     for component in path.components() {

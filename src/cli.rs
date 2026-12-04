@@ -81,8 +81,14 @@ pub(crate) struct InitArgs {
     #[arg(long, requires = "git")]
     pub(crate) rev: Option<String>,
     /// Takes over values already present where a package declares them.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "keep")]
     pub(crate) adopt: bool,
+    /// Keeps values already present where a package declares others, as overrides in `gens.ncl`.
+    #[arg(long)]
+    pub(crate) keep: bool,
+    /// Sets a package value in `gens.ncl`, as `go.module=example.com/demo`; the value is a string.
+    #[arg(long = "set", value_name = "PATH=VALUE", value_parser = named::<String>)]
+    pub(crate) sets: Vec<(String, String)>,
 }
 
 fn named<T: From<String>>(argument: &str) -> Result<(String, T), String> {

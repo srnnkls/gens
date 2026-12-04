@@ -1,6 +1,7 @@
 //! The registries a file declares in its `registries` field, read from the parsed file before
 //! anything is imported: a registry's directory must be known before `import loqui` resolves.
-//! `gens.ncl` declares the project's registries, a registry's manifest those it imports itself.
+//! A `gens.ncl` is a project's and a registry's manifest at once: as a registry's, its literal
+//! fields name the registry, its entries and the registries it imports.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -18,8 +19,12 @@ pub(crate) const FIELD: &str = "registries";
 const GENS: &str = "gens";
 /// The field of a registry's manifest naming the registry, as `gens init` declares it.
 const NAME: &str = "name";
-/// The file next to a registry's `main.ncl` declaring what the registry needs.
-pub(crate) const MANIFEST: &str = "manifest.ncl";
+/// The field of a registry's manifest naming the directory of each entry's `main.ncl`.
+const PACKAGES: &str = "packages";
+/// The fields a manifest reads, which hold no package.
+pub(crate) const FIELDS: [&str; 4] = [FIELD, GENS, NAME, PACKAGES];
+/// The file at a registry's root declaring what the registry is and needs.
+pub(crate) const MANIFEST: &str = "gens.ncl";
 
 /// Where a registry comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,19 +57,39 @@ pub(crate) fn declared(ast: &Ast<'_>) -> Result<BTreeMap<String, Registry>> {
     registries(found.remove(FIELD))
 }
 
+/// The registries a project's parsed `gens.ncl` declares, and the project itself when its
+/// manifest names entries, under its own name.
+pub(crate) fn project(ast: &Ast<'_>) -> Result<BTreeMap<String, Registry>> {
+    let mut registries = declared(ast)?;
+    if let Manifest {
+        name: Some(name),
+        packages,
+        ..
+    } = manifest(ast)?
+        && !packages.is_empty()
+    {
+        registries
+            .entry(name)
+            .or_insert_with(|| Registry::Path(PathBuf::new()));
+    }
+    Ok(registries)
+}
+
 /// What a registry needs, from its manifest: the registries it imports, and the oldest gens it
 /// works with.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Manifest {
     pub(crate) name: Option<String>,
+    /// Each entry's directory, relative to the registry's root.
+    pub(crate) packages: BTreeMap<String, PathBuf>,
     pub(crate) gens: Option<String>,
     pub(crate) registries: BTreeMap<String, Registry>,
 }
 
-/// The manifest a parsed `manifest.ncl` holds.
+/// The manifest a parsed `gens.ncl` holds.
 pub(crate) fn manifest(ast: &Ast<'_>) -> Result<Manifest> {
     let mut found = BTreeMap::new();
-    collect(ast, &[FIELD, GENS, NAME], &mut found)?;
+    collect(ast, &FIELDS, &mut found)?;
     let gens = match found.remove(GENS) {
         None => None,
         Some(Value::String(version)) => Some(version),
@@ -75,8 +100,22 @@ pub(crate) fn manifest(ast: &Ast<'_>) -> Result<Manifest> {
         Some(Value::String(name)) => Some(name),
         Some(_) => return Err(format!("`{NAME}` is a string, as in \"loqui\"").into()),
     };
+    let packages = match found.remove(PACKAGES) {
+        None => BTreeMap::new(),
+        Some(Value::Map(packages)) => packages
+            .into_iter()
+            .map(|(entry, dir)| match dir {
+                Value::String(dir) if inside(Path::new(&dir)) => Ok((entry, PathBuf::from(dir))),
+                _ => Err(format!(
+                    "`{PACKAGES}.{entry}` is a directory inside the registry"
+                )),
+            })
+            .collect::<std::result::Result<_, _>>()?,
+        Some(_) => return Err(format!("`{PACKAGES}` maps entries to directories").into()),
+    };
     Ok(Manifest {
         name,
+        packages,
         gens,
         registries: registries(found.remove(FIELD))?,
     })
@@ -124,9 +163,7 @@ fn registry(name: &str, spec: Value) -> Result<Registry> {
         return Err(format!("registry {name}: set one of `branch`, `tag` and `rev`").into());
     }
     if let Some(dir) = &dir
-        && !Path::new(dir)
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
+        && !inside(Path::new(dir))
     {
         return Err(format!("registry {name}: `dir` is a directory inside the repository").into());
     }
@@ -139,6 +176,14 @@ fn registry(name: &str, spec: Value) -> Result<Registry> {
         (None, Some(_)) => Err(format!("registry {name}: a `path` has no revision").into()),
         _ => Err(format!("registry {name}: set one of `git` and `path`").into()),
     }
+}
+
+/// Whether a path names a directory below the one it is relative to.
+fn inside(path: &Path) -> bool {
+    path.components().next().is_some()
+        && path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
 }
 
 /// A git URL, written out from a forge's short form, as `github:srnnkls/loqui`; any other URL

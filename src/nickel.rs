@@ -139,15 +139,23 @@ impl Nickel {
             .map_err(|error| self.report(error))
     }
 
+    /// Stands in Nickel source for a file, read wherever the file is imported or loaded.
+    pub(crate) fn source(&mut self, path: &Path, text: String) {
+        self.context
+            .import_resolver
+            .sources
+            .add_string(SourcePath::Path(path.to_owned(), InputFormat::Nickel), text);
+    }
+
     fn add(&mut self, path: &Path) -> Result<FileId> {
         let format = InputFormat::from_path(path).unwrap_or_default();
         let file = self
             .context
             .import_resolver
             .sources
-            .add_file(path, format)
+            .get_or_add_file(path, format)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        Ok(file)
+        Ok(file.inner())
     }
 
     /// A record of the given fields.

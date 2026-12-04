@@ -41,9 +41,12 @@ pub(crate) fn outputs(
     let mut nickel = Nickel::new([]);
     let (top_level, imports) = graph.package_map();
     nickel.packages(top_level, imports);
+    for (dir, index) in &graph.indexes {
+        nickel.source(&dir.join(graph::INDEX), index.clone());
+    }
     let declaration = nickel.load(&root.join(DECLARATION))?;
     let place = placement(&mut nickel, &declaration, &graph.dirs[CORE], root)?;
-    let declared = packages(&mut nickel, declaration, &place)?;
+    let declared = packages(&mut nickel, declaration, &place, Evaluation::Whole)?;
     for (name, package) in &declared {
         if let Some(required) = package
             .requires
@@ -62,10 +65,11 @@ pub(crate) fn outputs(
         .map(|(key, dir)| (key.clone(), dir.clone()))
         .collect();
     let (proposed, providers) = proposals(&mut nickel, &registries, &declared)?;
-    let proposed: Vec<OutputDeclaration> = packages(&mut nickel, proposed, &place)?
-        .into_values()
-        .flat_map(|package| package.outputs)
-        .collect();
+    let proposed: Vec<OutputDeclaration> =
+        packages(&mut nickel, proposed, &place, Evaluation::Partial)?
+            .into_values()
+            .flat_map(|package| package.outputs)
+            .collect();
     Ok(declared
         .into_values()
         .flat_map(|package| package.outputs)
@@ -87,7 +91,7 @@ pub(crate) fn outputs(
 
 /// The registries the project's `gens.ncl` declares, read without evaluating it.
 pub(crate) fn registries(root: &Path) -> Result<BTreeMap<String, Registry>> {
-    Nickel::new([]).parse(&root.join(DECLARATION), sources::declared)
+    Nickel::new([]).parse(&root.join(DECLARATION), sources::project)
 }
 
 /// A package as evaluated: the packages it requires and what its outputs declare.
@@ -157,10 +161,19 @@ fn placement(
 
 /// The packages a record holds. A package lists the packages it `requires` and its `outputs`:
 /// per output, a record of files, which `place` puts into the project's files.
+/// Whether a value that fails to evaluate fails the whole evaluation, or leaves out the output
+/// binding it belongs to: the registries' entries alone lack the values a project must set.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Evaluation {
+    Whole,
+    Partial,
+}
+
 fn packages(
     nickel: &mut Nickel,
     record: NickelValue,
     place: &Placement,
+    evaluation: Evaluation,
 ) -> Result<BTreeMap<String, Package>> {
     let record = nickel.shallow(record)?;
     let mut packages = BTreeMap::new();
@@ -176,7 +189,11 @@ fn packages(
         let mut declared = Vec::new();
         if let Some(outputs) = nickel::field(&package, OUTPUTS) {
             for binding in bindings(nickel, &name, &package, &outputs)? {
-                declared.push(declare(nickel, &name, &outputs, &binding, place)?);
+                match declare(nickel, &name, &outputs, &binding, place) {
+                    Ok(output) => declared.push(output),
+                    Err(_) if evaluation == Evaluation::Partial => {}
+                    Err(error) => return Err(error),
+                }
             }
         }
         packages.insert(
@@ -394,7 +411,7 @@ fn package_fields(record: &NickelValue) -> Result<Vec<(String, NickelValue)>> {
     }
     nickel::fields(record)
         .filter(|(name, field)| {
-            *name != sources::FIELD && *name != KINDS_FIELD && !nickel::is_hidden(field)
+            !sources::FIELDS.contains(name) && *name != KINDS_FIELD && !nickel::is_hidden(field)
         })
         .map(|(name, field)| {
             let package = field

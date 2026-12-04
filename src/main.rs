@@ -96,6 +96,39 @@ fn report(synced: &sync::Synced) -> ExitCode {
 }
 
 /// Writes `gens.ncl` and syncs; a failed sync leaves `gens.ncl` and `gens.lock` as they were.
+/// Syncs; with `keep`, writes the values the project set outside gens into `gens.ncl` and syncs
+/// again, reporting both syncs' changes once.
+fn sync_keeping(
+    root: &std::path::Path,
+    declaration: &std::path::Path,
+    existing: Existing,
+    keep: bool,
+) -> Result<(sync::Synced, Vec<init::Kept>)> {
+    let run = || sync::sync(root, &BTreeMap::new(), Action::Apply, existing);
+    let synced = run()?;
+    if !keep {
+        return Ok((synced, Vec::new()));
+    }
+    let (kept, overrides) = init::keep(root, &synced.changes)?;
+    let Some(overrides) = overrides else {
+        return Ok((synced, kept));
+    };
+    let current = fs::read_to_string(declaration)?;
+    fs::write(
+        declaration,
+        format!("{}\n& {overrides}\n", current.trim_end()),
+    )?;
+    let mut again = run()?;
+    let mut changes: Vec<_> = synced
+        .changes
+        .into_iter()
+        .filter(|change| !change.left())
+        .collect();
+    changes.append(&mut again.changes);
+    again.changes = changes;
+    Ok((again, kept))
+}
+
 fn init(arguments: InitArgs) -> Result<ExitCode> {
     let InitArgs {
         project,
@@ -107,6 +140,8 @@ fn init(arguments: InitArgs) -> Result<ExitCode> {
         tag,
         rev,
         adopt,
+        keep,
+        sets,
     } = arguments;
     let declared = (git.is_some() || path.is_some()).then_some(Declared {
         git,
@@ -139,24 +174,28 @@ fn init(arguments: InitArgs) -> Result<ExitCode> {
         .map(|entry| entry.within(name.as_deref()))
         .collect::<Result<Vec<_>>>()?;
     let registry = name.as_deref().zip(declared.as_ref());
-    let Some(text) = init::declaration(&declaration, held[0].as_deref(), registry, &entries)?
-    else {
-        return Ok(report(&sync::sync(
-            &root,
-            &BTreeMap::new(),
-            Action::Apply,
-            existing(adopt),
-        )?));
-    };
-    fs::write(&declaration, &text)?;
-    match sync::sync(&root, &BTreeMap::new(), Action::Apply, existing(adopt)) {
-        Ok(synced) => {
+    let mut text = init::declaration(&declaration, held[0].as_deref(), registry, &entries)?;
+    if !sets.is_empty() {
+        let base = text.as_deref().or(held[0].as_deref()).unwrap_or_default();
+        text = Some(format!("{}\n& {}\n", base.trim_end(), init::assign(&sets)?));
+    }
+    if let Some(text) = &text {
+        fs::write(&declaration, text)?;
+    }
+    let synced = sync_keeping(&root, &declaration, existing(adopt), keep);
+    match synced {
+        Ok((synced, kept)) => {
             let written = if held[0].is_some() {
                 "replaced"
             } else {
                 "created"
             };
-            println!("{}: {written}", registry::DECLARATION);
+            if text.is_some() || !kept.is_empty() {
+                println!("{}: {written}", registry::DECLARATION);
+            }
+            for kept in &kept {
+                println!("{kept}");
+            }
             Ok(report(&synced))
         }
         Err(error) => {

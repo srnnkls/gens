@@ -42,6 +42,26 @@ pub(crate) struct Change {
     lineage: Option<Lineage>,
 }
 
+impl Change {
+    /// A unit, or a file written whole, the project set outside gens where a package's entry
+    /// declares another value, with where that value is defined.
+    pub(crate) fn foreign(&self) -> Option<(&ProjectFile, Option<&UnitPath>, &Lineage)> {
+        match (&self.changed, &self.lineage) {
+            (Changed::Conflict(Cause::Value(ValueCause::ForeignEdit), false), Some(lineage))
+                if lineage.source == Source::Registry =>
+            {
+                Some((&self.file, self.unit.as_ref(), lineage))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the sync left the unit or file as it is.
+    pub(crate) fn left(&self) -> bool {
+        matches!(self.changed, Changed::Conflict(..) | Changed::Refused(_))
+    }
+}
+
 /// What a sync does to a unit or a file written whole, when it does anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Changed {

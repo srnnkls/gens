@@ -502,12 +502,12 @@ error: registry gens is not pinned in gens.lock; a sync pins it
 
 ## A registry's own registries
 
-A registry's manifest, `manifest.ncl` next to its `main.ncl`, declares the registries it imports
-under names of its own, in every file of the registry, and the oldest gens it works with. A
-`path` there is relative to the registry.
+A registry's manifest, its `gens.ncl`, declares the registries it imports under names of its
+own, in every file of the registry, and the oldest gens it works with. A `path` there is relative
+to the registry.
 
 ```scrut
-$ extra="$PWD/extra" && mkdir -p "$extra/base" "$PWD/nested" && printf '{ registries.base.path = "base", gens = "0.1" }\n' >"$extra/manifest.ncl" && printf '{ tool = import "tool.ncl" }\n' >"$extra/main.ncl" && printf 'let base = import base in\n{ tool = { outputs = { "rustfmt.toml" = base.format } } }\n' >"$extra/tool.ncl" && printf '{ format = { max_width = 90 } }\n' >"$extra/base/main.ncl" && printf 'let extra = import extra in\n{ registries.extra.path = "../extra" }\n& extra.tool\n' >"$PWD/nested/gens.ncl"
+$ extra="$PWD/extra" && mkdir -p "$extra/base" "$PWD/nested" && printf '{ registries.base.path = "base", gens = "0.1" }\n' >"$extra/gens.ncl" && printf '{ tool = import "tool.ncl" }\n' >"$extra/main.ncl" && printf 'let base = import base in\n{ tool = { outputs = { "rustfmt.toml" = base.format } } }\n' >"$extra/tool.ncl" && printf '{ format = { max_width = 90 } }\n' >"$extra/base/main.ncl" && printf 'let extra = import extra in\n{ registries.extra.path = "../extra" }\n& extra.tool\n' >"$PWD/nested/gens.ncl"
 ```
 
 ```scrut
@@ -519,13 +519,13 @@ max_width = 90
 A registry needing a newer gens is refused, and so is one declaring gens's core library, `gens`, itself.
 
 ```scrut
-$ printf '{ gens = "99.0" }\n' >"$extra/manifest.ncl" && run gens sync "$PWD/nested"
+$ printf '{ gens = "99.0" }\n' >"$extra/gens.ncl" && run gens sync "$PWD/nested"
 error: registry extra needs gens 99.0 or newer; this is gens 0.1.2
 [1]
 ```
 
 ```scrut
-$ printf '{ registries.gens.path = "base" }\n' >"$extra/manifest.ncl" && run gens sync "$PWD/nested"
+$ printf '{ registries.gens.path = "base" }\n' >"$extra/gens.ncl" && run gens sync "$PWD/nested"
 error: registry extra: `gens` is gens's core library, which every registry imports; a manifest names the gens it needs as `gens = "0.1"`
 [1]
 ```
