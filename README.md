@@ -140,11 +140,11 @@ created goes once nothing it wrote is left in it. Text writes a file whole, for 
 cannot edit, like Pkl: `".loqui/hk/rust.pkl" = import "hk.pkl" as 'Text`. gens owns the whole
 text and reports and retracts it like a value: it creates the file, replaces it while it holds
 what gens wrote, conflicts once someone edits it, and removes it when no package writes it.
-`gens explain . .loqui/hk/rust.pkl` names its source. A template is a Nickel file that is a
-function of its values, `fun { python, .. } => m%"python = "%{python}""%`, called where the
-package writes it: `".loqui/hk/python.pkl" = (import "hk.pkl.ncl") { python = "3.13" }`. Its
-argument pattern names what it needs. `| gens.Seed` on a file's output writes the file once, as
-a scaffold the project then owns.
+`gens explain . .loqui/hk/rust.pkl` names its source. A template stays a file in its own format,
+with Nickel interpolations where values go, `python = "%{python}"`, and imports as a function of
+those values: `".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) { python = "3.13" }`.
+A value the caller leaves out fails as a missing field, pointing into the template. `| gens.Seed`
+on a file's output writes the file once, as a scaffold the project then owns.
 
 Where a file's place depends on the project, a kind in [`core/kinds`](core/kinds) owns it and
 places what every package writes there by facts gens reads: in a Cargo workspace, `[lints]` and
