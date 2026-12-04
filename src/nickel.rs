@@ -188,7 +188,8 @@ impl Nickel {
         value.closurize(&mut self.context.cache, Environment::new())
     }
 
-    /// Renders an error with the sources it points into.
+    /// Renders an error with the sources it points into, without the leading `error: ` gens
+    /// prints before every error.
     fn report(&self, error: NickelError) -> Box<dyn std::error::Error> {
         let mut files = self.context.import_resolver.sources.files().clone();
         let diagnostics = error.into_diagnostics(&mut files);
@@ -201,7 +202,10 @@ impl Nickel {
                 return error.to_string().into();
             }
         }
-        String::from_utf8_lossy(&text.into_inner()).into()
+        let text = String::from_utf8_lossy(&text.into_inner()).into_owned();
+        text.strip_prefix("error: ")
+            .map_or_else(|| text.clone(), str::to_owned)
+            .into()
     }
 }
 

@@ -109,7 +109,7 @@ A plain field that differs from the registry is refused, naming both values.
 
 ```scrut
 $ declare_setup '  rust.lints.clippy.todo = "warn",' && gens_sync
-error: error: non mergeable terms
+error: non mergeable terms
    ┌─ <REGISTRY>/loqui/packages/rust/lints.toml:14:8
    │
 14 │ todo = "deny"
@@ -397,7 +397,7 @@ python = "3.13"
 
 ```scrut
 $ printf '{ templated = { outputs = { ".loqui/hk/python.pkl" = (import "python.pkl" as '"'"'Template) {} } } }\n' >"$common/templated.ncl" && run gens sync "$whole" 2>&1 | head -1
-error: error: missing field `python`
+error: missing field `python`
 ```
 
 A record marked `gens.Seed` seeds every value in it.
