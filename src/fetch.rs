@@ -256,7 +256,10 @@ impl Store {
             .or_else(|_| self.git.resolve(&request, ResolvePolicy::Refresh))
             .map_err(|error| format!("registry {name}: {error}"))?;
         let partial = self.dir.join(format!(".{commit}.{}", std::process::id()));
-        for entry in self.git.inventory(&resolved.snapshot, None)?.entries {
+        let entries = self.git.inventory(&resolved.snapshot, None)?.entries;
+        let paths: Vec<_> = entries.iter().map(|entry| entry.path.clone()).collect();
+        self.git.prefetch(&resolved.snapshot, &paths)?;
+        for entry in entries {
             let path = partial.join(entry.path.as_str());
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
