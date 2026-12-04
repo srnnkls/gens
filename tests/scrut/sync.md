@@ -82,10 +82,10 @@ $ mv "$PWD/rustfmt.keep" "$project/rustfmt.toml"
 
 ## The project customizes the package
 
-`| force` replaces a registry value, a plain field adds one.
+A registry declares every value a default: a plain field replaces one, or adds one.
 
 ```scrut
-$ declare_setup '  rust.lints.clippy.todo | force = "warn",
+$ declare_setup '  rust.lints.clippy.todo = "warn",
 >   rust.lints.clippy.print_stdout = "deny",' && gens_sync
 Cargo.toml#lints.clippy.print_stdout: created ← rust.lints.clippy.print_stdout @ loqui, set in gens.ncl
 Cargo.toml#lints.clippy.todo: replaced ← rust.lints.clippy.todo @ loqui, set in gens.ncl
@@ -105,38 +105,10 @@ Cargo.toml#lints.clippy.todo ← rust.lints.clippy.todo @ loqui, set in gens.ncl
 Cargo.toml#lints.clippy.unwrap_used ← rust.lints.clippy.unwrap_used @ loqui (as written)
 ```
 
-A plain field that differs from the registry is refused, naming both values.
-
-```scrut
-$ declare_setup '  rust.lints.clippy.todo = "warn",' && gens_sync
-error: non mergeable terms
-   ┌─ <REGISTRY>/loqui/packages/rust/lints.toml:14:8
-   │
-14 │ todo = "deny"
-   │        ^^^^^^ cannot merge this expression
-   │
-   ┌─ <ROOT>/project/gens.ncl:5:28
-   │  
- 2 │ ╭ { registries.loqui.git = "https://github.com/srnnkls/loqui" }
- 3 │ │ & loqui.rust
- 4 │ │ & {
- 5 │ │   rust.lints.clippy.todo = "warn",
-   │ │                            ^^^^^^ with this expression
- 6 │ │ }
-   │ ╰─' originally merged here
-   │  
-   = Merge operands have the same merge priority but they can't be combined.
-   = Both values are of type String but they aren't equal.
-   = String values can only be merged if they are equal
-
-
-[1]
-```
-
 A seeded value is the project's once written: a bump in the file stays.
 
 ```scrut
-$ declare_setup '  rust.lints.clippy.todo | force = "warn",
+$ declare_setup '  rust.lints.clippy.todo = "warn",
 >   rust.lints.clippy.print_stdout = "deny",' && cp "$project/rust-toolchain.toml" "$PWD/toolchain.keep" && sed -i.bak 's/^channel = .*/channel = "1.100.2"/' "$project/rust-toolchain.toml" && rm "$project/rust-toolchain.toml.bak" && gens_sync && grep '^channel' "$project/rust-toolchain.toml"
 channel = "1.100.2"
 ```
@@ -148,9 +120,9 @@ $ mv "$PWD/toolchain.keep" "$project/rust-toolchain.toml"
 Set in `gens.ncl` instead, the value is kept in sync like every other override.
 
 ```scrut
-$ declare_setup '  rust.lints.clippy.todo | force = "warn",
+$ declare_setup '  rust.lints.clippy.todo = "warn",
 >   rust.lints.clippy.print_stdout = "deny",
->   rust.toolchain.channel | force = "1.101.0",' && gens_sync && grep '^channel' "$project/rust-toolchain.toml"
+>   rust.toolchain.channel = "1.101.0",' && gens_sync && grep '^channel' "$project/rust-toolchain.toml"
 rust-toolchain.toml#toolchain.channel: replaced ← rust.toolchain.channel @ loqui, set in gens.ncl
 channel = "1.101.0"
 ```
@@ -197,7 +169,7 @@ error: --registry other: gens.ncl declares no registry other
 The table moves to `[workspace.lints]` and every crate inherits it.
 
 ```scrut
-$ declare_setup '  rust.lints.clippy.todo | force = "warn",
+$ declare_setup '  rust.lints.clippy.todo = "warn",
 >   rust.lints.clippy.print_stdout = "deny",' && printf '\n[workspace]\nmembers = ["crates/*"]\n' >>"$project/Cargo.toml" && add_crate crates/alpha && add_crate crates/beta
 ```
 
@@ -427,6 +399,39 @@ error: notes.txt: gens writes values into TOML, JSON and YAML; any other file is
 $ printf '{ one = { outputs = { "notes.txt" = "a" } }, two = { outputs = { "notes.txt" = "b" } } }\n' >"$whole/gens.ncl" && run gens sync "$whole"
 error: notes.txt: written by two.outputs."notes.txt" and by one.outputs."notes.txt"; a file written whole has one writer
 [1]
+```
+
+## A registry's packages declare defaults
+
+Every value a registry's package declares is a default, so a project overrides it with a plain
+field. A package value at any other priority is refused, naming it; `outputs` only routes values.
+
+```scrut
+$ strict="$PWD/strict" && own="$PWD/own" && mkdir -p "$strict" "$own" && printf '{ strict = import "strict.ncl" }\n' >"$strict/main.ncl" && printf '{ strict = { data.name = "x", data.size = 1, outputs = { "strict.toml" = { name = strict.data.name } } } }\n' >"$strict/strict.ncl" && printf 'let strict = import strict in\n{ registries.strict.path = "../strict" }\n& strict.strict\n' >"$own/gens.ncl" && run gens sync "$own"
+error: registry strict: strict.data.name and 1 more value are not `| default`; a package declares every value a default, data through `gens.defaults`, so a project overrides one with a plain field
+[1]
+```
+
+`gens.defaults` makes every value in a record a default; a plain field in `gens.ncl` overrides one.
+
+```scrut
+$ printf 'let gens = import gens in\n{ strict = gens.defaults { data = { name = "x", size = 1 } } & { outputs = { "strict.toml" = { name = strict.data.name } } } }\n' >"$strict/strict.ncl" && run gens sync "$own" && printf 'let strict = import strict in\n{ registries.strict.path = "../strict" }\n& strict.strict\n& { strict.data.name = "y" }\n' >"$own/gens.ncl" && run gens sync "$own" && cat "$own/strict.toml"
+strict.toml#name: created ← strict.data.name @ strict
+strict.toml#name: replaced ← strict.data.name @ strict, set in gens.ncl
+name = "y"
+```
+
+`gens.defaults` rebuilds a record's fields, which drops their annotations: a marked field inside
+it is refused, and goes beside it instead.
+
+```scrut
+$ printf 'let gens = import gens in\n{ strict = gens.defaults { data = { name | gens.Seed = "x" } } & { outputs = { "strict.toml" = { name = strict.data.name } } } }\n' >"$strict/strict.ncl" && run gens sync "$own"
+error: registry strict: strict.ncl: `gens.defaults` would drop the annotations on data.name; declare it `| default` beside `gens.defaults`
+[1]
+```
+
+```scrut
+$ printf 'let gens = import gens in\n{ strict = { data.name | gens.Seed | default = "x" } & { outputs = { "strict.toml" = { name = strict.data.name } } } }\n' >"$strict/strict.ncl" && run gens sync "$own" --check
 ```
 
 ## A git registry

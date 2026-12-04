@@ -19,7 +19,7 @@ use nickel_lang_core::label::{Label, MergeLabel};
 use nickel_lang_core::package::PackageMap;
 use nickel_lang_core::position::{PosIdx, RawSpan, TermPos};
 use nickel_lang_core::term::record::{Field, RecordData};
-use nickel_lang_core::term::{BinaryOp, Term};
+use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
 use serde::Deserialize;
 
@@ -268,6 +268,15 @@ pub(crate) fn has_contract(field: &Field, name: &str) -> bool {
             .iter()
             .any(|contract| contract.typ.to_string().rsplit('.').next() == Some(name))
     })
+}
+
+/// Whether a field is declared `| default`, which any other value overrides.
+pub(crate) fn is_default(field: &Field) -> bool {
+    field
+        .metadata
+        .0
+        .as_ref()
+        .is_some_and(|metadata| metadata.priority == MergePriority::Bottom)
 }
 
 /// Whether a field is left out of exports.

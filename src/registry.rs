@@ -14,6 +14,7 @@ use nickel_lang_core::term::record::Field;
 
 use crate::Result;
 use crate::declaration::{FileDeclaration, OutputDeclaration, Text};
+use crate::defaults;
 use crate::facts;
 use crate::fetch::Pins;
 use crate::graph::{self, CORE};
@@ -414,6 +415,7 @@ fn proposals(
     let mut proposed = nickel.record([]);
     let mut providers = BTreeMap::new();
     for (name, dir) in registries {
+        defaults::keep_marks(nickel, name, dir)?;
         let index = nickel.load_package(dir)?;
         let index = nickel.shallow(index)?;
         for (_, entry) in nickel::fields(&index) {
@@ -426,6 +428,9 @@ fn proposals(
                 .iter()
                 .all(|package| declared.contains_key(*package));
             if !packages.is_empty() && merged {
+                for (package, value) in fields(&entry)? {
+                    defaults::require(nickel, name, &package, value)?;
+                }
                 providers.extend(
                     packages
                         .iter()

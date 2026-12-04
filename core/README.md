@@ -2,7 +2,8 @@
 
 gens's core library, which every package imports as `import gens`: `place`, which puts an
 output's files into the project, the kinds of file whose place depends on the project
-(`kinds/`), and the markers gens reads (`freeze`, `refuse`, `Seed`). gens fetches it from this directory of
+(`kinds/`), the markers gens reads (`freeze`, `refuse`, `Seed`), and `defaults`, which declares
+a record of data as defaults. gens fetches it from this directory of
 the gens repository at the running gens's tag. The packages themselves live in registries
 (`../registry/loqui/`): a registry's `main.ncl` names them, and each package's `main.ncl`
 declares data and `outputs`, per file what goes into it.
@@ -12,8 +13,9 @@ and places what a package writes there with `place`, a function of those facts a
 from `outputs`. gens applies it to each value on its own, so every unit keeps its lineage: the
 expression the value was written as (`rust.lints`) and the path inside it.
 
-A project's `gens.ncl` merges packages and customizes them: a plain field extends a value,
-`| force` overrides one, and overriding without `force` fails naming both values.
+A package declares every value `| default`, and gens refuses a registry's package value at any
+other priority, so a project's `gens.ncl` customizes a package with plain fields: one replaces a
+value, a new one extends a table. `outputs` and `requires` only route values and are left out.
 
 ```nickel
 let loqui = import loqui in
@@ -21,13 +23,16 @@ let loqui = import loqui in
 & loqui.rust
 & {
   kinds.cargo.lints = 'package,
-  rust.lints.clippy.todo | force = "warn",
+  rust.lints.clippy.todo = "warn",
   rust.lints.clippy.print_stdout = "deny",
 }
 ```
 
-Fixed data stays a plain file, imported as it is (`lints = import "lints.toml"`); a project
-merges into it like into any record.
+Fixed data stays a plain file, declared through `gens.defaults`, which makes each value in a record
+a default: `lints = gens.defaults (import "lints.toml")`. Nickel puts a priority on one field,
+never on the fields under it, so a `| default` on a record would let any override replace it
+whole. `gens.defaults` rebuilds the fields and drops their other annotations, so a marked field
+goes beside it, `toolchain.channel | gens.Seed | default = "1.100.1"`; gens refuses one inside.
 
 ## Naming
 

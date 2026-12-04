@@ -24,6 +24,26 @@
     rustfmt = import "kinds/rustfmt.ncl",
   },
 
+  # Marks every value in a record `| default`, which a project overrides with a plain field: a
+  # package declares data through it, as `lints = gens.defaults (import "lints.toml")`. Nickel
+  # puts a priority on one field, never on the fields under it, so records stay plain and only
+  # their values take the priority. The fields lose any other annotation, so a field marked
+  # `gens.Seed` is declared `| default` outside it; gens refuses one inside.
+  defaults = fun data =>
+    data
+    |> std.record.to_array
+    |> std.array.fold_left
+      (fun marked { field = name, value = held } =>
+        marked
+        & (
+          if std.is_record held then
+            { "%{name}" = defaults held }
+          else
+            { "%{name}" | default = held }
+        )
+      )
+      {},
+
   # Owns a table or list exactly as written: nothing may be added, and a list keeps its order.
   freeze = fun value => 'Freeze value,
 

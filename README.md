@@ -42,7 +42,7 @@ imports each by name:
 let loqui = import loqui in
 { registries.loqui.git = "https://github.com/srnnkls/loqui" }
 & loqui.rust
-& { rust.lints.clippy.todo | force = "warn" }
+& { rust.lints.clippy.todo = "warn" }
 ```
 
 `registries` is read before anything is imported, so it holds literal data: `git` with one of
@@ -94,11 +94,12 @@ gens.
 
 ## Customizing
 
-A package keeps its data under its own name, so `gens.ncl` customizes it at the same path:
+A package keeps its data under its own name and declares every value a default, so `gens.ncl`
+customizes it at the same path with plain fields:
 
-- a plain field adds a value: `rust.lints.clippy.print_stdout = "deny"`;
-- `| force` replaces one: `rust.lints.clippy.todo | force = "warn"`;
-- a plain field that differs from the package's value fails, naming both lines;
+- a plain field replaces a value: `rust.lints.clippy.todo = "warn"`;
+- or adds one: `rust.lints.clippy.print_stdout = "deny"`;
+- two packages that declare one value differently fail, naming both lines;
 - a kind's options switch whole layouts: `kinds.cargo.lints = 'package` puts the lint table in
   every member's `[lints]` instead of `[workspace.lints]`.
 
@@ -130,7 +131,10 @@ Each package's `main.ncl` declares its data and its `outputs`: per file, what go
 as for a single crate with default file names, mostly references to the data
 (`"Cargo.toml" = { lints = rust.lints }`). gens reads those references as written, so lineage
 names `rust.lints.clippy.todo`, not just the file. Plain data stays in its own format — the rust
-package imports `lints.toml`, `rustfmt.toml` and `deny.toml` as they are.
+package imports `lints.toml`, `rustfmt.toml` and `deny.toml` as they are. Every value is a
+default the project can override, so a package declares its data through `gens.defaults`,
+`rust = gens.defaults { lints = import "lints.toml", … } & { outputs = { … } }`, and a marked
+value beside it with `| default`; gens refuses a value at any other priority.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =
 { tools.hk = "1.2.0" }` keeps lineage per value and lets a project override one, and a file gens

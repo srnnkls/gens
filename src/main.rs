@@ -5,6 +5,7 @@
 mod cli;
 mod data;
 mod declaration;
+mod defaults;
 mod explain;
 mod facts;
 mod fetch;
