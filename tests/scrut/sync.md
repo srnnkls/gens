@@ -459,7 +459,7 @@ state.ncl
   registries = {
     gens = {
       git = "<ROOT>/gens-git",
-      tag = "v0.1.3",
+      tag = "v0.1.4",
       dir = "core",
       commit = "<core>",
     },
@@ -520,7 +520,7 @@ A registry needing a newer gens is refused, and so is one declaring gens's core 
 
 ```scrut
 $ printf '{ gens = "99.0" }\n' >"$extra/gens.ncl" && run gens sync "$PWD/nested"
-error: registry extra needs gens 99.0 or newer; this is gens 0.1.3
+error: registry extra needs gens 99.0 or newer; this is gens 0.1.4
 [1]
 ```
 
