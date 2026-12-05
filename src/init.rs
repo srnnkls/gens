@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::Result;
 use crate::data;
-use crate::nickel::{self, Nickel};
+use crate::nickel::Nickel;
 use crate::sources::{self, Registry};
 use crate::sync::Change;
 use crate::unit::{ProjectFile, UnitPath};
@@ -307,16 +307,12 @@ pub(crate) fn keep<'a>(
         let value = match unit {
             None => serde_json::Value::String(fs::read_to_string(file.under(root))?),
             Some(unit) => {
-                let Some(keys) = unit_keys(unit.as_str()) else {
+                let Some(keys) = unit.keys() else {
                     continue;
                 };
-                let mut value = nickel.load(&file.under(root))?;
-                for key in &keys {
-                    let record = nickel.shallow(value)?;
-                    value = nickel::field(&record, key)
-                        .ok_or_else(|| format!("{file}#{}: no value", unit.as_str()))?;
-                }
-                serde_json::to_value(nickel.deep(value)?)?
+                nickel
+                    .data_at(&file.under(root), &keys)?
+                    .ok_or_else(|| format!("{file}#{}: no value", unit.as_str()))?
             }
         };
         if insert(&mut overrides, &at, value) {
@@ -331,27 +327,6 @@ pub(crate) fn keep<'a>(
         .then(|| data::print(&overrides))
         .transpose()?;
     Ok((kept, record))
-}
-
-/// The keys of a unit's address, unless it selects a list element.
-fn unit_keys(mut text: &str) -> Option<Vec<String>> {
-    let mut keys = Vec::new();
-    loop {
-        if text.starts_with('"') {
-            let mut stream = serde_json::Deserializer::from_str(text).into_iter::<String>();
-            keys.push(stream.next()?.ok()?);
-            text = &text[stream.byte_offset()..];
-        } else {
-            let end = text.find(['.', '[']).unwrap_or(text.len());
-            keys.push(text[..end].to_owned());
-            text = &text[end..];
-        }
-        match text.strip_prefix('.') {
-            Some(rest) => text = rest,
-            None if text.is_empty() => return Some(keys),
-            None => return None,
-        }
-    }
 }
 
 /// Places a value at a path of nested records, unless the path crosses one already placed.

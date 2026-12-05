@@ -13,22 +13,20 @@ use nickel_lang_core::pretty::ident_quoted;
 use nickel_lang_core::term::record::Field;
 
 use crate::Result;
-use crate::declaration::{FileDeclaration, OutputDeclaration, Text};
+use crate::declaration::{FileDeclaration, OutputDeclaration, Refusal, Text};
 use crate::defaults;
-use crate::facts;
 use crate::fetch::Pins;
 use crate::files;
 use crate::graph::{self, CORE};
 use crate::nickel::{self, Nickel};
 use crate::sources::{self, Registry};
-use crate::state;
 use crate::unit::{Container, Origin, ProjectFile, Provenance, Source, UnitPath};
 
 pub(crate) const DECLARATION: &str = "gens.ncl";
 /// The field of a package that names the values it writes into which files.
 const OUTPUTS: &str = "outputs";
-/// The field of `gens.ncl` that sets the kinds' options.
-const KINDS_FIELD: &str = "kinds";
+/// The field of `gens.ncl` that sets the layouts' options.
+const LAYOUTS_FIELD: &str = "layouts";
 
 /// What each package output declares, with every seeded unit the project changed kept in sync.
 /// `overrides` replaces declared registries with local directories; `pins` says which pins
@@ -49,15 +47,14 @@ pub(crate) fn outputs(
     for dir in graph.dirs.values() {
         sources.extend(defaults::sources(dir)?);
     }
-    let files = files::record(&mut nickel, root, &sources)?;
-    nickel.virtual_file(files::VIRTUAL, files);
+    files::serve(&mut nickel, root, &sources)?;
     for (key, dir) in &graph.dirs {
         if graph.declared.contains(key) {
             defaults::keep_marks(&mut nickel, key, dir)?;
         }
     }
     let declaration = nickel.load(&root.join(DECLARATION))?;
-    let place = placement(&mut nickel, &declaration, &graph.dirs[CORE], root)?;
+    let place = placement(&mut nickel, &declaration, &graph.dirs[CORE])?;
     let declared = packages(&mut nickel, declaration, &place, Evaluation::Whole)?;
     for (name, package) in &declared {
         if let Some(required) = package
@@ -112,61 +109,29 @@ struct Package {
     outputs: Vec<OutputDeclaration>,
 }
 
-/// How outputs are placed into the project's files: `gens.place` given the core library's kinds,
-/// with the options `gens.ncl` sets for them, and the facts each kind reads; and the files the
-/// kinds own.
+/// How outputs are placed into the project's files: `gens.place` given the core library's layouts,
+/// with the options `gens.ncl` sets for them; and the files the layouts own.
 struct Placement {
     place: NickelValue,
     owned: BTreeSet<String>,
 }
 
-fn placement(
-    nickel: &mut Nickel,
-    declaration: &NickelValue,
-    core: &Path,
-    root: &Path,
-) -> Result<Placement> {
+fn placement(nickel: &mut Nickel, declaration: &NickelValue, core: &Path) -> Result<Placement> {
     let core = nickel.load_package(core)?;
     let core = nickel.shallow(core)?;
-    let kinds = nickel::field(&core, KINDS_FIELD).ok_or("core has no `kinds`")?;
+    let layouts = nickel::field(&core, LAYOUTS_FIELD).ok_or("core has no `layouts`")?;
     let declaration = nickel.shallow(declaration.clone())?;
-    let kinds = match nickel::field(&declaration, KINDS_FIELD) {
-        Some(options) => nickel.merge(kinds, options),
-        None => kinds,
+    let layouts = match nickel::field(&declaration, LAYOUTS_FIELD) {
+        Some(options) => nickel.merge(layouts, options),
+        None => layouts,
     };
-    let kinds = nickel.shallow(kinds)?;
-    let written = state::load(root)?;
-    let mut facts = BTreeMap::new();
-    let mut owned = BTreeSet::new();
-    for (name, kind) in fields(&kinds)? {
-        let kind = nickel.shallow(kind)?;
-        let file = nickel::field(&kind, "file").ok_or(format!("kind {name}: no `file`"))?;
-        let file = nickel.shallow(file)?;
-        let file = file
-            .as_string()
-            .ok_or(format!("kind {name}: `file` names a file"))?;
-        owned.insert(file.as_str().to_owned());
-        let provider = nickel::field(&kind, "facts").ok_or(format!("kind {name}: no `facts`"))?;
-        let provider = nickel.shallow(provider)?;
-        let provider = provider
-            .as_enum_variant()
-            .map(|variant| variant.tag.label().to_owned())
-            .ok_or(format!(
-                "kind {name}: `facts` names a provider, as in 'cargo_workspace"
-            ))?;
-        if let std::collections::btree_map::Entry::Vacant(entry) = facts.entry(provider) {
-            let read = Nickel::data(facts::read(entry.key(), root, &written)?)?;
-            entry.insert(read);
-        }
-    }
-    let facts = nickel.record(
-        facts
-            .iter()
-            .map(|(name, read)| (name.as_str(), read.clone())),
-    );
+    let layouts = nickel.shallow(layouts)?;
+    let owned = nickel::fields(&layouts)
+        .map(|(file, _)| file.to_owned())
+        .collect();
     let place = nickel::field(&core, "place").ok_or("core has no `place`")?;
     Ok(Placement {
-        place: nickel.apply(place, [kinds, facts]),
+        place: nickel.apply(place, [layouts]),
         owned,
     })
 }
@@ -341,7 +306,7 @@ fn declare(
     if let ([file], Some(text)) = (binding.keys.as_slice(), evaluated.as_string()) {
         if place.owned.contains(file) {
             return Err(format!(
-                "{package}: {file} belongs to a kind, which places values into it; its output is a record"
+                "{package}: {file} has a layout, which places values into it; its output is a record"
             )
             .into());
         }
@@ -416,14 +381,14 @@ fn fields(record: &NickelValue) -> Result<Vec<(String, NickelValue)>> {
         .collect()
 }
 
-/// The packages of an evaluated record: its fields but `registries`, `kinds` and hidden ones.
+/// The packages of an evaluated record: its fields but the manifest's, `layouts` and hidden ones.
 fn package_fields(record: &NickelValue) -> Result<Vec<(String, NickelValue)>> {
     if record.as_record().is_none() {
         return Err("gens.ncl is a record of packages".into());
     }
     nickel::fields(record)
         .filter(|(name, field)| {
-            !sources::FIELDS.contains(name) && *name != KINDS_FIELD && !nickel::is_hidden(field)
+            !sources::FIELDS.contains(name) && *name != LAYOUTS_FIELD && !nickel::is_hidden(field)
         })
         .map(|(name, field)| {
             let package = field
@@ -515,7 +480,7 @@ fn split_field(
 
 /// Splits a declared value into the units it owns: a record's fields and a list's elements one
 /// by one, down to plain values. `gens.freeze` owns a value as written; `gens.refuse` declares
-/// one and notes why it may not be written.
+/// one and notes why it may not be written, `gens.alone` why not beside values gens did not write.
 fn split(
     path: UnitPath,
     expr: &NickelValue,
@@ -532,7 +497,7 @@ fn split(
                 into.units.insert(path, declared(value(frozen)?));
                 Ok(())
             }
-            ("Refuse", Some(refused)) => {
+            (tag @ ("Refuse" | "Alone"), Some(refused)) => {
                 let field = |name| {
                     nickel::fields(refused)
                         .find(|(key, _)| *key == name)
@@ -541,8 +506,13 @@ fn split(
                 let reason = field("reason")
                     .and_then(NickelValue::as_string)
                     .ok_or(format!("{path}: a refusal gives its reason"))?;
-                into.refused
-                    .insert(path.clone(), reason.as_str().to_owned());
+                into.refused.insert(
+                    path.clone(),
+                    Refusal {
+                        reason: reason.as_str().to_owned(),
+                        crowded: tag == "Alone",
+                    },
+                );
                 let value = field("value").ok_or(format!("{path}: a refusal has a value"))?;
                 split(path, value, policy, into)
             }

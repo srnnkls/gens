@@ -7,7 +7,6 @@ mod data;
 mod declaration;
 mod defaults;
 mod explain;
-mod facts;
 mod fetch;
 mod files;
 mod graph;

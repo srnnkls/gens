@@ -11,6 +11,7 @@ use meros::{Applied, Cause, Force, Outcome, Plan, Policy, Target, ValueCause};
 use crate::Result;
 use crate::declaration::Declaration;
 use crate::fetch::Pins;
+use crate::nickel::Nickel;
 use crate::registry;
 use crate::state::{self, State, Written};
 use crate::target;
@@ -72,7 +73,7 @@ pub(crate) enum Changed {
     Forced(ValueCause),
     /// Left as it is, and why; whether gens had written it.
     Conflict(Cause, bool),
-    /// Left as it is, for the reason a kind gives.
+    /// Left as it is, for the reason a layout gives.
     Refused(String),
 }
 
@@ -143,12 +144,13 @@ pub(crate) fn sync(
                 .or_else(|| state.get(&planned.file)?.text_lineage()),
         })
     }));
+    let refused = refused(root, &declaration, &state)?;
     changes.retain(|change| {
-        !declaration
-            .refused()
-            .any(|(file, unit, _)| change.file == *file && change.unit.as_ref() == Some(unit))
+        !refused
+            .iter()
+            .any(|(file, unit, _)| change.file == **file && change.unit.as_ref() == Some(*unit))
     });
-    changes.extend(declaration.refused().map(|(file, unit, reason)| Change {
+    changes.extend(refused.into_iter().map(|(file, unit, reason)| Change {
         file: file.clone(),
         unit: Some(unit.clone()),
         changed: Changed::Refused(reason.to_owned()),
@@ -212,6 +214,72 @@ fn adopt(root: &Path, targets: &mut [Target], declaration: &Declaration) -> Resu
         })?;
     }
     Ok(())
+}
+
+/// The units a layout refuses to write now, and why: a crowded refusal holds while the table
+/// holding the unit holds a value gens did not write.
+fn refused<'a>(
+    root: &Path,
+    declaration: &'a Declaration,
+    state: &State,
+) -> Result<Vec<(&'a ProjectFile, &'a UnitPath, &'a str)>> {
+    let mut nickel = Nickel::new([]);
+    let mut refused = Vec::new();
+    for (file, unit, refusal) in declaration.refused() {
+        if !refusal.crowded || crowded(&mut nickel, root, file, unit, state)? {
+            refused.push((file, unit, refusal.reason.as_str()));
+        }
+    }
+    Ok(refused)
+}
+
+/// Whether the table holding a unit holds a value besides it that gens did not write.
+fn crowded(
+    nickel: &mut Nickel,
+    root: &Path,
+    file: &ProjectFile,
+    unit: &UnitPath,
+    state: &State,
+) -> Result<bool> {
+    let path = file.under(root);
+    let Some(mut parents) = unit.keys() else {
+        return Ok(false);
+    };
+    parents.pop();
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let Some(table) = nickel.data_at(&path, &parents)? else {
+        return Ok(false);
+    };
+    let Some(parent) = parents.split_first().map(|(first, rest)| {
+        rest.iter()
+            .fold(UnitPath::top(first), |path, key| path.child(key))
+    }) else {
+        return Ok(false);
+    };
+    let recorded: Vec<UnitPath> = state
+        .get(file)
+        .into_iter()
+        .flat_map(|written| written.record.entries.keys().map(UnitPath::recorded))
+        .collect();
+    let mut leaves = Vec::new();
+    leaves_of(parent, &table, &mut leaves);
+    Ok(leaves
+        .iter()
+        .any(|leaf| leaf != unit && !recorded.iter().any(|written| written.covers(leaf))))
+}
+
+/// The paths of a value's leaves: what is not a table.
+fn leaves_of(path: UnitPath, value: &serde_json::Value, into: &mut Vec<UnitPath>) {
+    match value.as_object() {
+        Some(table) => {
+            for (key, value) in table {
+                leaves_of(path.child(key), value, into);
+            }
+        }
+        None => into.push(path),
+    }
 }
 
 /// Every unit the plan does not leave unchanged.

@@ -5,13 +5,11 @@ let gens = import "../main.ncl" in
 let manifest = "Cargo.toml" in
 let without = fun names table => std.record.filter (fun name _value => !(std.array.elem name names)) table in
 {
-  file = manifest,
-  facts = 'cargo_workspace,
-
   # Where a workspace's members take their lints from: `[workspace.lints]`, or a table of their own.
   lints | [| 'workspace, 'package |] | default = 'workspace,
 
-  place = fun layout written =>
+  place = fun written =>
+    let layout = gens.facts.cargo in
     if !layout.workspace then
       { "%{manifest}" = without ["workspace"] written }
     else
@@ -19,21 +17,19 @@ let without = fun names table => std.record.filter (fun name _value => !(std.arr
         (if std.record.has_field "lints" written && lints == 'workspace then { lints = written.lints } else {})
         & (if std.record.has_field "package" written then { package = written.package } else {})
       in
-      let member = fun path =>
+      let member =
         (
           if !(std.record.has_field "lints" written) then
             {}
           else if lints == 'package then
             { lints = written.lints }
-          else if std.array.elem path layout.own_lints then
+          else
             {
               lints.workspace =
-                gens.refuse
+                gens.alone
                   "the member sets lints of its own, which Cargo refuses beside inherited ones; move them to gens.ncl or use #[expect]"
                   true
             }
-          else
-            { lints.workspace = true }
         )
         & (
           if std.record.has_field "package" written then
@@ -45,7 +41,7 @@ let without = fun names table => std.record.filter (fun name _value => !(std.arr
       let root = without ["lints", "package"] written in
       let root = if shared == {} then root else root & { workspace = shared } in
       std.array.fold_left
-        (fun placed path => if member path == {} then placed else placed & { "%{path}" = member path })
+        (fun placed path => if member == {} then placed else placed & { "%{path}" = member })
         (if root == {} then {} else { "%{manifest}" = root })
         layout.members,
 }

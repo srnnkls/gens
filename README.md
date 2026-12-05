@@ -116,8 +116,8 @@ customizes it at the same path with plain fields:
 - a plain field replaces a value: `rust.lints.clippy.todo = "warn"`;
 - or adds one: `rust.lints.clippy.print_stdout = "deny"`;
 - two packages that declare one value differently fail, naming both lines;
-- a kind's options switch whole layouts: `kinds.cargo.lints = 'package` puts the lint table in
-  every member's `[lints]` instead of `[workspace.lints]`.
+- a layout's options switch where values land: `layouts."Cargo.toml".lints = 'package` puts the
+  lint table in every member's `[lints]` instead of `[workspace.lints]`.
 
 A value marked `gens.Seed` in the package, like the toolchain channel, is written once and then
 belongs to the project, so a bump in `rust-toolchain.toml` stays. Overriding it in `gens.ncl`
@@ -167,7 +167,8 @@ sets it with a plain field, and a project leaving it out fails the sync. A value
 own files tell defaults to a fact, `module | String | default = gens.facts.go.module` from
 `go.mod`, declared beside `gens.defaults` too, which would read it even where a project overrides
 it. Facts are Nickel in the core library over `gens.files`, the text of each project file a
-registry names literally, as `gens.files."go.mod"`; a file the project lacks is absent, and a
+registry names literally, as `gens.files."go.mod"` or `std.record.get_or "VERSION" "0.0.0"
+gens.files`; a file the project lacks is absent, and a
 registry parses its own the same way.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =
@@ -183,8 +184,10 @@ Its type comes from the holes: a value interpolated bare is a `String`, one a ho
 `%{(port | Number)}`, takes that type, and a value the caller leaves out breaks the contract.
 `| gens.Seed` on a file's output writes the file once, as a scaffold the project then owns.
 
-Where a file's place depends on the project, a kind in [`core/kinds`](core/kinds) owns it and
-places what every package writes there by facts gens reads: in a Cargo workspace, `[lints]` and
+Where a file's place depends on the project, a layout in [`core/layouts`](core/layouts) owns it and
+places what every package writes there by the project's facts, read in Nickel: in a Cargo
+workspace, whose members `gens.facts.cargo` finds as Cargo does from `gens.glob."**/Cargo.toml"`
+(the project's files a literal pattern matches, skipping what its ignore files ignore), `[lints]` and
 `[package]` move into the root's `[workspace]` and every member inherits them; a project using
 `.rustfmt.toml` keeps that name. A member with lints of its own conflicts instead, since Cargo
 refuses them beside inherited ones. [`core/README.md`](core/README.md) covers the library and

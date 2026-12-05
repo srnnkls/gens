@@ -174,6 +174,28 @@ impl UnitPath {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The keys leading to the unit, unless it selects a list element.
+    pub(crate) fn keys(&self) -> Option<Vec<String>> {
+        let mut text = self.0.as_str();
+        let mut keys = Vec::new();
+        loop {
+            if text.starts_with('"') {
+                let mut stream = serde_json::Deserializer::from_str(text).into_iter::<String>();
+                keys.push(stream.next()?.ok()?);
+                text = &text[stream.byte_offset()..];
+            } else {
+                let end = text.find(['.', '[']).unwrap_or(text.len());
+                keys.push(text[..end].to_owned());
+                text = &text[end..];
+            }
+            match text.strip_prefix('.') {
+                Some(rest) => text = rest,
+                None if text.is_empty() => return Some(keys),
+                None => return None,
+            }
+        }
+    }
 }
 
 fn push_key(text: &mut String, key: &str) {

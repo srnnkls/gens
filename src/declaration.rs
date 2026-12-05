@@ -18,8 +18,16 @@ pub(crate) struct FileDeclaration {
     pub(crate) containers: BTreeMap<UnitPath, Container>,
     pub(crate) inner: BTreeMap<UnitPath, String>,
     pub(crate) sources: BTreeMap<UnitPath, Source>,
-    pub(crate) refused: BTreeMap<UnitPath, String>,
+    pub(crate) refused: BTreeMap<UnitPath, Refusal>,
     pub(crate) text: Option<Text>,
+}
+
+/// Why a unit may not be written: always, or while the table holding it holds a value gens did
+/// not write.
+#[derive(Debug, Clone)]
+pub(crate) struct Refusal {
+    pub(crate) reason: String,
+    pub(crate) crowded: bool,
 }
 
 /// A file written whole, as text: kept as written, or written once when absent; and who set it.
@@ -98,7 +106,7 @@ pub(crate) struct Claim {
 pub(crate) struct ClaimedFile {
     pub(crate) units: BTreeMap<UnitPath, Claim>,
     pub(crate) containers: BTreeMap<UnitPath, Container>,
-    pub(crate) refused: BTreeMap<UnitPath, String>,
+    pub(crate) refused: BTreeMap<UnitPath, Refusal>,
     pub(crate) text: Option<(Text, Origin)>,
     pub(crate) registries: BTreeMap<String, Provenance>,
 }
@@ -193,13 +201,13 @@ impl Declaration {
         self.0.keys()
     }
 
-    /// The units a kind refuses to write, and why.
-    pub(crate) fn refused(&self) -> impl Iterator<Item = (&ProjectFile, &UnitPath, &str)> {
+    /// The units a layout refuses to write, and why.
+    pub(crate) fn refused(&self) -> impl Iterator<Item = (&ProjectFile, &UnitPath, &Refusal)> {
         self.0.iter().flat_map(|(file, claimed)| {
             claimed
                 .refused
                 .iter()
-                .map(move |(unit, reason)| (file, unit, reason.as_str()))
+                .map(move |(unit, refusal)| (file, unit, refusal))
         })
     }
 

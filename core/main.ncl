@@ -1,27 +1,22 @@
 # gens's core library, which every package imports as `import gens`: placing outputs into files,
-# the kinds of file whose place depends on the project, and markers gens reads.
+# the layouts of files whose place depends on the project, and markers gens reads.
 {
-  # Places an output's files into the project. A file a kind owns goes through the kind's rules,
-  # with the facts the kind reads; any other file is taken as the output names it.
-  place = fun kinds facts files =>
+  # Places an output's files into the project. A file with a layout goes through the layout's
+  # rules; any other file is taken as the output names it.
+  place = fun layouts files =>
     files
     |> std.record.to_array
     |> std.array.map (fun { field = path, value = data } =>
-      let owners = std.array.filter (fun kind => kind.file == path) (std.record.values kinds) in
-      if std.array.length owners == 0 then
-        { "%{path}" = data }
-      else
-        let kind = std.array.first owners in
-        kind.place facts."%{std.string.from_enum kind.facts}" data
+      if std.record.has_field path layouts then layouts."%{path}".place data else { "%{path}" = data }
     )
     |> std.array.fold_left (fun placed file => placed & file) {},
 
-  # The kinds of file whose place depends on the project. Each owns a file name and places what an
-  # output writes there by the facts it reads; a project sets a kind's options in `gens.ncl` under
-  # `kinds`, as in `kinds.cargo.lints = 'package`.
-  kinds = {
-    cargo = import "kinds/cargo.ncl",
-    rustfmt = import "kinds/rustfmt.ncl",
+  # The layouts of files whose place depends on the project, by file. Each places what an output
+  # writes there by `facts`; a project sets a layout's options in `gens.ncl` under `layouts`, as in
+  # `layouts."Cargo.toml".lints = 'package`.
+  layouts = {
+    "Cargo.toml" = import "layouts/cargo.ncl",
+    "rustfmt.toml" = import "layouts/rustfmt.ncl",
   },
 
   # Marks every value in a record `| default`, which a project overrides with a plain field: a
@@ -48,6 +43,10 @@
   # the files a registry's Nickel names literally; one the project lacks is absent.
   files = import "nickelfs://gens/files.ncl",
 
+  # The project's files a pattern matches, as text by path: `gens.glob."**/Cargo.toml"`. The
+  # pattern is literal, and the walk skips what the project's ignore files ignore.
+  glob = import "nickelfs://gens/glob.ncl",
+
   # What packages read about the project, parsed from its files, as `gens.facts.go.module`; a
   # fact the project gives no ground for is absent. A value from a fact is declared `| default`
   # beside `gens.defaults`, which would read the fact even where the project overrides it.
@@ -59,6 +58,10 @@
   # Declares a value but refuses to write it while the project holds something the file's tool
   # rejects beside it: the sync conflicts, saying why, until the project changes.
   refuse = fun why held => 'Refuse { reason = why, value = held },
+
+  # Declares a value but refuses to write it while the table holding it holds a value gens did
+  # not write, which the file's tool rejects beside it.
+  alone = fun why held => 'Alone { reason = why, value = held },
 
   # Writes a field's value once when absent; the project owns it from then on. A marker gens
   # reads from the field, `channel | gens.Seed = "1.100.1"`: the value stays as written, and an

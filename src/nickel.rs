@@ -21,8 +21,6 @@ use nickel_lang_core::position::{PosIdx, RawSpan, TermPos};
 use nickel_lang_core::term::record::{Field, RecordData};
 use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
-use serde::Deserialize;
-
 use crate::Result;
 
 /// The file `import <package>` loads.
@@ -125,6 +123,24 @@ impl Nickel {
             .map_err(|error| self.report(error))
     }
 
+    /// The value at a path of keys in a data file, evaluated as plain data; nothing where a key
+    /// is missing.
+    pub(crate) fn data_at(
+        &mut self,
+        path: &Path,
+        keys: &[String],
+    ) -> Result<Option<serde_json::Value>> {
+        let mut value = self.load(path)?;
+        for key in keys {
+            let record = self.shallow(value)?;
+            let Some(inner) = field(&record, key) else {
+                return Ok(None);
+            };
+            value = inner;
+        }
+        Ok(Some(serde_json::to_value(self.deep(value)?)?))
+    }
+
     /// A package's `main.ncl`, which imports by name the packages the package map gives the
     /// package's directory.
     pub(crate) fn load_package(&mut self, dir: &Path) -> Result<NickelValue> {
@@ -189,11 +205,6 @@ impl Nickel {
             let argument = self.closurized(argument);
             NickelValue::term(Term::app(applied, argument), PosIdx::NONE)
         })
-    }
-
-    /// Plain data as a Nickel value.
-    pub(crate) fn data(value: serde_json::Value) -> Result<NickelValue> {
-        Ok(NickelValue::deserialize(value)?)
     }
 
     /// `left & right`.

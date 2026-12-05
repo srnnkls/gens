@@ -8,11 +8,27 @@ $ source "$TESTDIR"/_setup.sh && echo ready
 ready
 ```
 
+The `tools` registry names itself in its `gens.ncl` and holds two entries in its `main.ncl`.
+
 ```scrut
-$ tools="$PWD/tools" && mkdir -p "$tools" && echo '{ name = "tools" }' >"$tools/gens.ncl" && cat >"$tools/main.ncl" <<'NCL'
+$ mkdir -p tools && echo '{ name = "tools" }' > tools/gens.ncl
+```
+
+```scrut
+$ cat > tools/main.ncl <<'NCL'
 > {
->   format = { rustfmt = { width | default = 90, outputs = { "rustfmt.toml" = { max_width = rustfmt.width } } } },
->   taplo = { taplo = { indent | default = "  ", outputs = { "taplo.toml" = { formatting = { indent_string = taplo.indent } } } } },
+>   format = {
+>     rustfmt = {
+>       width | default = 90,
+>       outputs = { "rustfmt.toml" = { max_width = rustfmt.width } },
+>     },
+>   },
+>   taplo = {
+>     taplo = {
+>       indent | default = "  ",
+>       outputs = { "taplo.toml" = { formatting = { indent_string = taplo.indent } } },
+>     },
+>   },
 > }
 > NCL
 ```
@@ -22,14 +38,18 @@ $ tools="$PWD/tools" && mkdir -p "$tools" && echo '{ name = "tools" }' >"$tools/
 A local registry is declared by its directory, as given, and a bare package is one of its.
 
 ```scrut
-$ run gens init "$project" --path "$tools" format && normalize <"$project/gens.ncl"
+$ gens init "$project" --path "$PWD/tools" format
 gens.ncl: created
 rustfmt.toml#max_width: created ← rustfmt.width @ tools
+```
+
+```scrut
+$ cat "$project/gens.ncl"
 let tools = import tools in
 {
   registries = {
     tools = {
-      path = "<ROOT>/tools",
+      path = "*/tools", (glob)
     },
   },
 }
@@ -39,8 +59,7 @@ let tools = import tools in
 The same init again changes nothing.
 
 ```scrut
-$ run gens init "$project" --path "$tools" tools.format && echo aligned
-aligned
+$ gens init "$project" --path "$PWD/tools" tools.format
 ```
 
 ## More packages
@@ -48,76 +67,127 @@ aligned
 A package `gens.ncl` does not merge yet is appended; the registry needs no flags again.
 
 ```scrut
-$ run gens init "$project" tools.taplo && tail -n 2 "$project/gens.ncl"
+$ gens init "$project" tools.taplo
 gens.ncl: replaced
 taplo.toml#formatting.indent_string: created ← taplo.indent @ tools
+```
+
+```scrut
+$ tail -n 2 "$project/gens.ncl"
 & tools.format
 & tools.taplo
 ```
 
-A package the registry lacks fails the sync and leaves `gens.ncl` and `gens.lock` as they were.
+A package the registry lacks fails the sync and leaves `gens.ncl` as it was.
 
 ```scrut
-$ cp "$project/gens.ncl" "$PWD/before.ncl" && run gens init "$project" tools.missing | tail -n 1; cmp "$PWD/before.ncl" "$project/gens.ncl" && echo unchanged
+$ cp "$project/gens.ncl" before.ncl
+```
+
+```scrut
+$ gens init "$project" tools.missing 2>&1 | tail -n 1
 gens.ncl is left as it was
+```
+
+```scrut
+$ cmp before.ncl "$project/gens.ncl" && echo unchanged
 unchanged
 ```
 
-A registry `gens.ncl` declares otherwise, or does not import, is refused.
+A registry `gens.ncl` declares otherwise is refused, and so is one it does not import.
 
 ```scrut
-$ cp -R "$tools" "$PWD/elsewhere" && run gens init "$project" --path ../elsewhere taplo
+$ cp -R tools elsewhere
+```
+
+```scrut
+$ gens init "$project" --path ../elsewhere taplo 2>&1
 error: gens.ncl declares registry tools differently; change it there
 [1]
 ```
 
 ```scrut
-$ run gens init "$project" loqui.rust
+$ gens init "$project" loqui.rust 2>&1
 error: loqui.rust: gens.ncl imports no registry loqui; declare it under `registries` and bind it with `let loqui = import loqui in`
 [1]
 ```
 
 ## A git registry
 
-A git registry is declared with its revision, and pinned in `gens.lock`.
+A git registry is declared with its revision and pinned in `gens.lock`.
+
+The loqui registry, committed to a git repository:
 
 ```scrut
-$ loqui_repo && mkdir -p "$PWD/fetched" && run gens init "$PWD/fetched" --git "$loqui_git" --branch main rust | outcomes && normalize <"$PWD/fetched/gens.ncl" && grep -c 'commit =' "$PWD/fetched/gens.lock"
+$ cp -R "$registry/loqui" loqui-git
+```
+
+```scrut
+$ git -C loqui-git init -q -b main
+```
+
+```scrut
+$ git -C loqui-git add gens.ncl packages
+```
+
+```scrut
+$ git -C loqui-git commit -qm loqui
+```
+
+```scrut
+$ mkdir fetched
+```
+
+```scrut
+$ gens init fetched --git "$PWD/loqui-git" --branch main rust | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c
   23 Cargo.toml created
   10 deny.toml created
    1 gens.ncl created
    3 rust-toolchain.toml created
    4 rustfmt.toml created
+```
+
+```scrut
+$ cat fetched/gens.ncl
 let loqui = import loqui in
 {
   registries = {
     loqui = {
-      git = "<ROOT>/loqui-git",
+      git = "*/loqui-git", (glob)
       branch = "main",
     },
   },
 }
 & loqui.rust
+```
+
+```scrut
+$ grep -c 'commit =' fetched/gens.lock
 2
 ```
 
-A project without `gens.ncl` needs its registry declared, a bare package needs one to belong to,
-and a registry declared by a forge's short form needs a forge gens knows.
+## Declaring the registry
+
+A project without `gens.ncl` needs its registry declared.
 
 ```scrut
-$ mkdir -p "$PWD/bare" && run gens init "$PWD/bare" loqui.rust
+$ mkdir bare && gens init bare loqui.rust 2>&1
 error: the project holds no gens.ncl yet; declare its registry with --git or --path
 [1]
 ```
 
+A bare package needs a registry to belong to.
+
 ```scrut
-$ run gens init "$PWD/bare" rust
+$ gens init bare rust 2>&1
 error: rust: name its registry, as `loqui.rust`, or declare one with --git or --path
 [1]
 ```
 
+A forge's short form needs a forge gens knows.
+
 ```scrut
-$ run gens init "$PWD/bare" --git gitea:srnnkls/loqui rust
+$ gens init bare --git gitea:srnnkls/loqui rust 2>&1
 error: `gitea:srnnkls/loqui` is neither a URL nor a forge's short form, as `github:owner/repo`; the forges are `bitbucket:`, `codeberg:`, `github:`, `gitlab:`, `sr.ht:`
 [1]
 ```
@@ -125,8 +195,12 @@ error: `gitea:srnnkls/loqui` is neither a URL nor a forge's short form, as `gith
 A registry whose manifest gives no name is refused.
 
 ```scrut
-$ mkdir -p "$PWD/nameless" && echo '{ format = {} }' >"$PWD/nameless/main.ncl" && run gens init "$PWD/bare" --path ../nameless format
-error: <ROOT>/bare/../nameless: the registry names itself in gens.ncl, as `name = "loqui"`
+$ mkdir nameless && echo '{ format = {} }' > nameless/main.ncl
+```
+
+```scrut
+$ gens init bare --path ../nameless format 2>&1
+error: */bare/../nameless: the registry names itself in gens.ncl, as `name = "loqui"` (glob)
 [1]
 ```
 
@@ -137,7 +211,11 @@ or file written whole, becomes an override in `gens.ncl` at the path its package
 A value written literally in a package's `outputs` has no such path and stays a conflict.
 
 ```scrut
-$ styled="$PWD/styled" && mkdir -p "$styled/style" "$PWD/existing" && echo '{ name = "styled", packages.style = "style" }' >"$styled/gens.ncl" && cat >"$styled/style/main.ncl" <<'NCL'
+$ mkdir -p styled/style && echo '{ name = "styled", packages.style = "style" }' > styled/gens.ncl
+```
+
+```scrut
+$ cat > styled/style/main.ncl <<'NCL'
 > {
 >   rustfmt = {
 >     width | default = 90,
@@ -152,11 +230,27 @@ $ styled="$PWD/styled" && mkdir -p "$styled/style" "$PWD/existing" && echo '{ na
 ```
 
 ```scrut
-$ printf 'max_width = 100\nhard_tabs = true\n' >"$PWD/existing/rustfmt.toml" && echo mine >"$PWD/existing/NOTES.md" && run gens init "$PWD/existing" --path ../styled style --keep; tail -n 7 "$PWD/existing/gens.ncl"
+$ mkdir existing && echo mine > existing/NOTES.md
+```
+
+```scrut
+$ cat > existing/rustfmt.toml <<'TOML'
+> max_width = 100
+> hard_tabs = true
+> TOML
+```
+
+```scrut
+$ gens init existing --path ../styled style --keep
 gens.ncl: created
 NOTES.md: kept in gens.ncl as rustfmt.notes
 rustfmt.toml#max_width: kept in gens.ncl as rustfmt.width
 rustfmt.toml#hard_tabs: conflict, set outside gens; --adopt takes it over ← rustfmt.outputs."rustfmt.toml".hard_tabs @ styled
+[1]
+```
+
+```scrut
+$ tail -n 7 existing/gens.ncl
 & styled.style
 & {
   rustfmt = {
@@ -172,27 +266,63 @@ A `gens.ncl` naming its registry and entries is a registry's manifest and, evalu
 declaration: the project imports itself by its own name.
 
 ```scrut
-$ own="$PWD/own" && mkdir -p "$own/format" && printf '{ rustfmt = { width | default = 90, outputs = { "rustfmt.toml" = { max_width = rustfmt.width } } } }\n' >"$own/format/main.ncl" && printf 'let own = import own in\n{ name = "own", gens = "0.1", packages.format = "format" }\n& own.format\n& { rustfmt.width = 80 }\n' >"$own/gens.ncl" && run gens sync "$own" && cat "$own/rustfmt.toml"
+$ mkdir -p own/format
+```
+
+```scrut
+$ cat > own/format/main.ncl <<'NCL'
+> { rustfmt = { width | default = 90, outputs = { "rustfmt.toml" = { max_width = rustfmt.width } } } }
+> NCL
+```
+
+```scrut
+$ cat > own/gens.ncl <<'NCL'
+> let own = import own in
+> { name = "own", gens = "0.1", packages.format = "format" }
+> & own.format
+> & { rustfmt.width = 80 }
+> NCL
+```
+
+```scrut
+$ gens sync own
 rustfmt.toml#max_width: created ← rustfmt.width @ own, set in gens.ncl
+```
+
+```scrut
+$ cat own/rustfmt.toml
 max_width = 80
 ```
 
 ## A value the project must set
 
-A package declares a value without a default by its contract alone; the project sets it with a
-plain field, and leaving it out fails.
+A package declares a value without a default by its contract alone; leaving it out fails.
 
 ```scrut
-$ need="$PWD/need" && mkdir -p "$need/go" "$PWD/module" && echo '{ name = "need", packages.go = "go" }' >"$need/gens.ncl" && printf '{ go = { module | String, outputs = { "golangci.json" = { prefix = go.module } } } }\n' >"$need/go/main.ncl" && run gens init "$PWD/module" --path ../need go | head -n 1
+$ mkdir -p need/go module && echo '{ name = "need", packages.go = "go" }' > need/gens.ncl
+```
+
+```scrut
+$ cat > need/go/main.ncl <<'NCL'
+> { go = { module | String, outputs = { "golangci.json" = { prefix = go.module } } } }
+> NCL
+```
+
+```scrut
+$ gens init module --path ../need go 2>&1 | head -n 1
 error: missing definition for `module`
 ```
 
 `--set` writes the value into `gens.ncl`.
 
 ```scrut
-$ run gens init "$PWD/module" --path ../need go --set go.module=example.com/x && tail -n 5 "$PWD/module/gens.ncl"
+$ gens init module --path ../need go --set go.module=example.com/x
 gens.ncl: created
 golangci.json#prefix: created ← go.module @ need, set in gens.ncl
+```
+
+```scrut
+$ tail -n 5 module/gens.ncl
 & {
   go = {
     module = "example.com/x",

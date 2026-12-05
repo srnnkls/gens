@@ -1,67 +1,170 @@
-//! The project's files packages read, `gens.files."go.mod"`: their text, served to Nickel as a
-//! virtual file. gens reads only the files a Nickel source names literally, and a file the project
-//! lacks is absent from the record, so a package that never reads it never fails on it.
+//! The project's files packages read, served to Nickel as virtual files: `gens.files."go.mod"`,
+//! a file's text by its path, and `gens.glob."**/Cargo.toml"`, the texts of the files a pattern
+//! matches by their paths. gens reads only what a Nickel source names literally, before
+//! evaluating; a file the project lacks is absent, so a package that never reads it never fails
+//! on it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
+use glob::{MatchOptions, Pattern};
+use ignore::WalkBuilder;
 use nickel_lang_core::ast::primop::PrimOp;
-use nickel_lang_core::ast::{Ast, Node};
+use nickel_lang_core::ast::{Ast, Node, StringChunk};
 use nickel_lang_core::traverse::{TraverseAlloc, TraverseControl};
 
 use crate::Result;
 use crate::data;
 use crate::nickel::Nickel;
+use crate::sources::inside;
 
-/// The name Nickel sources import the files by.
-pub(crate) const VIRTUAL: &str = "nickelfs://gens/files.ncl";
-/// The field of gens's core library holding the files, and the name sources bind them to.
-const FIELD: &str = "files";
+/// The fields of gens's core library that read the project, and the virtual files serving them.
+const FILES: (&str, &str) = ("files", "nickelfs://gens/files.ncl");
+const GLOB: (&str, &str) = ("glob", "nickelfs://gens/glob.ncl");
+/// Directories no pattern reaches: git's, and gens's own.
+const UNWALKED: [&str; 2] = [".git", ".gens"];
 
-/// The files the Nickel files at `sources` name, as a record of their texts.
-pub(crate) fn record(
-    nickel: &mut Nickel,
-    root: &Path,
-    sources: &[impl AsRef<Path>],
-) -> Result<String> {
-    let mut names = Vec::new();
+/// What Nickel sources read of the project: files by path, and files by pattern.
+#[derive(Default)]
+struct Reads {
+    files: BTreeSet<String>,
+    patterns: BTreeSet<String>,
+}
+
+/// Serves `gens.files` and `gens.glob` with what the Nickel files at `sources` read.
+pub(crate) fn serve(nickel: &mut Nickel, root: &Path, sources: &[impl AsRef<Path>]) -> Result<()> {
+    let mut reads = Reads::default();
     for source in sources {
         nickel.parse(source.as_ref(), |ast| {
-            named(ast, &mut names);
+            scan(ast, &mut reads);
             Ok(())
         })?;
     }
-    let mut texts = BTreeMap::new();
-    for name in names {
-        if !crate::sources::inside(Path::new(&name)) {
+    let mut files = BTreeMap::new();
+    for name in reads.files {
+        if !inside(Path::new(&name)) {
             return Err(
-                format!("`{FIELD}.\"{name}\"`: gens reads files inside the project only").into(),
+                format!("`files.\"{name}\"`: gens reads files inside the project only").into(),
             );
         }
-        match fs::read_to_string(root.join(&name)) {
-            Ok(text) => {
-                texts.insert(name, text);
-            }
-            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {}
-            Err(error) => return Err(format!("{name}: {error}").into()),
+        if let Some(text) = text(&root.join(&name))? {
+            files.insert(name, text);
         }
     }
-    Ok(data::print(&texts)?)
+    nickel.virtual_file(FILES.1, data::print(&files)?);
+    nickel.virtual_file(GLOB.1, data::print(&globbed(root, &reads.patterns)?)?);
+    Ok(())
 }
 
-/// The names accessed on a value called `files`, as in `files."go.mod"` or `gens.files."go.mod"`.
-fn named(ast: &Ast<'_>, into: &mut Vec<String>) {
+/// A file's text; nothing for a file that is absent or not text.
+fn text(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {
+            Ok(None)
+        }
+        Err(error) => Err(format!("{}: {error}", path.display()).into()),
+    }
+}
+
+/// Per pattern, the texts of the project's files it matches, by path. The walk honours the
+/// project's ignore files.
+fn globbed(
+    root: &Path,
+    patterns: &BTreeSet<String>,
+) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+    let mut found: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    if patterns.is_empty() {
+        return Ok(found);
+    }
+    let compiled = patterns
+        .iter()
+        .map(|pattern| {
+            if pattern.starts_with('/')
+                || Path::new(pattern)
+                    .components()
+                    .any(|part| part.as_os_str() == "..")
+            {
+                return Err(format!(
+                    "`glob.\"{pattern}\"`: gens reads files inside the project only"
+                ));
+            }
+            Pattern::new(pattern)
+                .map(|compiled| (pattern.clone(), compiled))
+                .map_err(|error| format!("`glob.\"{pattern}\"`: {error}"))
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let options = MatchOptions {
+        require_literal_separator: true,
+        ..MatchOptions::new()
+    };
+    let walk = WalkBuilder::new(root)
+        .hidden(false)
+        .require_git(false)
+        .filter_entry(|entry| !UNWALKED.iter().any(|name| entry.file_name() == *name))
+        .build();
+    for entry in walk {
+        let entry = entry?;
+        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let relative = entry.path().strip_prefix(root)?;
+        let matching: Vec<&String> = compiled
+            .iter()
+            .filter(|(_, compiled)| compiled.matches_path_with(relative, options))
+            .map(|(pattern, _)| pattern)
+            .collect();
+        if matching.is_empty() {
+            continue;
+        }
+        let Some(text) = text(entry.path())? else {
+            continue;
+        };
+        let path = relative.to_string_lossy().into_owned();
+        for pattern in matching {
+            found
+                .entry(pattern.clone())
+                .or_default()
+                .insert(path.clone(), text.clone());
+        }
+    }
+    for pattern in patterns {
+        found.entry(pattern.clone()).or_default();
+    }
+    Ok(found)
+}
+
+/// The paths and patterns read from `files` and `glob`: by access, `files."go.mod"` or
+/// `gens.glob."**/Cargo.toml"`, and by the literal names `std.record.has_field` and
+/// `std.record.get_or` look up.
+fn scan(ast: &Ast<'_>, into: &mut Reads) {
     ast.traverse_ref(
         &mut |node: &Ast<'_>, (): &()| {
-            if let Node::PrimOpApp {
-                op: PrimOp::RecordStatAccess(name),
-                args: [record],
-            } = &node.node
-                && is_files(record)
-            {
-                into.push(name.label().to_owned());
+            match &node.node {
+                Node::PrimOpApp {
+                    op: PrimOp::RecordStatAccess(name),
+                    args: [record],
+                } => {
+                    if let Some(read) = reader(record, into) {
+                        read.insert(name.label().to_owned());
+                    }
+                }
+                Node::App { head, args } if is_lookup(head) => {
+                    let name = match args.first().map(|arg| &arg.node) {
+                        Some(
+                            Node::String(name) | Node::StringChunks([StringChunk::Literal(name)]),
+                        ) => Some(*name),
+                        _ => None,
+                    };
+                    if let (Some(name), Some(read)) =
+                        (name, args.last().and_then(|record| reader(record, into)))
+                    {
+                        read.insert(name.to_owned());
+                    }
+                }
+                _ => {}
             }
             TraverseControl::<(), ()>::Continue
         },
@@ -69,13 +172,30 @@ fn named(ast: &Ast<'_>, into: &mut Vec<String>) {
     );
 }
 
-fn is_files(ast: &Ast<'_>) -> bool {
-    match &ast.node {
+/// The reads a value called `files` or `glob` collects into.
+fn reader<'a>(ast: &Ast<'_>, reads: &'a mut Reads) -> Option<&'a mut BTreeSet<String>> {
+    let name = match &ast.node {
         Node::Var(name)
         | Node::PrimOpApp {
             op: PrimOp::RecordStatAccess(name),
             ..
-        } => name.label() == FIELD,
-        _ => false,
+        } => name.label(),
+        _ => return None,
+    };
+    if name == FILES.0 {
+        Some(&mut reads.files)
+    } else if name == GLOB.0 {
+        Some(&mut reads.patterns)
+    } else {
+        None
     }
+}
+
+/// `std.record.has_field` or `std.record.get_or`.
+fn is_lookup(ast: &Ast<'_>) -> bool {
+    matches!(
+        &ast.node,
+        Node::PrimOpApp { op: PrimOp::RecordStatAccess(name), .. }
+            if ["has_field", "get_or"].contains(&name.label())
+    )
 }
