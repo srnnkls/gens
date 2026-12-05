@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.10](https://github.com/srnnkls/gens/compare/v0.1.9...v0.1.10) - 2026-12-05
+
+### Features
+
+- Carry the comments of YAML and TOML data files into the files gens writes
+
+### Bug Fixes
+
+- Write a null where the file's format has one
+
+### Miscellaneous Tasks
+
+- Release by git tag only; gens is not on crates.io
+- Take loqui's packages through gens instead of phora
+- Depend on phora 0.6.1
+
