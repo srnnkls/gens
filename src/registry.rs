@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use meros::{Declared, Policy, Value};
+use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Node};
 use nickel_lang_core::eval::value::NickelValue;
@@ -16,8 +17,9 @@ use crate::Result;
 use crate::declaration::{FileDeclaration, OutputDeclaration, Refusal, Text};
 use crate::defaults;
 use crate::fetch::Pins;
-use crate::files::{self, Host};
+use crate::files;
 use crate::graph::{self, CORE};
+use crate::host::{self, Access};
 use crate::nickel::{self, Nickel};
 use crate::sources::{self, Registry};
 use crate::unit::{Container, Origin, ProjectFile, Provenance, Source, UnitPath};
@@ -27,49 +29,25 @@ pub(crate) const DECLARATION: &str = "gens.ncl";
 const OUTPUTS: &str = "outputs";
 /// The field of `gens.ncl` that sets the layouts' options.
 const LAYOUTS_FIELD: &str = "layouts";
+/// The marker of a value `gens init` fills from its default.
+const INIT: &str = "Init";
 
 /// What each package output declares, with every seeded unit the project changed kept in sync.
 /// `overrides` replaces declared registries with local directories; `pins` says which pins
-/// fetching the git registries may move. A value reached by the facts that change by machine and
-/// by day is written once, under `gens.Seed`, or the evaluation fails.
+/// fetching the git registries may move.
 pub(crate) fn outputs(
     root: &Path,
     overrides: &BTreeMap<String, PathBuf>,
     pins: &Pins,
 ) -> Result<Vec<OutputDeclaration>> {
-    let graph = graph::resolve(root, &registries(root)?, overrides, pins.clone())?;
-    let (outputs, unstable) = evaluate(root, &graph, Host::Real)?;
-    if unstable {
-        let (probed, _) = evaluate(root, &graph, Host::Probe)?;
-        stable(&outputs, &probed)?;
+    let (mut nickel, graph, declaration) = load(root, overrides, pins, Access::Denied)?;
+    if let Some(unset) = unset(&mut nickel, declaration.clone())?.first() {
+        return Err(format!(
+            "{} is left to the project; `gens init .` fills it with {}, or set it in gens.ncl",
+            unset.path, unset.from
+        )
+        .into());
     }
-    Ok(outputs)
-}
-
-/// What each package output declares, given the facts git and the clock give; whether the
-/// registries read the facts that change by machine and by day.
-fn evaluate(
-    root: &Path,
-    graph: &graph::Graph,
-    host: Host,
-) -> Result<(Vec<OutputDeclaration>, bool)> {
-    let mut nickel = Nickel::new([]);
-    let (top_level, imports) = graph.package_map();
-    nickel.packages(top_level, imports);
-    for (dir, index) in &graph.indexes {
-        nickel.source(&dir.join(graph::INDEX), index.clone());
-    }
-    let mut sources = vec![root.join(DECLARATION)];
-    for dir in graph.dirs.values() {
-        sources.extend(defaults::sources(dir)?);
-    }
-    let unstable = files::serve(&mut nickel, root, &sources, host)?;
-    for (key, dir) in &graph.dirs {
-        if graph.declared.contains(key) {
-            defaults::keep_marks(&mut nickel, key, dir)?;
-        }
-    }
-    let declaration = nickel.load(&root.join(DECLARATION))?;
     let place = placement(&mut nickel, &declaration, &graph.dirs[CORE])?;
     let declared = packages(&mut nickel, declaration.clone(), &place, Evaluation::Whole)?;
     for (name, package) in &declared {
@@ -95,7 +73,7 @@ fn evaluate(
             .into_values()
             .flat_map(|package| package.outputs)
             .collect();
-    let outputs = declared
+    Ok(declared
         .into_values()
         .flat_map(|package| package.outputs)
         .map(|mut output| {
@@ -111,49 +89,118 @@ fn evaluate(
             }
             output
         })
-        .collect();
-    Ok((outputs, unstable))
+        .collect())
 }
 
-/// Fails for a value gens keeps in sync that differs in a second evaluation given different facts
-/// from git and the clock. A seeded value is kept in sync once `gens.ncl` sets it otherwise.
-fn stable(outputs: &[OutputDeclaration], probed: &[OutputDeclaration]) -> Result<()> {
-    let unstable = |file: &ProjectFile, unit: Option<&UnitPath>| {
-        let at = unit.map_or_else(|| file.to_string(), |unit| format!("{file}#{unit}"));
-        Err(format!(
-            "{at}: gens keeps it in sync, but it reads gens.facts.git or gens.facts.date, which \
-             change by machine and by day; set what it reads in gens.ncl, or write it once with \
-             gens.Seed"
-        )
-        .into())
-    };
-    for (output, probe) in outputs.iter().zip(probed) {
-        for (file, declared) in &output.files {
-            let other = probe.files.get(file);
-            if let Some(text) = declared
-                .text
-                .as_ref()
-                .filter(|text| text.policy != Policy::CreateOnly)
-                && other
-                    .and_then(|other| other.text.as_ref())
-                    .map(|other| &other.body)
-                    != Some(&text.body)
-            {
-                return unstable(file, None);
-            }
-            for (unit, written) in &declared.units {
-                if written.policy != Policy::CreateOnly
-                    && other
-                        .and_then(|other| other.units.get(unit))
-                        .map(|other| &other.value)
-                        != Some(&written.value)
-                {
-                    return unstable(file, Some(unit));
-                }
-            }
+/// The project's `gens.ncl`, unevaluated, with the registries it uses.
+fn load(
+    root: &Path,
+    overrides: &BTreeMap<String, PathBuf>,
+    pins: &Pins,
+    access: Access,
+) -> Result<(Nickel, graph::Graph, NickelValue)> {
+    let graph = graph::resolve(root, &registries(root)?, overrides, pins.clone())?;
+    let mut nickel = Nickel::new([]);
+    let (top_level, imports) = graph.package_map();
+    nickel.packages(top_level, imports);
+    for (dir, index) in &graph.indexes {
+        nickel.source(&dir.join(graph::INDEX), index.clone());
+    }
+    let mut sources = vec![root.join(DECLARATION)];
+    for dir in graph.dirs.values() {
+        sources.extend(defaults::sources(dir)?);
+    }
+    files::serve(&mut nickel, root, &sources)?;
+    host::serve(&mut nickel, root, access)?;
+    for (key, dir) in &graph.dirs {
+        if graph.declared.contains(key) {
+            defaults::keep_marks(&mut nickel, key, dir)?;
         }
     }
+    let declaration = nickel.load(&root.join(DECLARATION))?;
+    Ok((nickel, graph, declaration))
+}
+
+/// A value marked `gens.Init` that `gens.ncl` leaves at its default: its path, the source of the
+/// default, and the default.
+pub(crate) struct Unset {
+    pub(crate) path: String,
+    pub(crate) from: String,
+    value: NickelValue,
+}
+
+/// What `gens init` fills: each value marked `gens.Init` that `gens.ncl` leaves out, evaluated
+/// with the host.
+pub(crate) fn captured(root: &Path) -> Result<Vec<(Unset, serde_json::Value)>> {
+    let (mut nickel, _, declaration) = load(root, &BTreeMap::new(), &Pins::Keep, Access::Init)?;
+    unset(&mut nickel, declaration)?
+        .into_iter()
+        .map(|unset| {
+            let value = nickel.deep(unset.value.clone()).map_err(|error| {
+                format!(
+                    "{}: gens init cannot fill it; set it with --set {}=…\n{error}",
+                    unset.path, unset.path
+                )
+            })?;
+            Ok((unset, serde_json::to_value(value)?))
+        })
+        .collect()
+}
+
+fn unset(nickel: &mut Nickel, declaration: NickelValue) -> Result<Vec<Unset>> {
+    let declaration = nickel.shallow(declaration)?;
+    let mut found = Vec::new();
+    for (name, package) in package_fields(&declaration)? {
+        unset_in(nickel, package, &mut vec![name], &mut found)?;
+    }
+    Ok(found)
+}
+
+fn unset_in(
+    nickel: &mut Nickel,
+    value: NickelValue,
+    path: &mut Vec<String>,
+    found: &mut Vec<Unset>,
+) -> Result<()> {
+    let Ok(record) = nickel.shallow(value) else {
+        return Ok(());
+    };
+    let fields: Vec<(String, bool, Option<NickelValue>)> = nickel::fields(&record)
+        .filter(|(name, _)| path.len() > 1 || *name != OUTPUTS)
+        .map(|(name, field)| {
+            let init = nickel::has_contract(field, INIT) && nickel::is_default(field);
+            (name.to_owned(), init, field.value_with_pending_contracts())
+        })
+        .collect();
+    for (name, init, value) in fields {
+        let Some(value) = value else { continue };
+        let at = nickel::name_position(&record, &name);
+        path.push(name);
+        if init {
+            let from = nickel
+                .definition(at, source_text)?
+                .flatten()
+                .unwrap_or_else(|| "its default".to_owned());
+            found.push(Unset {
+                path: path.join("."),
+                from,
+                value,
+            });
+        } else {
+            unset_in(nickel, value, path, found)?;
+        }
+        path.pop();
+    }
     Ok(())
+}
+
+/// An expression as written, on one line.
+fn source_text(ast: &Ast<'_>, text: &str) -> Option<String> {
+    let (TermPos::Original(span) | TermPos::Inherited(span)) = ast.pos else {
+        return None;
+    };
+    let written = text.get(span.start.to_usize()..span.end.to_usize())?;
+    Some(written.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 /// The registries the project's `gens.ncl` declares, read without evaluating it.
@@ -223,7 +270,7 @@ fn packages(
             .collect();
         let mut declared = Vec::new();
         if let Some(outputs) = nickel::field(&package, OUTPUTS) {
-            for binding in bindings(nickel, &name, &package, &outputs)? {
+            for binding in bindings(nickel, &name, &package, &outputs, evaluation)? {
                 match declare(nickel, &name, &outputs, &binding, place) {
                     Ok(output) => declared.push(output),
                     Err(_) if evaluation == Evaluation::Partial => {}
@@ -249,36 +296,89 @@ struct Binding {
 }
 
 /// The values a package's `outputs` writes, read from where `outputs` is defined: each file's
-/// record literal down to the values in it. A value written as an expression is defined where
-/// the expression points, `rust.lints`; a literal value is defined in `outputs` itself. Outputs
-/// that are no literal give one binding per file.
+/// record literal down to the values in it, through `&`. A value written as a reference is defined
+/// where the reference points, `rust.lints`; any other value is defined in `outputs` itself. A
+/// file the literals miss part of, as one an `if` or another definition of `outputs` adds to, is
+/// one binding.
 fn bindings(
     nickel: &mut Nickel,
     package: &str,
     record: &NickelValue,
     outputs: &NickelValue,
+    evaluation: Evaluation,
 ) -> Result<Vec<Binding>> {
     let at = nickel::name_position(record, OUTPUTS);
-    let found = nickel.definition(at, |ast, text| {
-        let mut found = Vec::new();
-        walk(ast, text, package, &mut Vec::new(), &mut found);
-        found
-    })?;
-    if let Some(found) = found.filter(|found| found.iter().all(|binding| !binding.keys.is_empty()))
-    {
-        return Ok(found);
+    let found = nickel
+        .definition(at, |ast, text| {
+            let mut found = Vec::new();
+            walk(ast, text, package, &mut Vec::new(), &mut found);
+            found
+        })?
+        .unwrap_or_default();
+    let evaluated = match nickel.deep(outputs.clone()) {
+        Ok(evaluated) => evaluated,
+        Err(_) if evaluation == Evaluation::Partial => return Ok(found),
+        Err(error) => return Err(error),
+    };
+    let mut bindings = Vec::new();
+    for (file, field) in nickel::fields(&evaluated) {
+        let path = vec![file.to_owned()];
+        let mine: Vec<&Binding> = found
+            .iter()
+            .filter(|binding| binding.keys.first() == Some(&path[0]))
+            .collect();
+        let whole = field
+            .value
+            .as_ref()
+            .is_some_and(|value| covered(value, &mut path.clone(), &mine));
+        if whole {
+            bindings.extend(mine.into_iter().map(|binding| Binding {
+                keys: binding.keys.clone(),
+                origin: binding.origin.clone(),
+            }));
+        } else {
+            bindings.push(Binding {
+                origin: defined_in(package, &path),
+                keys: path,
+            });
+        }
     }
-    let outputs = nickel.shallow(outputs.clone())?;
-    Ok(nickel::fields(&outputs)
-        .map(|(file, _)| Binding {
-            keys: vec![file.to_owned()],
-            origin: defined_in(package, &[file.to_owned()]),
+    Ok(bindings)
+}
+
+/// Whether bindings reach every value an evaluated value holds at a path.
+fn covered(value: &NickelValue, path: &mut Vec<String>, bindings: &[&Binding]) -> bool {
+    if bindings
+        .iter()
+        .any(|binding| path.starts_with(&binding.keys))
+    {
+        return true;
+    }
+    if value.as_record().is_none() {
+        return false;
+    }
+    nickel::fields(value).all(|(key, field)| {
+        field.value.as_ref().is_none_or(|value| {
+            path.push(key.to_owned());
+            let covered = covered(value, path, bindings);
+            path.pop();
+            covered
         })
-        .collect())
+    })
 }
 
 fn walk(ast: &Ast<'_>, text: &str, package: &str, keys: &mut Vec<String>, into: &mut Vec<Binding>) {
     match &ast.node {
+        Node::PrimOpApp {
+            op: PrimOp::Merge(_),
+            args,
+        } => {
+            for arg in *args {
+                if matches!(arg.node, Node::Record(_)) {
+                    walk(arg, text, package, keys, into);
+                }
+            }
+        }
         Node::Record(record) if record.includes.is_empty() => {
             for def in record.field_defs {
                 let Some(value) = &def.value else { continue };
@@ -300,33 +400,27 @@ fn walk(ast: &Ast<'_>, text: &str, package: &str, keys: &mut Vec<String>, into: 
                 keys.truncate(depth);
             }
         }
-        Node::Null
-        | Node::Bool(_)
-        | Node::Number(_)
-        | Node::String(_)
-        | Node::StringChunks(_)
-        | Node::Array(_)
-        | Node::EnumVariant { .. }
-        | Node::Record(_) => into.push(Binding {
+        _ if keys.is_empty() => {}
+        _ if is_reference(ast) => into.push(Binding {
+            keys: keys.clone(),
+            origin: source_text(ast, text).unwrap_or_else(|| defined_in(package, keys)),
+        }),
+        _ => into.push(Binding {
             keys: keys.clone(),
             origin: defined_in(package, keys),
         }),
-        _ => {
-            let written = match ast.pos {
-                TermPos::Original(span) | TermPos::Inherited(span) => {
-                    text.get(span.start.to_usize()..span.end.to_usize())
-                }
-                TermPos::None => None,
-            };
-            let origin = written.map_or_else(
-                || defined_in(package, keys),
-                |written| written.split_whitespace().collect::<Vec<_>>().join(" "),
-            );
-            into.push(Binding {
-                keys: keys.clone(),
-                origin,
-            });
-        }
+    }
+}
+
+/// A variable or a field of one, as `rust.lints`.
+fn is_reference(ast: &Ast<'_>) -> bool {
+    match &ast.node {
+        Node::Var(_) => true,
+        Node::PrimOpApp {
+            op: PrimOp::RecordStatAccess(_),
+            args: [record],
+        } => is_reference(record),
+        _ => false,
     }
 }
 
@@ -516,7 +610,10 @@ fn inputs(
     let project = nickel.shallow(project)?;
     let fields: Vec<(String, Option<NickelValue>)> = nickel::fields(&package)
         .filter(|(name, _)| *name != OUTPUTS)
-        .map(|(name, field)| (name.to_owned(), field.value.clone()))
+        .map(|(name, field)| {
+            let value = (!nickel::has_contract(field, INIT)).then(|| field.value.clone());
+            (name.to_owned(), value.flatten())
+        })
         .collect();
     let mut found = Vec::new();
     for (name, value) in fields {

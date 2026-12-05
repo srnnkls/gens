@@ -67,4 +67,12 @@
   # reads from the field, `channel | gens.Seed = "1.100.1"`: the value stays as written, and an
   # override of the field keeps the mark.
   Seed = std.contract.custom (fun _label value => 'Ok value),
+
+  # What `gens init` reads of the host, for values marked `Init` only: `git.user`, `git.email`,
+  # `date.today` and `date.year`, in UTC.
+  host = import "nickelfs://gens/host.ncl",
+
+  # Marks a value `gens init` fills when the project leaves it out, writing what its default
+  # evaluates to into `gens.ncl`: `holder | String | gens.Init | default = gens.host.git.user`.
+  Init = std.contract.custom (fun _label value => 'Ok value),
 }

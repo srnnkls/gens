@@ -537,7 +537,7 @@ $ cat > whole/gens.ncl <<'NCL'
 $ gens sync whole
 .config/mise/conf.d/loqui.toml#tools.hk: created ← common.outputs.".config/mise/conf.d/loqui.toml".tools.hk @ common
 .config/mise/conf.d/loqui.toml#tools.pkl: created ← common.outputs.".config/mise/conf.d/loqui.toml".tools.pkl @ common
-.loqui/hk/common.pkl: created ← import "hk.pkl" as 'Text @ common
+.loqui/hk/common.pkl: created ← common.outputs.".loqui/hk/common.pkl" @ common
 NOTES.md: created ← common.outputs."NOTES.md" @ common
 ```
 
@@ -555,7 +555,7 @@ $ gens sync whole --check
 
 ```scrut
 $ gens explain whole .loqui/hk/common.pkl
-.loqui/hk/common.pkl ← import "hk.pkl" as 'Text @ common (as written)
+.loqui/hk/common.pkl ← common.outputs.".loqui/hk/common.pkl" @ common (as written)
 ```
 
 An edited file conflicts; an edited seeded file is the project's.
@@ -570,7 +570,7 @@ $ echo 'More notes.' >> whole/NOTES.md
 
 ```scrut
 $ gens sync whole
-.loqui/hk/common.pkl: conflict, edited since written ← import "hk.pkl" as 'Text @ common
+.loqui/hk/common.pkl: conflict, edited since written ← common.outputs.".loqui/hk/common.pkl" @ common
 [1]
 ```
 
@@ -592,7 +592,7 @@ $ echo '{}' > whole/gens.ncl
 $ gens sync whole
 .config/mise/conf.d/loqui.toml#tools.hk: removed ← common.outputs.".config/mise/conf.d/loqui.toml".tools.hk @ common
 .config/mise/conf.d/loqui.toml#tools.pkl: removed ← common.outputs.".config/mise/conf.d/loqui.toml".tools.pkl @ common
-.loqui/hk/common.pkl: removed ← import "hk.pkl" as 'Text @ common
+.loqui/hk/common.pkl: removed ← common.outputs.".loqui/hk/common.pkl" @ common
 NOTES.md: released ← common.outputs."NOTES.md" @ common
 ```
 
@@ -620,12 +620,12 @@ $ mkdir -p whole/.loqui/hk && echo 'amends "old.pkl"' > whole/.loqui/hk/common.p
 
 ```scrut
 $ gens sync whole | grep common.pkl
-.loqui/hk/common.pkl: conflict, set outside gens; --adopt takes it over ← import "hk.pkl" as 'Text @ common
+.loqui/hk/common.pkl: conflict, set outside gens; --adopt takes it over ← common.outputs.".loqui/hk/common.pkl" @ common
 ```
 
 ```scrut
 $ gens sync whole --adopt | grep common.pkl
-.loqui/hk/common.pkl: replaced ← import "hk.pkl" as 'Text @ common
+.loqui/hk/common.pkl: replaced ← common.outputs.".loqui/hk/common.pkl" @ common
 ```
 
 A template is a file in its own format with Nickel interpolations, `import "…" as 'Template`: a
@@ -659,7 +659,7 @@ $ cat > whole/gens.ncl <<'NCL'
 
 ```scrut
 $ gens sync whole | grep python
-.loqui/hk/python.pkl: created ← (import "python.pkl" as 'Template) { python = "3.13" } @ common
+.loqui/hk/python.pkl: created ← templated.outputs.".loqui/hk/python.pkl" @ common
 ```
 
 ```scrut
@@ -692,6 +692,13 @@ $ cat > whole/gens.ncl <<'NCL'
 ```scrut
 $ gens sync whole | grep seed
 seed.toml#a: created ← seeded.outputs."seed.toml".a, from no registry entry
+```
+
+`gens explain` says so: the value is the project's from then on.
+
+```scrut
+$ gens explain whole 'seed.toml#a'
+seed.toml#a ← seeded.outputs."seed.toml".a, from no registry entry (seeded, the project's since)
 ```
 
 ```scrut
@@ -1053,4 +1060,36 @@ $ echo '{ registries.gens.path = "base" }' > extra/gens.ncl
 $ gens sync nested 2>&1
 error: registry extra: `gens` is gens's core library, which every registry imports; a manifest names the gens it needs as `gens = "0.1"`
 [1]
+```
+
+## Outputs beyond a literal record
+
+gens reads which value an output writes from the record literal defining `outputs`. A file another
+expression adds, an `if` beside the literal or a second definition of `outputs`, is written whole
+from the package's `outputs`, and the literal's values keep their references.
+
+```scrut
+$ mkdir beyond
+```
+
+```scrut
+$ cat > beyond/gens.ncl <<'NCL'
+> let dist = true in
+> {
+>   tool = {
+>     width | default = 90,
+>     outputs =
+>       { "rustfmt.toml" = { max_width = tool.width } }
+>       & (if dist then { "dist.toml" = { ci = "github" } } else {}),
+>   }
+>   & (if dist then { outputs."extra.toml" = { on = true } } else {}),
+> }
+> NCL
+```
+
+```scrut
+$ gens sync beyond
+dist.toml#ci: created ← tool.outputs."dist.toml".ci, from no registry entry
+extra.toml#on: created ← tool.outputs."extra.toml".on, from no registry entry
+rustfmt.toml#max_width: created ← tool.width, from no registry entry
 ```

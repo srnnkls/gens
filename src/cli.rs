@@ -58,7 +58,7 @@ pub(crate) struct InitArgs {
     pub(crate) project: PathBuf,
     /// The packages to merge, as `loqui.rust`, or `rust` from the registry --git or --path
     /// declares.
-    #[arg(required = true, value_name = "PACKAGE")]
+    #[arg(value_name = "PACKAGE")]
     pub(crate) entries: Vec<Entry>,
     /// Declares a git registry, by URL or a forge's short form, as `github:srnnkls/loqui`; its
     /// manifest names it.
@@ -86,7 +86,8 @@ pub(crate) struct InitArgs {
     /// Keeps values already present where a package declares others, as overrides in `gens.ncl`.
     #[arg(long)]
     pub(crate) keep: bool,
-    /// Sets a package value in `gens.ncl`, as `go.module=example.com/demo`; the value is a string.
+    /// Sets a package value in `gens.ncl`, as `go.module=example.com/demo`; the value is a string,
+    /// or an environment variable's, as `license.holder=@env:FULL_NAME`.
     #[arg(long = "set", value_name = "PATH=VALUE", value_parser = named::<String>)]
     pub(crate) sets: Vec<(String, String)>,
 }

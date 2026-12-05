@@ -18,6 +18,7 @@ use serde::Serialize;
 use crate::Result;
 use crate::data;
 use crate::nickel::Nickel;
+use crate::registry;
 use crate::sources::{self, Registry};
 use crate::sync::Change;
 use crate::unit::{ProjectFile, UnitPath};
@@ -355,18 +356,54 @@ fn insert(
     true
 }
 
-/// A record setting each path to its string value.
-pub(crate) fn assign(sets: &[(String, String)]) -> Result<String> {
+/// The string `--set` gives a path: as written, or the environment variable `@env:NAME` names.
+pub(crate) fn set_value(path: &str, value: String) -> Result<serde_json::Value> {
+    let value = match value.strip_prefix("@env:") {
+        Some(name) => std::env::var(name)
+            .map_err(|_| format!("--set {path}=@env:{name}: {name} is not set"))?,
+        None => value,
+    };
+    Ok(serde_json::Value::String(value))
+}
+
+/// A record setting each path to its value.
+pub(crate) fn assign(sets: &[(String, serde_json::Value)]) -> Result<String> {
     let mut record = serde_json::Map::new();
     for (path, value) in sets {
         let Entry(names) = path.parse()?;
-        if !insert(
-            &mut record,
-            &names,
-            serde_json::Value::String(value.clone()),
-        ) {
+        if !insert(&mut record, &names, value.clone()) {
             return Err(format!("--set {path}: set twice, or inside another value set").into());
         }
     }
     Ok(data::print(&record)?)
+}
+
+/// A value marked `gens.Init` that `gens init` filled from its default.
+#[derive(Debug)]
+pub(crate) struct Captured {
+    pub(crate) path: String,
+    pub(crate) value: serde_json::Value,
+    from: String,
+}
+
+impl fmt::Display for Captured {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} = {}: set in gens.ncl from {}",
+            self.path, self.value, self.from
+        )
+    }
+}
+
+/// The values marked `gens.Init` that `gens.ncl` leaves out, evaluated with the host.
+pub(crate) fn capture(root: &Path) -> Result<Vec<Captured>> {
+    Ok(registry::captured(root)?
+        .into_iter()
+        .map(|(unset, value)| Captured {
+            path: unset.path,
+            value,
+            from: unset.from,
+        })
+        .collect())
 }

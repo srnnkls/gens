@@ -169,10 +169,11 @@ own files tell defaults to a fact, `module | String | default = gens.facts.go.mo
 it. Facts are Nickel in the core library over `gens.files`, the text of each project file a
 registry names literally, as `gens.files."go.mod"` or `std.record.get_or "VERSION" "0.0.0"
 gens.files`; a file the project lacks is absent, and a
-registry parses its own the same way. `gens.facts.git.user` and `gens.facts.date.year` come from
-git and the clock and change by machine and by day, so only a file written once, under
-`gens.Seed`, may hold them: gens evaluates such a project a second time with other values and
-fails for any value it keeps in sync that changed. A license's holder and year default to them.
+registry parses its own the same way. A value that depends on who sets up the project or when,
+as a license's holder and year, is marked `gens.Init` and defaults to an expression over
+`gens.host`, git's user and email and the date: `holder | String | gens.Init | default =
+gens.host.git.user`. `gens init` writes what it evaluates to into `gens.ncl`, as `--set` would;
+a sync never reads the host, and fails on a marked value `gens.ncl` leaves out.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =
 { tools.hk = "1.2.0" }` keeps lineage per value and lets a project override one, and a file gens

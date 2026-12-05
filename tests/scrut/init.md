@@ -373,8 +373,7 @@ MIT License, Ada Vos
 ## A file every package adds to
 
 Packages add to a record another package renders into one file: here each language turns on its
-layer of `hooks.txt`, which the `common` package writes from the merged record. Lineage names the
-expression writing the file.
+layer of `hooks.txt`, which the `common` package writes from the merged record.
 
 ```scrut
 $ mkdir -p layered/common layered/rust layered/python
@@ -408,11 +407,129 @@ $ echo '{ python = {}, hooks.layers.python | default = true }' > layered/python/
 ```scrut
 $ mkdir polyglot && gens init polyglot --path ../layered common rust python
 gens.ncl: created
-hooks.txt: created ← std.string.join "\n" (std.record.fields hooks.layers) ++ "\n" @ layered
+hooks.txt: created ← hooks.outputs."hooks.txt" @ layered
 ```
 
 ```scrut
 $ cat polyglot/hooks.txt
 python
 rust
+```
+
+## Values from the host
+
+A value marked `gens.Init` defaults to what `gens init` reads of the host through `gens.host`: git's
+`user.name` and `user.email`, and the date. Init writes what the default evaluates to into
+`gens.ncl`, as `--set` would, so a sync never reads the host. The value is the package's input:
+lineage credits the registry, and a seeded file stays seeded.
+
+```scrut
+$ mkdir -p signed/license && echo '{ name = "signed", packages.license = "license" }' > signed/gens.ncl
+```
+
+```scrut
+$ cat > signed/license/main.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   license = {
+>     holder | String | gens.Init | default = gens.host.git.user,
+>     year | String | gens.Init | default = gens.host.date.year,
+>     outputs = { "LICENSE" | gens.Seed = "Copyright %{license.year} %{license.holder}\n" },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ git init -q owned && git -C owned config user.name "Ada Vos"
+```
+
+```scrut
+$ SOURCE_DATE_EPOCH=1767225600 gens init owned --path ../signed license
+gens.ncl: created
+license.holder = "Ada Vos": set in gens.ncl from gens.host.git.user
+license.year = "2026": set in gens.ncl from gens.host.date.year
+LICENSE: created ← license.outputs.LICENSE @ signed
+```
+
+```scrut
+$ tail -n 6 owned/gens.ncl
+& {
+  license = {
+    holder = "Ada Vos",
+    year = "2026",
+  },
+}
+```
+
+```scrut
+$ cat owned/LICENSE
+Copyright 2026 Ada Vos
+```
+
+Edited in `gens.ncl`, the value is still the package's input; the seeded file stays as written.
+
+```scrut
+$ sed -i.orig 's/"Ada Vos"/"Ada Vos and others"/' owned/gens.ncl && gens sync owned --check
+```
+
+A `gens.ncl` leaving the value out fails the sync, which never reads the host; `gens init .` with
+no package fills it.
+
+```scrut
+$ mv owned/gens.ncl.orig owned/gens.ncl && head -n 9 owned/gens.ncl > owned/hand.ncl && mv owned/hand.ncl owned/gens.ncl
+```
+
+```scrut
+$ gens sync owned 2>&1
+error: license.holder is left to the project; `gens init .` fills it with gens.host.git.user, or set it in gens.ncl
+[1]
+```
+
+```scrut
+$ SOURCE_DATE_EPOCH=1767225600 gens init owned
+gens.ncl: replaced
+license.holder = "Ada Vos": set in gens.ncl from gens.host.git.user
+license.year = "2026": set in gens.ncl from gens.host.date.year
+```
+
+Without a `user.name`, init fails, naming the value.
+
+```scrut
+$ mkdir anonymous && gens init anonymous --path ../signed license 2>&1 | head -n 3
+error: license.holder: gens init cannot fill it; set it with --set license.holder=…
+contract broken by a value
+       git has no user.name
+```
+
+Read anywhere but in a value marked `gens.Init`, `gens.host` fails on every machine.
+
+```scrut
+$ echo '& { license.outputs."AUTHORS" = (import gens).host.git.user }' >> owned/gens.ncl
+```
+
+```scrut
+$ gens sync owned 2>&1 | head -n 2
+error: contract broken by a value
+       gens.host is read by gens init only, through a value marked gens.Init
+```
+
+`--set` takes a value from the environment by its name, failing when it is not set; the
+environment is the person running gens's, never a registry's.
+
+```scrut
+$ mkdir named && FULL_NAME="Bo Lin" SOURCE_DATE_EPOCH=1767225600 gens init named --path ../signed license --set license.holder=@env:FULL_NAME | head -n 2
+gens.ncl: created
+license.year = "2026": set in gens.ncl from gens.host.date.year
+```
+
+```scrut
+$ cat named/LICENSE
+Copyright 2026 Bo Lin
+```
+
+```scrut
+$ mkdir unnamed && gens init unnamed --path ../signed license --set license.holder=@env:NO_SUCH_NAME 2>&1
+error: --set license.holder=@env:NO_SUCH_NAME: NO_SUCH_NAME is not set
+[1]
 ```

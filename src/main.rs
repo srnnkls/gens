@@ -10,6 +10,7 @@ mod explain;
 mod fetch;
 mod files;
 mod graph;
+mod host;
 mod init;
 mod nickel;
 mod registry;
@@ -129,6 +130,23 @@ fn sync_keeping(
     Ok((again, kept))
 }
 
+/// Fills the values the merged packages mark for the host to fill, writing them into `gens.ncl`.
+fn capture(root: &std::path::Path, declaration: &std::path::Path) -> Result<Vec<init::Captured>> {
+    let captured = init::capture(root)?;
+    if !captured.is_empty() {
+        let sets: Vec<(String, serde_json::Value)> = captured
+            .iter()
+            .map(|captured| (captured.path.clone(), captured.value.clone()))
+            .collect();
+        let current = fs::read_to_string(declaration)?;
+        fs::write(
+            declaration,
+            format!("{}\n& {}\n", current.trim_end(), init::assign(&sets)?),
+        )?;
+    }
+    Ok(captured)
+}
+
 fn init(arguments: InitArgs) -> Result<ExitCode> {
     let InitArgs {
         project,
@@ -177,21 +195,36 @@ fn init(arguments: InitArgs) -> Result<ExitCode> {
     let mut text = init::declaration(&declaration, held[0].as_deref(), registry, &entries)?;
     if !sets.is_empty() {
         let base = text.as_deref().or(held[0].as_deref()).unwrap_or_default();
+        let sets = sets
+            .into_iter()
+            .map(|(path, value)| {
+                let value = init::set_value(&path, value)?;
+                Ok((path, value))
+            })
+            .collect::<Result<Vec<_>>>()?;
         text = Some(format!("{}\n& {}\n", base.trim_end(), init::assign(&sets)?));
     }
     if let Some(text) = &text {
         fs::write(&declaration, text)?;
     }
-    let synced = sync_keeping(&root, &declaration, existing(adopt), keep);
+    let synced = capture(&root, &declaration).and_then(|captured| {
+        Ok((
+            captured,
+            sync_keeping(&root, &declaration, existing(adopt), keep)?,
+        ))
+    });
     match synced {
-        Ok((synced, kept)) => {
+        Ok((captured, (synced, kept))) => {
             let written = if held[0].is_some() {
                 "replaced"
             } else {
                 "created"
             };
-            if text.is_some() || !kept.is_empty() {
+            if text.is_some() || !kept.is_empty() || !captured.is_empty() {
                 println!("{}: {written}", registry::DECLARATION);
+            }
+            for captured in &captured {
+                println!("{captured}");
             }
             for kept in &kept {
                 println!("{kept}");

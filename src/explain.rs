@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 
-use meros::{Force, Outcome, TargetPlan};
+use meros::{Entry, Force, Outcome, TargetPlan};
 
 use crate::Result;
 use crate::declaration::Declaration;
@@ -23,11 +23,13 @@ pub(crate) struct Address {
     unit: Option<UnitPath>,
 }
 
-/// Whether a file still holds the value gens wrote for a unit.
+/// Whether a file still holds the value gens wrote for a unit; a seeded unit is the project's
+/// once written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Status {
     AsWritten,
     EditedSinceWritten,
+    Seeded,
 }
 
 /// The output a written unit comes from, and the unit's status.
@@ -84,6 +86,16 @@ pub(crate) fn explain(root: &Path, address: Address) -> Result<Explanation> {
     let Some(lineage) = written.lineage(unit) else {
         return Err(Unexplained::NotOwned(address).into());
     };
+    let seeded = written.record.entries.iter().any(|(key, entry)| {
+        UnitPath::recorded(key) == *unit && matches!(entry, Entry::Seeded { .. })
+    });
+    if seeded {
+        return Ok(Explanation {
+            address,
+            lineage,
+            status: Status::Seeded,
+        });
+    }
     // Retiring the unit in a dry plan tells mine from foreign: meros would remove only a unit
     // still holding what it wrote.
     let state = State::from_iter([(address.file.clone(), written)]);
@@ -122,6 +134,7 @@ impl fmt::Display for Status {
         f.write_str(match self {
             Self::AsWritten => "as written",
             Self::EditedSinceWritten => "edited since written",
+            Self::Seeded => "seeded, the project's since",
         })
     }
 }

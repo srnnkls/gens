@@ -24,7 +24,7 @@ use crate::sources::{self, MANIFEST};
 /// files its values go into.
 const ROUTING: [&str; 2] = ["requires", "outputs"];
 /// The fields of gens's core library that read the project.
-const PROJECT: [&str; 3] = ["facts", "files", "glob"];
+const PROJECT: [&str; 4] = ["facts", "files", "glob", "host"];
 
 /// Fails naming the values a registry's package declares at any priority but `default`.
 pub(crate) fn require(
