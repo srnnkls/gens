@@ -803,7 +803,9 @@ fn value(expr: &NickelValue) -> Result<Value> {
         Ok(Value::Boolean(boolean))
     } else if let Some(number) = expr.as_number() {
         Ok(i64::try_from(number).map_or_else(|_| Value::Float(number.to_f64()), Value::Integer))
+    } else if expr.is_null() {
+        Ok(Value::Null)
     } else {
-        Err("a fragment value has no TOML form".into())
+        Err("an output holds a value no file can hold, such as a function or an enum tag".into())
     }
 }

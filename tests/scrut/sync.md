@@ -1093,3 +1093,37 @@ dist.toml#ci: created ← tool.outputs."dist.toml".ci, from no registry entry
 extra.toml#on: created ← tool.outputs."extra.toml".on, from no registry entry
 rustfmt.toml#max_width: created ← tool.width, from no registry entry
 ```
+
+## A null value
+
+A `null` is written where the file's format has one: a YAML trigger without settings, as
+GitHub's `pull_request:`.
+
+```scrut
+$ mkdir nulls
+```
+
+```scrut
+$ cat > nulls/gens.ncl <<'NCL'
+> {
+>   ci.outputs.".github/workflows/ci.yml" = {
+>     on = { pull_request = null, push.branches = ["main"] },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C nulls sync
+.github/workflows/ci.yml#on.pull_request: created ← ci.outputs.".github/workflows/ci.yml".on.pull_request, from no registry entry
+.github/workflows/ci.yml#on.push.branches[="main"]: created ← ci.outputs.".github/workflows/ci.yml".on.push.branches, from no registry entry
+```
+
+```scrut
+$ cat nulls/.github/workflows/ci.yml
+"on":
+  pull_request: null
+  push:
+    branches:
+      - main
+```
