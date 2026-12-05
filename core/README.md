@@ -2,10 +2,10 @@
 
 gens's core library, which every package imports as `import gens`: `place`, which puts an
 output's files into the project, the layouts of files whose place depends on the project
-(`layouts/`), what packages read of the project (`files`, `glob`, and `facts` parsed from them in
-`facts.ncl` and `facts/`), the markers gens reads (`freeze`, `refuse`, `alone`, `Seed`), and
-`defaults`, which declares a record of data as defaults. gens fetches it from this directory of
-the gens repository at the running gens's tag. The packages themselves live in registries
+(`layouts/`), what packages read of the project (`files`, `glob`, and `facts` parsed from them
+or given by git and the clock, in `facts.ncl` and `facts/`), the markers gens reads (`freeze`,
+`refuse`, `alone`, `Seed`), and `defaults`, which declares a record of data as defaults. gens
+fetches it from this directory of the gens repository at the running gens's tag. The packages themselves live in registries
 (`../registry/loqui/`): a registry's `gens.ncl` names them, and each package's `main.ncl`
 declares data and `outputs`, per file what goes into it.
 

@@ -100,6 +100,79 @@ error: registry golang: go/main.ncl: `gens.defaults` would read `gens.facts` eve
 $ mv golang/go/main.ncl.orig golang/go/main.ncl
 ```
 
+## Facts from git and the clock
+
+`gens.facts.git.user` is git's `user.name` and `gens.facts.date.year` the current year. They
+change by machine and by day, so only a file written once, under `gens.Seed`, may hold them.
+
+```scrut
+$ mkdir -p signed/license && echo '{ name = "signed", packages.license = "license" }' > signed/gens.ncl
+```
+
+```scrut
+$ cat > signed/license/main.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   license = {
+>     holder | String | default = gens.facts.git.user,
+>     year | String | default = gens.facts.date.year,
+>     outputs = { "LICENSE" | gens.Seed = "Copyright %{license.year} %{license.holder}\n" },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ git init -q owned && git -C owned config user.name "Ada Vos"
+```
+
+```scrut
+$ gens init owned --path ../signed license
+gens.ncl: created
+LICENSE: created ← license.outputs.LICENSE @ signed
+```
+
+```scrut
+$ grep -c "^Copyright $(date -u +%Y) Ada Vos$" owned/LICENSE
+1
+```
+
+A value written more than once may not hold them.
+
+```scrut
+$ sed -i.orig 's|outputs = {|outputs = { "AUTHORS.json" = { holder = license.holder },|' signed/license/main.ncl
+```
+
+```scrut
+$ gens sync owned 2>&1
+error: AUTHORS.json#holder: gens keeps it in sync, but it reads gens.facts.git or gens.facts.date, which change by machine and by day; set what it reads in gens.ncl, or write it once with gens.Seed
+[1]
+```
+
+Set in `gens.ncl`, the values are the project's. A file written once is kept in sync from then
+on, so the project sets the year it reads too.
+
+```scrut
+$ echo "& { license = { holder = \"Ada Vos\", year = \"$(date -u +%Y)\" } }" >> owned/gens.ncl
+```
+
+```scrut
+$ gens sync owned
+AUTHORS.json#holder: created ← license.holder @ signed
+```
+
+```scrut
+$ mv signed/license/main.ncl.orig signed/license/main.ncl
+```
+
+Without a `user.name`, the fact fails, saying so.
+
+```scrut
+$ mkdir anonymous && gens init anonymous --path ../signed license 2>&1 | head -n 2
+error: contract broken by a value
+       git.user: git has no user.name; set the value in gens.ncl
+```
+
 ## A registry's own facts
 
 A registry reads any file of the project through `gens.files`, by a literal name: an access,
@@ -141,7 +214,8 @@ $ grep version tool/release.json
 
 `gens.facts.cargo` reads a workspace's members as Cargo does, from `gens.glob."**/Cargo.toml"`:
 `members` globs, `exclude` by path prefix unless a member is named literally, the root package,
-and path dependencies. The `probe` registry writes the members it finds.
+and path dependencies. Its `binaries` are the members building a binary. The `probe` registry
+writes both.
 
 ```scrut
 $ mkdir -p probe/layout && echo '{ name = "probe", packages.layout = "layout" }' > probe/gens.ncl
@@ -150,12 +224,19 @@ $ mkdir -p probe/layout && echo '{ name = "probe", packages.layout = "layout" }'
 ```scrut
 $ cat > probe/layout/main.ncl <<'NCL'
 > let gens = import gens in
-> { layout = { outputs = { "members.json" = { members = gens.facts.cargo.members } } } }
+> {
+>   layout = {
+>     outputs = {
+>       "members.json" = { members = gens.facts.cargo.members, binaries = gens.facts.cargo.binaries },
+>     },
+>   },
+> }
 > NCL
 ```
 
 The workspace globs `crates/*` but excludes `crates/skip` and `tools`, names `tools/kept`
-literally, and `crates/alpha` depends on `libs/shared` by path.
+literally, and `crates/alpha` depends on `libs/shared` by path. `tools/kept` builds a binary from
+`src/bin`, and so would `crates/skip`, were it a member.
 
 ```scrut
 $ mkdir -p ws/crates/alpha/src && touch ws/crates/alpha/src/lib.rs
@@ -171,7 +252,7 @@ $ cat > ws/crates/alpha/Cargo.toml <<'TOML'
 ```
 
 ```scrut
-$ mkdir -p ws/crates/skip/src && touch ws/crates/skip/src/lib.rs
+$ mkdir -p ws/crates/skip/src && touch ws/crates/skip/src/main.rs
 ```
 
 ```scrut
@@ -184,7 +265,7 @@ $ cat > ws/crates/skip/Cargo.toml <<'TOML'
 ```
 
 ```scrut
-$ mkdir -p ws/tools/kept/src && touch ws/tools/kept/src/lib.rs
+$ mkdir -p ws/tools/kept/src/bin && touch ws/tools/kept/src/lib.rs ws/tools/kept/src/bin/kept.rs
 ```
 
 ```scrut
@@ -247,5 +328,17 @@ Cargo lists the same members.
 $ cargo metadata --no-deps --offline --format-version 1 --manifest-path ws/Cargo.toml | jq -r '.packages[].manifest_path' | sed "s#^$(cd ws && pwd -P)/##" | sort
 crates/alpha/Cargo.toml
 libs/shared/Cargo.toml
+tools/kept/Cargo.toml
+```
+
+```scrut
+$ jq -r '.binaries[]' ws/members.json
+tools/kept/Cargo.toml
+```
+
+Cargo builds a binary from the same member.
+
+```scrut
+$ cargo metadata --no-deps --offline --format-version 1 --manifest-path ws/Cargo.toml | jq -r '.packages[] | select(any(.targets[]; .kind == ["bin"])) | .manifest_path' | sed "s#^$(cd ws && pwd -P)/##"
 tools/kept/Cargo.toml
 ```

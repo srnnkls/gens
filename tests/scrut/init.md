@@ -369,3 +369,50 @@ LICENSE: created ← license.outputs.LICENSE @ legal
 $ cat licensed/LICENSE
 MIT License, Ada Vos
 ```
+
+## A file every package adds to
+
+Packages add to a record another package renders into one file: here each language turns on its
+layer of `hooks.txt`, which the `common` package writes from the merged record. Lineage names the
+expression writing the file.
+
+```scrut
+$ mkdir -p layered/common layered/rust layered/python
+```
+
+```scrut
+$ cat > layered/gens.ncl <<'NCL'
+> { name = "layered", packages = { common = "common", rust = "rust", python = "python" } }
+> NCL
+```
+
+```scrut
+$ cat > layered/common/main.ncl <<'NCL'
+> {
+>   hooks = {
+>     layers | default = {},
+>     outputs = { "hooks.txt" = std.string.join "\n" (std.record.fields hooks.layers) ++ "\n" },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ echo '{ rust = {}, hooks.layers.rust | default = true }' > layered/rust/main.ncl
+```
+
+```scrut
+$ echo '{ python = {}, hooks.layers.python | default = true }' > layered/python/main.ncl
+```
+
+```scrut
+$ mkdir polyglot && gens init polyglot --path ../layered common rust python
+gens.ncl: created
+hooks.txt: created ← std.string.join "\n" (std.record.fields hooks.layers) ++ "\n" @ layered
+```
+
+```scrut
+$ cat polyglot/hooks.txt
+python
+rust
+```

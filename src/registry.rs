@@ -16,7 +16,7 @@ use crate::Result;
 use crate::declaration::{FileDeclaration, OutputDeclaration, Refusal, Text};
 use crate::defaults;
 use crate::fetch::Pins;
-use crate::files;
+use crate::files::{self, Host};
 use crate::graph::{self, CORE};
 use crate::nickel::{self, Nickel};
 use crate::sources::{self, Registry};
@@ -30,13 +30,29 @@ const LAYOUTS_FIELD: &str = "layouts";
 
 /// What each package output declares, with every seeded unit the project changed kept in sync.
 /// `overrides` replaces declared registries with local directories; `pins` says which pins
-/// fetching the git registries may move.
+/// fetching the git registries may move. A value reached by the facts that change by machine and
+/// by day is written once, under `gens.Seed`, or the evaluation fails.
 pub(crate) fn outputs(
     root: &Path,
     overrides: &BTreeMap<String, PathBuf>,
     pins: &Pins,
 ) -> Result<Vec<OutputDeclaration>> {
     let graph = graph::resolve(root, &registries(root)?, overrides, pins.clone())?;
+    let (outputs, unstable) = evaluate(root, &graph, Host::Real)?;
+    if unstable {
+        let (probed, _) = evaluate(root, &graph, Host::Probe)?;
+        stable(&outputs, &probed)?;
+    }
+    Ok(outputs)
+}
+
+/// What each package output declares, given the facts git and the clock give; whether the
+/// registries read the facts that change by machine and by day.
+fn evaluate(
+    root: &Path,
+    graph: &graph::Graph,
+    host: Host,
+) -> Result<(Vec<OutputDeclaration>, bool)> {
     let mut nickel = Nickel::new([]);
     let (top_level, imports) = graph.package_map();
     nickel.packages(top_level, imports);
@@ -47,7 +63,7 @@ pub(crate) fn outputs(
     for dir in graph.dirs.values() {
         sources.extend(defaults::sources(dir)?);
     }
-    files::serve(&mut nickel, root, &sources)?;
+    let unstable = files::serve(&mut nickel, root, &sources, host)?;
     for (key, dir) in &graph.dirs {
         if graph.declared.contains(key) {
             defaults::keep_marks(&mut nickel, key, dir)?;
@@ -79,7 +95,7 @@ pub(crate) fn outputs(
             .into_values()
             .flat_map(|package| package.outputs)
             .collect();
-    Ok(declared
+    let outputs = declared
         .into_values()
         .flat_map(|package| package.outputs)
         .map(|mut output| {
@@ -95,7 +111,49 @@ pub(crate) fn outputs(
             }
             output
         })
-        .collect())
+        .collect();
+    Ok((outputs, unstable))
+}
+
+/// Fails for a value gens keeps in sync that differs in a second evaluation given different facts
+/// from git and the clock. A seeded value is kept in sync once `gens.ncl` sets it otherwise.
+fn stable(outputs: &[OutputDeclaration], probed: &[OutputDeclaration]) -> Result<()> {
+    let unstable = |file: &ProjectFile, unit: Option<&UnitPath>| {
+        let at = unit.map_or_else(|| file.to_string(), |unit| format!("{file}#{unit}"));
+        Err(format!(
+            "{at}: gens keeps it in sync, but it reads gens.facts.git or gens.facts.date, which \
+             change by machine and by day; set what it reads in gens.ncl, or write it once with \
+             gens.Seed"
+        )
+        .into())
+    };
+    for (output, probe) in outputs.iter().zip(probed) {
+        for (file, declared) in &output.files {
+            let other = probe.files.get(file);
+            if let Some(text) = declared
+                .text
+                .as_ref()
+                .filter(|text| text.policy != Policy::CreateOnly)
+                && other
+                    .and_then(|other| other.text.as_ref())
+                    .map(|other| &other.body)
+                    != Some(&text.body)
+            {
+                return unstable(file, None);
+            }
+            for (unit, written) in &declared.units {
+                if written.policy != Policy::CreateOnly
+                    && other
+                        .and_then(|other| other.units.get(unit))
+                        .map(|other| &other.value)
+                        != Some(&written.value)
+                {
+                    return unstable(file, Some(unit));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The registries the project's `gens.ncl` declares, read without evaluating it.

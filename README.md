@@ -169,7 +169,10 @@ own files tell defaults to a fact, `module | String | default = gens.facts.go.mo
 it. Facts are Nickel in the core library over `gens.files`, the text of each project file a
 registry names literally, as `gens.files."go.mod"` or `std.record.get_or "VERSION" "0.0.0"
 gens.files`; a file the project lacks is absent, and a
-registry parses its own the same way.
+registry parses its own the same way. `gens.facts.git.user` and `gens.facts.date.year` come from
+git and the clock and change by machine and by day, so only a file written once, under
+`gens.Seed`, may hold them: gens evaluates such a project a second time with other values and
+fails for any value it keeps in sync that changed. A license's holder and year default to them.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =
 { tools.hk = "1.2.0" }` keeps lineage per value and lets a project override one, and a file gens
@@ -186,7 +189,8 @@ Its type comes from the holes: a value interpolated bare is a `String`, one a ho
 
 Where a file's place depends on the project, a layout in [`core/layouts`](core/layouts) owns it and
 places what every package writes there by the project's facts, read in Nickel: in a Cargo
-workspace, whose members `gens.facts.cargo` finds as Cargo does from `gens.glob."**/Cargo.toml"`
+workspace, whose members, and the members building a binary, `gens.facts.cargo` finds as Cargo
+does from `gens.glob."**/Cargo.toml"`
 (the project's files a literal pattern matches, skipping what its ignore files ignore), `[lints]` and
 `[package]` move into the root's `[workspace]` and every member inherits them; a project using
 `.rustfmt.toml` keeps that name. A member with lints of its own conflicts instead, since Cargo
