@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 glob = "0.3.4"
-meros = { git = "https://github.com/srnnkls/meros", tag = "v0.3.0" }
+meros = { git = "https://github.com/srnnkls/meros", tag = "v0.3.1" }
 phora = "0.6.0"
 dirs = "6.0.0"
 toml = "1.1.2"

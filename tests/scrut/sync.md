@@ -47,7 +47,6 @@ $ gens sync "$project" --registry loqui="$registry/loqui" | awk '{ sub(/[#:].*/,
 $ grep -E '^(# The user|\[lints|serde|todo)' "$project/Cargo.toml"
 # The user's own manifest.
 serde = "1" # pinned by the user
-[lints]
 [lints.clippy]
 todo = "deny"
 [lints.clippy.pedantic]
