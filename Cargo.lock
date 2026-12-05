@@ -1355,7 +1355,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c91d8cffac8849493a82233811bd02b2b183b8cf39bf704de0fa0841b737595"
 dependencies = [
  "bstr",
- "hashbrown 0.17.2",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]
@@ -2600,9 +2600,10 @@ checksum = "5449c8c750f1a07ea702bbd212bd999fceece9b3d1508b17023b3e174583124b"
 
 [[package]]
 name = "meros"
-version = "0.3.1"
-source = "git+https://github.com/srnnkls/meros?tag=v0.3.1#f68a4bd4689c01a144d2ff3f13b3df83f697487e"
+version = "0.3.4"
+source = "git+https://github.com/srnnkls/meros?tag=v0.3.4#03ccda9f2e93f48225c1ce5b9407acb02a8cc08f"
 dependencies = [
+ "indexmap",
  "jsonc-parser",
  "saphyr-parser 0.4.1",
  "serde",

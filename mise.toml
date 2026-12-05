@@ -1,9 +1,48 @@
-[tasks.loqui]
-file = "git::https://github.com/srnnkls/loqui.git//bin/loqui?ref=main"
-
 [tools]
 "github:facebookincubator/scrut" = "0.4.3"
+"cargo:https://github.com/srnnkls/gens" = "rev:554df954dc4c5d0d3dd3b8a43b19afeae72237b4"
+cargo-deny = "0.22.0"
+cargo-dist = "0.34.0"
+hk = "2.14.0"
+jactionlint = "2.7.0"
+release-plz = "0.4.3"
+shellcheck = "0.11.0"
+uv = "0.13.9"
 
-[tasks.test-scrut]
+[tasks."test:scrut"]
 description = "Run the scrut end-to-end suites against a fresh build"
 run = ["cargo build", "PATH=\"$PWD/target/debug:$PATH\" scrut test tests/scrut"]
+
+[tasks."loqui:check"]
+description = "Run every loqui gate: format, lint, type check, tests"
+run = "hk check --all"
+
+[tasks."loqui:check-pins"]
+description = "Fail when a tool the project's mise config requests names no exact version"
+run = "uv run --quiet --script .loqui/check-pins.py"
+
+[tasks."loqui:fix"]
+description = "Apply loqui formatters and fixers"
+run = "hk fix --all"
+
+[tasks."loqui:update"]
+description = "Move the loqui packages to their latest commit, then gate"
+run = "gens update && hk check --all"
+
+[tasks."loqui:verify"]
+description = "Fail when managed loqui files drifted from the pinned packages"
+run = "gens sync --check"
+
+[tasks.test]
+depends = ["test:*"]
+description = "Run every test suite"
+
+[tasks."test:cargo"]
+description = "Run the Cargo workspace's tests"
+run = "cargo test --workspace"
+
+[hooks]
+postinstall = "hk install --mise"
+
+[settings]
+experimental = true

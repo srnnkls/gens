@@ -2,10 +2,13 @@
 name = "gens"
 version = "0.1.9"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/srnnkls/gens"
+rust-version = "1.100"
 
 [dependencies]
 glob = "0.3.4"
-meros = { git = "https://github.com/srnnkls/meros", tag = "v0.3.1" }
+meros = { version = "0.3.4", git = "https://github.com/srnnkls/meros", tag = "v0.3.4" }
 phora = "0.6.1"
 dirs = "6.0.0"
 toml = "1.1.2"
@@ -48,3 +51,7 @@ expect_used = "warn"
 # (`import "…" as 'Template`, srnnkls/nickel#1) are released.
 nickel-lang-core = { git = "https://github.com/srnnkls/nickel", rev = "4415ff64f9a8893575dfc6e8fe2d0cf08e17d2ac" }
 nickel-lang-parser = { git = "https://github.com/srnnkls/nickel", rev = "4415ff64f9a8893575dfc6e8fe2d0cf08e17d2ac" }
+
+[profile.dist]
+inherits = "release"
+lto = "thin"
