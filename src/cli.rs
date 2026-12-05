@@ -11,6 +11,10 @@ use crate::init::Entry;
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
 pub(crate) struct Cli {
+    /// The project root, holding `gens.ncl`; when not given, the nearest directory holding one,
+    /// from the current directory up to the repository's root.
+    #[arg(short = 'C', global = true, value_name = "DIR")]
+    pub(crate) project: Option<PathBuf>,
     #[command(subcommand)]
     pub(crate) command: Command,
 }
@@ -23,15 +27,11 @@ pub(crate) enum Command {
     Sync(SyncArgs),
     /// Moves registry pins in `gens.lock` to their revisions' current commits.
     Update {
-        /// The project root, holding `gens.ncl`.
-        project: PathBuf,
         /// The registries to update; every git registry when none is named.
         registries: Vec<String>,
     },
     /// Names the package output a written value comes from.
     Explain {
-        /// The project root, holding `gens.ncl`.
-        project: PathBuf,
         /// The value, as `FILE#UNIT`, or a file written whole, as `FILE`.
         address: Address,
     },
@@ -39,8 +39,6 @@ pub(crate) enum Command {
 
 #[derive(Debug, Args)]
 pub(crate) struct SyncArgs {
-    /// The project root, holding `gens.ncl`.
-    pub(crate) project: PathBuf,
     /// A local directory to use for a registry gens.ncl declares.
     #[arg(long = "registry", value_name = "NAME=DIR", value_parser = named::<PathBuf>)]
     pub(crate) registries: Vec<(String, PathBuf)>,
@@ -54,8 +52,6 @@ pub(crate) struct SyncArgs {
 
 #[derive(Debug, Args)]
 pub(crate) struct InitArgs {
-    /// The project root, where `gens.ncl` goes.
-    pub(crate) project: PathBuf,
     /// The packages to merge, as `loqui.rust`, or `rust` from the registry --git or --path
     /// declares.
     #[arg(value_name = "PACKAGE")]
@@ -90,6 +86,10 @@ pub(crate) struct InitArgs {
     /// or an environment variable's, as `license.holder=@env:FULL_NAME`.
     #[arg(long = "set", value_name = "PATH=VALUE", value_parser = named::<String>)]
     pub(crate) sets: Vec<(String, String)>,
+    /// Fills a value marked `gens.Init` again from the host, replacing what `gens.ncl` holds, as
+    /// `license.year`.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) refresh: Vec<String>,
 }
 
 fn named<T: From<String>>(argument: &str) -> Result<(String, T), String> {

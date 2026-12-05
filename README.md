@@ -56,17 +56,20 @@ syncs; run again with more packages, it appends them to the chain of `&`. A fail
 each value it holds where a package declares another into `gens.ncl`, as an override at the path
 the package defines it at, so the project's deviations from the registry are listed there;
 `--adopt` takes the registry's values instead. `--set go.module=example.com/demo` writes a value
-into `gens.ncl`, as for one a package leaves to the project.
+into `gens.ncl`, as for one a package leaves to the project, and `--set holder=@env:FULL_NAME`
+takes it from the environment; a sync leaving such a value out lists each with its `doc`. Every
+command works on the nearest directory holding `gens.ncl`, from the current one up to the
+repository's root, or on `-C DIR`.
 
 ```console
-$ gens init . --git github:srnnkls/loqui rust
-$ gens init . loqui.python
+$ gens init --git github:srnnkls/loqui rust
+$ gens init loqui.python
 ```
 
 Sync:
 
 ```console
-$ gens sync .
+$ gens sync
 Cargo.toml#lints.clippy.allow_attributes: created ← rust.lints.clippy.allow_attributes @ loqui 2d4fa52
 Cargo.toml#lints.clippy.dbg_macro: created ← rust.lints.clippy.dbg_macro @ loqui 2d4fa52
 …
@@ -77,7 +80,7 @@ Cargo.toml#lints.clippy.todo: created ← rust.lints.clippy.todo @ loqui 2d4fa52
 A git registry is pinned to a commit in `gens.lock`, committed with the project, and fetched
 into a store every project shares: one read-only directory per commit under
 `$XDG_CACHE_HOME/gens/sources`. A sync keeps every pin that still matches `gens.ncl`;
-`gens update . [NAME…]` moves pins to their revisions' current commits. gens fetches through
+`gens update [NAME…]` moves pins to their revisions' current commits. gens fetches through
 [phora](https://github.com/srnnkls/phora)'s git mirrors, shared with a system phora.
 `--registry NAME=DIR` stands in a local directory for a registry, for one run, without
 fetching it or touching its pin.
@@ -93,14 +96,14 @@ from. `--check` makes the same comparison without writing and exits 1 if anythin
 which is the form for CI; it also needs every git registry pinned. `explain` reads the record:
 
 ```console
-$ gens explain . 'Cargo.toml#lints.clippy.todo'
+$ gens explain 'Cargo.toml#lints.clippy.todo'
 Cargo.toml#lints.clippy.todo ← rust.lints.clippy.todo @ loqui 2d4fa52, set in gens.ncl (as written)
 ```
 
 Edit a managed value by hand and the next sync stops on it:
 
 ```console
-$ gens sync .
+$ gens sync
 rustfmt.toml#max_width: conflict, edited since written ← rust.format.max_width @ loqui 2d4fa52
 ```
 
@@ -171,9 +174,10 @@ registry names literally, as `gens.files."go.mod"` or `std.record.get_or "VERSIO
 gens.files`; a file the project lacks is absent, and a
 registry parses its own the same way. A value that depends on who sets up the project or when,
 as a license's holder and year, is marked `gens.Init` and defaults to an expression over
-`gens.host`, git's user and email and the date: `holder | String | gens.Init | default =
-gens.host.git.user`. `gens init` writes what it evaluates to into `gens.ncl`, as `--set` would;
-a sync never reads the host, and fails on a marked value `gens.ncl` leaves out.
+`gens.host`, git's user, email and repository and the date: `holder | String | gens.Init |
+default = gens.host.git.user`. `gens init` writes what it evaluates to into `gens.ncl`, as
+`--set` would; a sync never reads the host, and fails on a marked value `gens.ncl` leaves out.
+`gens init --refresh license.year` fills one again; a file written once keeps its text.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =
 { tools.hk = "1.2.0" }` keeps lineage per value and lets a project override one, and a file gens
@@ -181,7 +185,7 @@ created goes once nothing it wrote is left in it. Text writes a file whole, for 
 cannot edit, like Pkl: `".loqui/hk/rust.pkl" = import "hk.pkl" as 'Text`. gens owns the whole
 text and reports and retracts it like a value: it creates the file, replaces it while it holds
 what gens wrote, conflicts once someone edits it, and removes it when no package writes it.
-`gens explain . .loqui/hk/rust.pkl` names its source. A template stays a file in its own format,
+`gens explain .loqui/hk/rust.pkl` names its source. A template stays a file in its own format,
 with Nickel interpolations where values go, `python = "%{python}"`, and imports as a function of
 those values: `".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) { python = "3.13" }`.
 Its type comes from the holes: a value interpolated bare is a `String`, one a hole annotates,

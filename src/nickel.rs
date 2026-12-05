@@ -322,6 +322,20 @@ pub(crate) fn is_default(field: &Field) -> bool {
         .is_some_and(|metadata| metadata.priority == MergePriority::Bottom)
 }
 
+/// Whether a field may be left out, `| optional`.
+pub(crate) fn is_optional(field: &Field) -> bool {
+    field
+        .metadata
+        .0
+        .as_ref()
+        .is_some_and(|metadata| metadata.opt)
+}
+
+/// A field's documentation, `| doc "…"`.
+pub(crate) fn doc(field: &Field) -> Option<&str> {
+    field.metadata.0.as_ref()?.doc.as_deref()
+}
+
 /// Whether a field is left out of exports.
 pub(crate) fn is_hidden(field: &Field) -> bool {
     field

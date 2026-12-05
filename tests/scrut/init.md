@@ -38,7 +38,7 @@ $ cat > tools/main.ncl <<'NCL'
 A local registry is declared by its directory, as given, and a bare package is one of its.
 
 ```scrut
-$ gens init "$project" --path "$PWD/tools" format
+$ gens -C "$project" init --path "$PWD/tools" format
 gens.ncl: created
 rustfmt.toml#max_width: created ← rustfmt.width @ tools
 ```
@@ -59,7 +59,7 @@ let tools = import tools in
 The same init again changes nothing.
 
 ```scrut
-$ gens init "$project" --path "$PWD/tools" tools.format
+$ gens -C "$project" init --path "$PWD/tools" tools.format
 ```
 
 ## More packages
@@ -67,7 +67,7 @@ $ gens init "$project" --path "$PWD/tools" tools.format
 A package `gens.ncl` does not merge yet is appended; the registry needs no flags again.
 
 ```scrut
-$ gens init "$project" tools.taplo
+$ gens -C "$project" init tools.taplo
 gens.ncl: replaced
 taplo.toml#formatting.indent_string: created ← taplo.indent @ tools
 ```
@@ -85,7 +85,7 @@ $ cp "$project/gens.ncl" before.ncl
 ```
 
 ```scrut
-$ gens init "$project" tools.missing 2>&1 | tail -n 1
+$ gens -C "$project" init tools.missing 2>&1 | tail -n 1
 gens.ncl is left as it was
 ```
 
@@ -101,13 +101,13 @@ $ cp -R tools elsewhere
 ```
 
 ```scrut
-$ gens init "$project" --path ../elsewhere taplo 2>&1
+$ gens -C "$project" init --path ../elsewhere taplo 2>&1
 error: gens.ncl declares registry tools differently; change it there
 [1]
 ```
 
 ```scrut
-$ gens init "$project" loqui.rust 2>&1
+$ gens -C "$project" init loqui.rust 2>&1
 error: loqui.rust: gens.ncl imports no registry loqui; declare it under `registries` and bind it with `let loqui = import loqui in`
 [1]
 ```
@@ -139,7 +139,7 @@ $ mkdir fetched
 ```
 
 ```scrut
-$ gens init fetched --git "$PWD/loqui-git" --branch main rust | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c
+$ gens -C fetched init --git "$PWD/loqui-git" --branch main rust | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c
   23 Cargo.toml created
   10 deny.toml created
    1 gens.ncl created
@@ -171,7 +171,7 @@ $ grep -c 'commit =' fetched/gens.lock
 A project without `gens.ncl` needs its registry declared.
 
 ```scrut
-$ mkdir bare && gens init bare loqui.rust 2>&1
+$ mkdir bare && gens -C bare init loqui.rust 2>&1
 error: the project holds no gens.ncl yet; declare its registry with --git or --path
 [1]
 ```
@@ -179,7 +179,7 @@ error: the project holds no gens.ncl yet; declare its registry with --git or --p
 A bare package needs a registry to belong to.
 
 ```scrut
-$ gens init bare rust 2>&1
+$ gens -C bare init rust 2>&1
 error: rust: name its registry, as `loqui.rust`, or declare one with --git or --path
 [1]
 ```
@@ -187,7 +187,7 @@ error: rust: name its registry, as `loqui.rust`, or declare one with --git or --
 A forge's short form needs a forge gens knows.
 
 ```scrut
-$ gens init bare --git gitea:srnnkls/loqui rust 2>&1
+$ gens -C bare init --git gitea:srnnkls/loqui rust 2>&1
 error: `gitea:srnnkls/loqui` is neither a URL nor a forge's short form, as `github:owner/repo`; the forges are `bitbucket:`, `codeberg:`, `github:`, `gitlab:`, `sr.ht:`
 [1]
 ```
@@ -199,7 +199,7 @@ $ mkdir nameless && echo '{ format = {} }' > nameless/main.ncl
 ```
 
 ```scrut
-$ gens init bare --path ../nameless format 2>&1
+$ gens -C bare init --path ../nameless format 2>&1
 error: */bare/../nameless: the registry names itself in gens.ncl, as `name = "loqui"` (glob)
 [1]
 ```
@@ -241,7 +241,7 @@ $ cat > existing/rustfmt.toml <<'TOML'
 ```
 
 ```scrut
-$ gens init existing --path ../styled style --keep
+$ gens -C existing init --path ../styled style --keep
 gens.ncl: created
 NOTES.md: kept in gens.ncl as rustfmt.notes
 rustfmt.toml#max_width: kept in gens.ncl as rustfmt.width
@@ -285,7 +285,7 @@ $ cat > own/gens.ncl <<'NCL'
 ```
 
 ```scrut
-$ gens sync own
+$ gens -C own sync
 rustfmt.toml#max_width: created ← rustfmt.width @ own, set in gens.ncl
 ```
 
@@ -296,7 +296,8 @@ max_width = 80
 
 ## A value the project must set
 
-A package declares a value without a default by its contract alone; leaving it out fails.
+A package declares a value without a default by its contract alone, and describes it with
+`doc`; leaving it out fails, listing each such value with its description.
 
 ```scrut
 $ mkdir -p need/go module && echo '{ name = "need", packages.go = "go" }' > need/gens.ncl
@@ -304,20 +305,26 @@ $ mkdir -p need/go module && echo '{ name = "need", packages.go = "go" }' > need
 
 ```scrut
 $ cat > need/go/main.ncl <<'NCL'
-> { go = { module | String, outputs = { "golangci.json" = { prefix = go.module } } } }
+> {
+>   go = {
+>     module | String | doc "The Go module path, as example.com/app",
+>     outputs = { "golangci.json" = { prefix = go.module } },
+>   },
+> }
 > NCL
 ```
 
 ```scrut
-$ gens init module --path ../need go 2>&1 | head -n 1
-error: missing definition for `module`
+$ gens -C module init --path ../need go 2>&1 | head -n 2
+error: gens.ncl leaves values to set:
+  go.module: The Go module path, as example.com/app; set it in gens.ncl, or with `gens init --set go.module=…`
 ```
 
 `--set` writes the value into `gens.ncl`. A value the package leaves to the project is its input,
 not an override, so lineage names the package.
 
 ```scrut
-$ gens init module --path ../need go --set go.module=example.com/x
+$ gens -C module init --path ../need go --set go.module=example.com/x
 gens.ncl: created
 golangci.json#prefix: created ← go.module @ need
 ```
@@ -360,7 +367,7 @@ $ cat > legal/license/main.ncl <<'NCL'
 ```
 
 ```scrut
-$ mkdir licensed && gens init licensed --path ../legal license --set license.id=MIT --set license.holder="Ada Vos"
+$ mkdir licensed && gens -C licensed init --path ../legal license --set license.id=MIT --set license.holder="Ada Vos"
 gens.ncl: created
 LICENSE: created ← license.outputs.LICENSE @ legal
 ```
@@ -405,7 +412,7 @@ $ echo '{ python = {}, hooks.layers.python | default = true }' > layered/python/
 ```
 
 ```scrut
-$ mkdir polyglot && gens init polyglot --path ../layered common rust python
+$ mkdir polyglot && gens -C polyglot init --path ../layered common rust python
 gens.ncl: created
 hooks.txt: created ← hooks.outputs."hooks.txt" @ layered
 ```
@@ -445,7 +452,7 @@ $ git init -q owned && git -C owned config user.name "Ada Vos"
 ```
 
 ```scrut
-$ SOURCE_DATE_EPOCH=1767225600 gens init owned --path ../signed license
+$ SOURCE_DATE_EPOCH=1767225600 gens -C owned init --path ../signed license
 gens.ncl: created
 license.holder = "Ada Vos": set in gens.ncl from gens.host.git.user
 license.year = "2026": set in gens.ncl from gens.host.date.year
@@ -470,10 +477,10 @@ Copyright 2026 Ada Vos
 Edited in `gens.ncl`, the value is still the package's input; the seeded file stays as written.
 
 ```scrut
-$ sed -i.orig 's/"Ada Vos"/"Ada Vos and others"/' owned/gens.ncl && gens sync owned --check
+$ sed -i.orig 's/"Ada Vos"/"Ada Vos and others"/' owned/gens.ncl && gens -C owned sync --check
 ```
 
-A `gens.ncl` leaving the value out fails the sync, which never reads the host; `gens init .` with
+A `gens.ncl` leaving the value out fails the sync, which never reads the host; `gens init` with
 no package fills it.
 
 ```scrut
@@ -481,13 +488,15 @@ $ mv owned/gens.ncl.orig owned/gens.ncl && head -n 9 owned/gens.ncl > owned/hand
 ```
 
 ```scrut
-$ gens sync owned 2>&1
-error: license.holder is left to the project; `gens init .` fills it with gens.host.git.user, or set it in gens.ncl
+$ gens -C owned sync 2>&1
+error: gens.ncl leaves values to set:
+  license.holder: `gens init` fills it with gens.host.git.user
+  license.year: `gens init` fills it with gens.host.date.year
 [1]
 ```
 
 ```scrut
-$ SOURCE_DATE_EPOCH=1767225600 gens init owned
+$ SOURCE_DATE_EPOCH=1767225600 gens -C owned init
 gens.ncl: replaced
 license.holder = "Ada Vos": set in gens.ncl from gens.host.git.user
 license.year = "2026": set in gens.ncl from gens.host.date.year
@@ -496,7 +505,7 @@ license.year = "2026": set in gens.ncl from gens.host.date.year
 Without a `user.name`, init fails, naming the value.
 
 ```scrut
-$ mkdir anonymous && gens init anonymous --path ../signed license 2>&1 | head -n 3
+$ mkdir anonymous && gens -C anonymous init --path ../signed license 2>&1 | head -n 3
 error: license.holder: gens init cannot fill it; set it with --set license.holder=…
 contract broken by a value
        git has no user.name
@@ -509,7 +518,7 @@ $ echo '& { license.outputs."AUTHORS" = (import gens).host.git.user }' >> owned/
 ```
 
 ```scrut
-$ gens sync owned 2>&1 | head -n 2
+$ gens -C owned sync 2>&1 | head -n 2
 error: contract broken by a value
        gens.host is read by gens init only, through a value marked gens.Init
 ```
@@ -518,7 +527,7 @@ error: contract broken by a value
 environment is the person running gens's, never a registry's.
 
 ```scrut
-$ mkdir named && FULL_NAME="Bo Lin" SOURCE_DATE_EPOCH=1767225600 gens init named --path ../signed license --set license.holder=@env:FULL_NAME | head -n 2
+$ mkdir named && FULL_NAME="Bo Lin" SOURCE_DATE_EPOCH=1767225600 gens -C named init --path ../signed license --set license.holder=@env:FULL_NAME | head -n 2
 gens.ncl: created
 license.year = "2026": set in gens.ncl from gens.host.date.year
 ```
@@ -528,8 +537,95 @@ $ cat named/LICENSE
 Copyright 2026 Bo Lin
 ```
 
+Values `--set` gives and values init fills go into one record.
+
 ```scrut
-$ mkdir unnamed && gens init unnamed --path ../signed license --set license.holder=@env:NO_SUCH_NAME 2>&1
+$ tail -n 6 named/gens.ncl
+& {
+  license = {
+    holder = "Bo Lin",
+    year = "2026",
+  },
+}
+```
+
+```scrut
+$ mkdir unnamed && gens -C unnamed init --path ../signed license --set license.holder=@env:NO_SUCH_NAME 2>&1
 error: --set license.holder=@env:NO_SUCH_NAME: NO_SUCH_NAME is not set
+[1]
+```
+
+`gens.host.git.repository` is the https URL origin's remote names, whatever form the remote takes;
+credentials in the remote's URL never reach Nickel.
+
+```scrut
+$ mkdir -p hosted/crate && echo '{ name = "hosted", packages.crate = "crate" }' > hosted/gens.ncl
+```
+
+```scrut
+$ cat > hosted/crate/main.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   crate = {
+>     repository | String | gens.Init | default = gens.host.git.repository,
+>     outputs = { "repo.json" = { url = crate.repository } },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ git init -q cloned && git -C cloned remote add origin git@github.com:ada/cloned.git
+```
+
+```scrut
+$ gens -C cloned init --path ../hosted crate | head -n 2
+gens.ncl: created
+crate.repository = "https://github.com/ada/cloned": set in gens.ncl from gens.host.git.repository
+```
+
+```scrut
+$ git -C cloned remote set-url origin https://bot:secret@gitlab.com/ada/cloned.git/ && sed -i.orig '/repository = /d' cloned/gens.ncl && gens -C cloned init | grep "^crate.repository"
+crate.repository = "https://gitlab.com/ada/cloned": set in gens.ncl from gens.host.git.repository
+```
+
+`--refresh` fills a value again from the host, replacing what `gens.ncl` holds; a file written
+once keeps its text.
+
+```scrut
+$ SOURCE_DATE_EPOCH=1798761600 gens -C named init --refresh license.year
+gens.ncl: replaced
+license.year = "2027": set in gens.ncl from gens.host.date.year
+```
+
+```scrut
+$ grep year named/gens.ncl
+    year = "2027",
+```
+
+```scrut
+$ cat named/LICENSE
+Copyright 2026 Bo Lin
+```
+
+```scrut
+$ gens -C named init --refresh license.id 2>&1
+error: --refresh license.id: gens.ncl sets no license.id
+[1]
+```
+
+## Finding the project
+
+Without `-C`, gens works on the nearest directory holding `gens.ncl`, from the current directory
+up to the repository's root.
+
+```scrut
+$ mkdir -p named/src/deep && cd named/src/deep && gens sync --check && echo aligned
+aligned
+```
+
+```scrut
+$ git init -q outside && cd outside && gens sync 2>&1
+error: no gens.ncl here or above, up to the repository's root; `gens init` writes one
 [1]
 ```

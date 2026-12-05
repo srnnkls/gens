@@ -26,9 +26,10 @@ pub(crate) fn serve(nickel: &mut Nickel, root: &Path, access: Access) -> Result<
         Access::Init => {
             let (year, month, day) = civil(now()?);
             format!(
-                "{{ git = {{ user = {}, email = {} }}, date = {{ today = \"{year:04}-{month:02}-{day:02}\", year = \"{year:04}\" }} }}",
+                "{{ git = {{ user = {}, email = {}, remote = {} }}, date = {{ today = \"{year:04}-{month:02}-{day:02}\", year = \"{year:04}\" }} }}",
                 git(root, "user.name")?,
                 git(root, "user.email")?,
+                git(root, "remote.origin.url")?,
             )
         }
     };
@@ -42,11 +43,23 @@ fn git(root: &Path, key: &str) -> Result<String> {
         .args(["config", "--get", key])
         .current_dir(root)
         .output()?;
-    let value = String::from_utf8(output.stdout)?.trim().to_owned();
+    let value = without_userinfo(String::from_utf8(output.stdout)?.trim());
     if output.status.success() && !value.is_empty() {
         Ok(data::print(&value)?)
     } else {
         Ok(format!("std.fail_with \"git has no {key}\""))
+    }
+}
+
+/// A URL without the user and password before its host, which may hold a token.
+fn without_userinfo(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    match authority.rsplit_once('@') {
+        Some((_, host)) => format!("{scheme}://{host}{}", &rest[authority.len()..]),
+        None => url.to_owned(),
     }
 }
 
@@ -80,7 +93,20 @@ fn civil(seconds: u64) -> (i64, i64, i64) {
 
 #[cfg(test)]
 mod tests {
-    use super::civil;
+    use super::{civil, without_userinfo};
+
+    #[test]
+    fn urls_lose_their_credentials() {
+        assert_eq!(
+            without_userinfo("https://bot:ghp_x@github.com/srnnkls/gens.git"),
+            "https://github.com/srnnkls/gens.git"
+        );
+        assert_eq!(
+            without_userinfo("git@github.com:srnnkls/gens.git"),
+            "git@github.com:srnnkls/gens.git"
+        );
+        assert_eq!(without_userinfo("ssh://git@host/a/b"), "ssh://host/a/b");
+    }
 
     #[test]
     fn dates_turn_at_midnight_utc() {

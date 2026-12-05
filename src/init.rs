@@ -10,8 +10,10 @@ use std::path::Path;
 use std::str::FromStr;
 
 use nickel_lang_core::ast::primop::PrimOp;
+use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Import, Node};
 use nickel_lang_core::identifier::Ident;
+use nickel_lang_core::position::TermPos;
 use nickel_lang_core::pretty::ident_quoted;
 use serde::Serialize;
 
@@ -366,6 +368,78 @@ pub(crate) fn set_value(path: &str, value: String) -> Result<serde_json::Value> 
     Ok(serde_json::Value::String(value))
 }
 
+/// A declaration's text without the fields setting `paths`, so `gens init` fills them again.
+pub(crate) fn without(path: &Path, text: &str, paths: &[String]) -> Result<String> {
+    let mut nickel = Nickel::new([]);
+    let mut spans = Vec::new();
+    for refreshed in paths {
+        let Entry(names) = refreshed.parse()?;
+        let mut found = Vec::new();
+        nickel.parse_text(path, text.to_owned(), |ast| {
+            setting(ast, &names, &mut found);
+            Ok(())
+        })?;
+        if found.is_empty() {
+            return Err(format!("--refresh {refreshed}: gens.ncl sets no {refreshed}").into());
+        }
+        spans.extend(found);
+    }
+    spans.sort_unstable_by(|left: &(usize, usize), right| right.cmp(left));
+    let mut text = text.to_owned();
+    for (start, end) in spans {
+        let rest = &text[end..];
+        let end = end + rest.len() - rest.trim_start_matches([',', ' ']).len();
+        let end = end + usize::from(text[end..].starts_with('\n'));
+        text.replace_range(start..end, "");
+    }
+    Ok(text)
+}
+
+/// The spans of the field definitions setting a path, through `let` bodies, `&` and records.
+fn setting(ast: &Ast<'_>, path: &[String], into: &mut Vec<(usize, usize)>) {
+    match &ast.node {
+        Node::Let { body, .. } => setting(body, path, into),
+        Node::PrimOpApp {
+            op: PrimOp::Merge(_),
+            args,
+        } => args.iter().for_each(|arg| setting(arg, path, into)),
+        Node::Record(record) => {
+            for def in record.field_defs {
+                let names: Option<Vec<&str>> = def
+                    .path
+                    .iter()
+                    .map(|element| match element {
+                        FieldPathElem::Ident(ident) => Some(ident.label()),
+                        FieldPathElem::Expr(expr) => match &expr.node {
+                            Node::String(name) => Some(*name),
+                            _ => None,
+                        },
+                    })
+                    .collect();
+                let Some(names) = names else { continue };
+                if names.len() > path.len()
+                    || !names.iter().zip(path).all(|(name, key)| name == key)
+                {
+                    continue;
+                }
+                if names.len() == path.len() {
+                    if let TermPos::Original(span) | TermPos::Inherited(span) = def.pos {
+                        into.push((span.start.to_usize(), span.end.to_usize()));
+                    }
+                } else if let Some(value) = &def.value {
+                    setting(value, &path[names.len()..], into);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A declaration's text with a record setting each path to its value merged after it.
+pub(crate) fn with_sets(base: &str, sets: &[(String, serde_json::Value)]) -> Result<String> {
+    Ok(format!("{}\n& {}\n", base.trim_end(), assign(sets)?))
+}
+
 /// A record setting each path to its value.
 pub(crate) fn assign(sets: &[(String, serde_json::Value)]) -> Result<String> {
     let mut record = serde_json::Map::new();
@@ -401,9 +475,9 @@ pub(crate) fn capture(root: &Path) -> Result<Vec<Captured>> {
     Ok(registry::captured(root)?
         .into_iter()
         .map(|(unset, value)| Captured {
+            from: unset.from().unwrap_or_default().to_owned(),
             path: unset.path,
             value,
-            from: unset.from,
         })
         .collect())
 }

@@ -41,12 +41,10 @@ pub(crate) fn outputs(
     pins: &Pins,
 ) -> Result<Vec<OutputDeclaration>> {
     let (mut nickel, graph, declaration) = load(root, overrides, pins, Access::Denied)?;
-    if let Some(unset) = unset(&mut nickel, declaration.clone())?.first() {
-        return Err(format!(
-            "{} is left to the project; `gens init .` fills it with {}, or set it in gens.ncl",
-            unset.path, unset.from
-        )
-        .into());
+    let unset = unset(&mut nickel, declaration.clone())?;
+    if !unset.is_empty() {
+        let lines: Vec<String> = unset.iter().map(Unset::to_string).collect();
+        return Err(format!("gens.ncl leaves values to set:\n  {}", lines.join("\n  ")).into());
     }
     let place = placement(&mut nickel, &declaration, &graph.dirs[CORE])?;
     let declared = packages(&mut nickel, declaration.clone(), &place, Evaluation::Whole)?;
@@ -121,12 +119,35 @@ fn load(
     Ok((nickel, graph, declaration))
 }
 
-/// A value marked `gens.Init` that `gens.ncl` leaves at its default: its path, the source of the
-/// default, and the default.
+/// A value a package leaves to the project that `gens.ncl` does not set: its path, its `doc`, and,
+/// for one marked `gens.Init`, its default and the default's source.
 pub(crate) struct Unset {
     pub(crate) path: String,
-    pub(crate) from: String,
-    value: NickelValue,
+    doc: Option<String>,
+    init: Option<(String, NickelValue)>,
+}
+
+impl Unset {
+    pub(crate) fn from(&self) -> Option<&str> {
+        self.init.as_ref().map(|(from, _)| from.as_str())
+    }
+}
+
+impl std::fmt::Display for Unset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: ", self.path)?;
+        if let Some(doc) = &self.doc {
+            write!(f, "{}; ", doc.trim_end_matches('.'))?;
+        }
+        match self.from() {
+            Some(from) => write!(f, "`gens init` fills it with {from}"),
+            None => write!(
+                f,
+                "set it in gens.ncl, or with `gens init --set {}=…`",
+                self.path
+            ),
+        }
+    }
 }
 
 /// What `gens init` fills: each value marked `gens.Init` that `gens.ncl` leaves out, evaluated
@@ -135,8 +156,12 @@ pub(crate) fn captured(root: &Path) -> Result<Vec<(Unset, serde_json::Value)>> {
     let (mut nickel, _, declaration) = load(root, &BTreeMap::new(), &Pins::Keep, Access::Init)?;
     unset(&mut nickel, declaration)?
         .into_iter()
-        .map(|unset| {
-            let value = nickel.deep(unset.value.clone()).map_err(|error| {
+        .filter_map(|unset| {
+            let (_, default) = unset.init.clone()?;
+            Some((unset, default))
+        })
+        .map(|(unset, default)| {
+            let value = nickel.deep(default).map_err(|error| {
                 format!(
                     "{}: gens init cannot fill it; set it with --set {}=…\n{error}",
                     unset.path, unset.path
@@ -165,29 +190,40 @@ fn unset_in(
     let Ok(record) = nickel.shallow(value) else {
         return Ok(());
     };
-    let fields: Vec<(String, bool, Option<NickelValue>)> = nickel::fields(&record)
-        .filter(|(name, _)| path.len() > 1 || *name != OUTPUTS)
+    let fields: Vec<(String, bool, Option<String>, Option<NickelValue>)> = nickel::fields(&record)
+        .filter(|(name, field)| (path.len() > 1 || *name != OUTPUTS) && !nickel::is_optional(field))
         .map(|(name, field)| {
             let init = nickel::has_contract(field, INIT) && nickel::is_default(field);
-            (name.to_owned(), init, field.value_with_pending_contracts())
+            let doc = nickel::doc(field).map(str::to_owned);
+            (
+                name.to_owned(),
+                init,
+                doc,
+                field.value_with_pending_contracts(),
+            )
         })
         .collect();
-    for (name, init, value) in fields {
-        let Some(value) = value else { continue };
+    for (name, init, doc, value) in fields {
         let at = nickel::name_position(&record, &name);
         path.push(name);
-        if init {
-            let from = nickel
-                .definition(at, source_text)?
-                .flatten()
-                .unwrap_or_else(|| "its default".to_owned());
-            found.push(Unset {
+        match value {
+            None => found.push(Unset {
                 path: path.join("."),
-                from,
-                value,
-            });
-        } else {
-            unset_in(nickel, value, path, found)?;
+                doc,
+                init: None,
+            }),
+            Some(value) if init => {
+                let from = nickel
+                    .definition(at, source_text)?
+                    .flatten()
+                    .unwrap_or_else(|| "its default".to_owned());
+                found.push(Unset {
+                    path: path.join("."),
+                    doc,
+                    init: Some((from, value)),
+                });
+            }
+            Some(value) => unset_in(nickel, value, path, found)?,
         }
         path.pop();
     }

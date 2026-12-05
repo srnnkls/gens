@@ -42,7 +42,7 @@ $ mkdir app && cat > app/go.mod <<'MOD'
 ```
 
 ```scrut
-$ gens init app --path ../golang go
+$ gens -C app init --path ../golang go
 gens.ncl: created
 golangci.json#prefix: created ← go.module @ golang
 golangci.json#timeout: created ← go.lint.timeout @ golang
@@ -60,14 +60,14 @@ $ echo '& { go.module = "example.com/other" }' >> app/gens.ncl
 ```
 
 ```scrut
-$ gens sync app
+$ gens -C app sync
 golangci.json#prefix: replaced ← go.module @ golang, set in gens.ncl
 ```
 
 A project without `go.mod` fails, saying where the module comes from.
 
 ```scrut
-$ mkdir bare && gens init bare --path ../golang go 2>&1 | head -n 2
+$ mkdir bare && gens -C bare init --path ../golang go 2>&1 | head -n 2
 error: contract broken by a value
        go.module: the project has no go.mod declaring a module; set go.module in gens.ncl
 ```
@@ -75,7 +75,7 @@ error: contract broken by a value
 `--set` gives it the module instead.
 
 ```scrut
-$ gens init bare --path ../golang go --set go.module=example.com/bare
+$ gens -C bare init --path ../golang go --set go.module=example.com/bare
 gens.ncl: created
 golangci.json#prefix: created ← go.module @ golang, set in gens.ncl
 golangci.json#timeout: created ← go.lint.timeout @ golang
@@ -91,7 +91,7 @@ $ sed -i.orig 's/{ lint.timeout = "5m" }/{ lint.timeout = "5m", module = gens.fa
 ```
 
 ```scrut
-$ gens sync bare 2>&1
+$ gens -C bare sync 2>&1
 error: registry golang: go/main.ncl: `gens.defaults` would read `gens.facts` even where a project overrides the value; declare it `| default` beside `gens.defaults`
 [1]
 ```
@@ -127,7 +127,7 @@ $ mkdir tool && echo 1.4.2 > tool/VERSION
 ```
 
 ```scrut
-$ gens init tool --path ../versioned release
+$ gens -C tool init --path ../versioned release
 gens.ncl: created
 release.json#version: created ← release.version @ versioned
 ```
@@ -243,7 +243,7 @@ $ cat > ws/gens.ncl <<'NCL'
 ```
 
 ```scrut
-$ gens sync ws > /dev/null && jq -r '.members[]' ws/members.json
+$ gens -C ws sync > /dev/null && jq -r '.members[]' ws/members.json
 crates/alpha/Cargo.toml
 libs/shared/Cargo.toml
 tools/kept/Cargo.toml

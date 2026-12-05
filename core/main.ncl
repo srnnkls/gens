@@ -68,9 +68,10 @@
   # override of the field keeps the mark.
   Seed = std.contract.custom (fun _label value => 'Ok value),
 
-  # What `gens init` reads of the host, for values marked `Init` only: `git.user`, `git.email`,
-  # `date.today` and `date.year`, in UTC.
-  host = import "nickelfs://gens/host.ncl",
+  # What `gens init` reads of the host, for values marked `Init` only: git's `user`, `email` and
+  # `remote` (origin's URL), the `repository` it names as an https URL, and `date.today` and
+  # `date.year`, in UTC.
+  host = import "host.ncl",
 
   # Marks a value `gens init` fills when the project leaves it out, writing what its default
   # evaluates to into `gens.ncl`: `holder | String | gens.Init | default = gens.host.git.user`.

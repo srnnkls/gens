@@ -24,6 +24,7 @@ mod unit;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -34,19 +35,16 @@ use crate::sync::{Action, Existing, Verdict};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn run(command: Command) -> Result<ExitCode> {
+fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
     match command {
-        Command::Explain { project, address } => {
+        Command::Explain { address } => {
             println!(
                 "{}",
                 explain::explain(&fs::canonicalize(project)?, address)?
             );
             Ok(ExitCode::SUCCESS)
         }
-        Command::Update {
-            project,
-            registries,
-        } => {
+        Command::Update { registries } => {
             let root = fs::canonicalize(project)?;
             let names: BTreeSet<String> = registries.into_iter().collect();
             let names = (!names.is_empty()).then_some(&names);
@@ -55,9 +53,8 @@ fn run(command: Command) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Command::Init(arguments) => init(arguments),
+        Command::Init(arguments) => init(project, arguments),
         Command::Sync(SyncArgs {
-            project,
             registries,
             check,
             adopt,
@@ -75,6 +72,31 @@ fn run(command: Command) -> Result<ExitCode> {
             )?;
             Ok(report(&synced))
         }
+    }
+}
+
+/// The project's root: as given, or the nearest directory holding `gens.ncl` from the current
+/// directory up to the repository's root; `gens init` starts a project in the current directory.
+fn project(given: Option<PathBuf>, command: &Command) -> Result<PathBuf> {
+    if let Some(given) = given {
+        return Ok(given);
+    }
+    let here = std::env::current_dir()?;
+    for dir in here.ancestors() {
+        if dir.join(registry::DECLARATION).is_file() {
+            return Ok(dir.to_owned());
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+    }
+    match command {
+        Command::Init(_) => Ok(here),
+        _ => Err(format!(
+            "no {} here or above, up to the repository's root; `gens init` writes one",
+            registry::DECLARATION
+        )
+        .into()),
     }
 }
 
@@ -130,26 +152,37 @@ fn sync_keeping(
     Ok((again, kept))
 }
 
-/// Fills the values the merged packages mark for the host to fill, writing them into `gens.ncl`.
-fn capture(root: &std::path::Path, declaration: &std::path::Path) -> Result<Vec<init::Captured>> {
+/// Fills the values marked `gens.Init` that `gens.ncl` leaves out, writing them with the values
+/// `--set` gives into one record after `base`.
+fn capture(
+    root: &std::path::Path,
+    declaration: &std::path::Path,
+    base: &str,
+    mut sets: Vec<(String, serde_json::Value)>,
+) -> Result<Vec<init::Captured>> {
     let captured = init::capture(root)?;
     if !captured.is_empty() {
-        let sets: Vec<(String, serde_json::Value)> = captured
-            .iter()
-            .map(|captured| (captured.path.clone(), captured.value.clone()))
-            .collect();
-        let current = fs::read_to_string(declaration)?;
-        fs::write(
-            declaration,
-            format!("{}\n& {}\n", current.trim_end(), init::assign(&sets)?),
-        )?;
+        sets.extend(
+            captured
+                .iter()
+                .map(|captured| (captured.path.clone(), captured.value.clone())),
+        );
+        fs::write(declaration, init::with_sets(base, &sets)?)?;
     }
     Ok(captured)
 }
 
-fn init(arguments: InitArgs) -> Result<ExitCode> {
+/// A file's text, or nothing when the project holds no such file.
+fn held(file: &std::path::Path) -> Result<Option<String>> {
+    match fs::read_to_string(file) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", file.display()).into()),
+    }
+}
+
+fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
     let InitArgs {
-        project,
         entries,
         git,
         path,
@@ -160,6 +193,7 @@ fn init(arguments: InitArgs) -> Result<ExitCode> {
         adopt,
         keep,
         sets,
+        refresh,
     } = arguments;
     let declared = (git.is_some() || path.is_some()).then_some(Declared {
         git,
@@ -172,13 +206,7 @@ fn init(arguments: InitArgs) -> Result<ExitCode> {
     let root = fs::canonicalize(project)?;
     let declaration = root.join(registry::DECLARATION);
     let lock = root.join(fetch::LOCK);
-    let held = [&declaration, &lock].map(|file| match fs::read_to_string(file) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{}: {error}", file.display())),
-    });
-    let [declaration_text, lock_text] = held;
-    let held = [declaration_text?, lock_text?];
+    let held = [held(&declaration)?, held(&lock)?];
     let name = match &declared {
         Some(declared) => {
             let name = graph::name(&root, &declared.registry()?)?;
@@ -192,22 +220,29 @@ fn init(arguments: InitArgs) -> Result<ExitCode> {
         .map(|entry| entry.within(name.as_deref()))
         .collect::<Result<Vec<_>>>()?;
     let registry = name.as_deref().zip(declared.as_ref());
-    let mut text = init::declaration(&declaration, held[0].as_deref(), registry, &entries)?;
+    let source = match &held[0] {
+        Some(held) if !refresh.is_empty() => Some(init::without(&declaration, held, &refresh)?),
+        held => held.clone(),
+    };
+    let mut text = init::declaration(&declaration, source.as_deref(), registry, &entries)?;
+    if text.is_none() && !refresh.is_empty() {
+        text.clone_from(&source);
+    }
+    let base = text.clone().or_else(|| source.clone()).unwrap_or_default();
+    let sets = sets
+        .into_iter()
+        .map(|(path, value)| {
+            let value = init::set_value(&path, value)?;
+            Ok((path, value))
+        })
+        .collect::<Result<Vec<_>>>()?;
     if !sets.is_empty() {
-        let base = text.as_deref().or(held[0].as_deref()).unwrap_or_default();
-        let sets = sets
-            .into_iter()
-            .map(|(path, value)| {
-                let value = init::set_value(&path, value)?;
-                Ok((path, value))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        text = Some(format!("{}\n& {}\n", base.trim_end(), init::assign(&sets)?));
+        text = Some(init::with_sets(&base, &sets)?);
     }
     if let Some(text) = &text {
         fs::write(&declaration, text)?;
     }
-    let synced = capture(&root, &declaration).and_then(|captured| {
+    let synced = capture(&root, &declaration, &base, sets).and_then(|captured| {
         Ok((
             captured,
             sync_keeping(&root, &declaration, existing(adopt), keep)?,
@@ -245,8 +280,11 @@ fn init(arguments: InitArgs) -> Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
-    run(Cli::parse().command).unwrap_or_else(|error| {
-        eprintln!("error: {error}");
-        ExitCode::FAILURE
-    })
+    let cli = Cli::parse();
+    project(cli.project, &cli.command)
+        .and_then(|project| run(&project, cli.command))
+        .unwrap_or_else(|error| {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        })
 }
