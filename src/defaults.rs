@@ -66,8 +66,8 @@ fn undefaulted(
         .collect();
     for (name, held) in fields {
         path.push(name);
-        let held = nickel.shallow(held)?;
-        if held.as_record().is_some() {
+        let held = nickel.shallow(held).ok();
+        if let Some(held) = held.filter(|held| held.as_record().is_some()) {
             undefaulted(nickel, held, path, found)?;
         } else {
             found.push(

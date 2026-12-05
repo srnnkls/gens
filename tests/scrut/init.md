@@ -313,12 +313,13 @@ $ gens init module --path ../need go 2>&1 | head -n 1
 error: missing definition for `module`
 ```
 
-`--set` writes the value into `gens.ncl`.
+`--set` writes the value into `gens.ncl`. A value the package leaves to the project is its input,
+not an override, so lineage names the package.
 
 ```scrut
 $ gens init module --path ../need go --set go.module=example.com/x
 gens.ncl: created
-golangci.json#prefix: created ← go.module @ need, set in gens.ncl
+golangci.json#prefix: created ← go.module @ need
 ```
 
 ```scrut
@@ -328,4 +329,43 @@ $ tail -n 5 module/gens.ncl
     module = "example.com/x",
   },
 }
+```
+
+## Outputs chosen by a value the project sets
+
+A package can compute its outputs from a value the project must set: here the license's id picks
+the files, written once. The project's value is the package's input, so lineage credits the
+registry.
+
+```scrut
+$ mkdir -p legal/license && echo '{ name = "legal", packages.license = "license" }' > legal/gens.ncl
+```
+
+```scrut
+$ cat > legal/license/main.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   license = {
+>     id | std.contract.Sequence [std.enum.TagOrString, [| 'MIT, 'Apache2 |]],
+>     holder | String,
+>     outputs =
+>       license.id
+>       |> match {
+>         'MIT => { "LICENSE" | gens.Seed = "MIT License, %{license.holder}\n" },
+>         'Apache2 => { "LICENSE" | gens.Seed = "Apache License 2.0, %{license.holder}\n" },
+>       },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ mkdir licensed && gens init licensed --path ../legal license --set license.id=MIT --set license.holder="Ada Vos"
+gens.ncl: created
+LICENSE: created ← license.outputs.LICENSE @ legal
+```
+
+```scrut
+$ cat licensed/LICENSE
+MIT License, Ada Vos
 ```

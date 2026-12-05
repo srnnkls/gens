@@ -55,7 +55,7 @@ pub(crate) fn outputs(
     }
     let declaration = nickel.load(&root.join(DECLARATION))?;
     let place = placement(&mut nickel, &declaration, &graph.dirs[CORE])?;
-    let declared = packages(&mut nickel, declaration, &place, Evaluation::Whole)?;
+    let declared = packages(&mut nickel, declaration.clone(), &place, Evaluation::Whole)?;
     for (name, package) in &declared {
         if let Some(required) = package
             .requires
@@ -73,7 +73,7 @@ pub(crate) fn outputs(
         .filter(|(key, _)| graph.declared.contains(*key))
         .map(|(key, dir)| (key.clone(), dir.clone()))
         .collect();
-    let (proposed, providers) = proposals(&mut nickel, &registries, &declared)?;
+    let (proposed, providers) = proposals(&mut nickel, &registries, &declared, &declaration)?;
     let proposed: Vec<OutputDeclaration> =
         packages(&mut nickel, proposed, &place, Evaluation::Partial)?
             .into_values()
@@ -405,7 +405,9 @@ fn proposals(
     nickel: &mut Nickel,
     registries: &BTreeMap<String, PathBuf>,
     declared: &BTreeMap<String, Package>,
+    declaration: &NickelValue,
 ) -> Result<(NickelValue, BTreeMap<String, String>)> {
+    let project = nickel.shallow(declaration.clone())?;
     let mut proposed = nickel.record([]);
     let mut providers = BTreeMap::new();
     for (name, dir) in registries {
@@ -424,6 +426,13 @@ fn proposals(
                 for (package, value) in fields(&entry)? {
                     defaults::require(nickel, name, &package, value)?;
                 }
+                let given = inputs(nickel, entry.clone(), project.clone())?;
+                let given = nickel.record(
+                    given
+                        .iter()
+                        .map(|(name, value)| (name.as_str(), value.clone())),
+                );
+                let entry = nickel.merge(entry.clone(), given);
                 providers.extend(
                     packages
                         .iter()
@@ -434,6 +443,44 @@ fn proposals(
         }
     }
     Ok((proposed, providers))
+}
+
+/// The project's values for the fields a package declares without a value, at their paths: what
+/// a project must set is input to the package, not an override of it.
+fn inputs(
+    nickel: &mut Nickel,
+    package: NickelValue,
+    project: NickelValue,
+) -> Result<Vec<(String, NickelValue)>> {
+    let Ok(package) = nickel.shallow(package) else {
+        return Ok(Vec::new());
+    };
+    let project = nickel.shallow(project)?;
+    let fields: Vec<(String, Option<NickelValue>)> = nickel::fields(&package)
+        .filter(|(name, _)| *name != OUTPUTS)
+        .map(|(name, field)| (name.to_owned(), field.value.clone()))
+        .collect();
+    let mut found = Vec::new();
+    for (name, value) in fields {
+        let Some(given) = nickel::field(&project, &name) else {
+            continue;
+        };
+        match value {
+            None => found.push((name, given)),
+            Some(value) => {
+                let inner = inputs(nickel, value, given)?;
+                if !inner.is_empty() {
+                    let record = nickel.record(
+                        inner
+                            .iter()
+                            .map(|(name, value)| (name.as_str(), value.clone())),
+                    );
+                    found.push((name, record));
+                }
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The units one output declares, per file.
