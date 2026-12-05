@@ -147,6 +147,14 @@ impl Nickel {
             .add_string(SourcePath::Path(path.to_owned(), InputFormat::Nickel), text);
     }
 
+    /// Registers Nickel source under a virtual name, imported as `import "nickelfs://…"`.
+    pub(crate) fn virtual_file(&mut self, name: &str, text: String) {
+        self.context
+            .import_resolver
+            .sources
+            .add_virtual_file(name, InputFormat::Nickel, text);
+    }
+
     fn add(&mut self, path: &Path) -> Result<FileId> {
         let format = InputFormat::from_path(path).unwrap_or_default();
         let file = self

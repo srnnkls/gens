@@ -9,6 +9,7 @@ mod defaults;
 mod explain;
 mod facts;
 mod fetch;
+mod files;
 mod graph;
 mod init;
 mod nickel;

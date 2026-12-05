@@ -163,7 +163,12 @@ default the project can override, so a package declares its data through `gens.d
 `rust = gens.defaults { lints = import "lints.toml", … } & { outputs = { … } }`, and a marked
 value beside it with `| default`; gens refuses a value at any other priority. A value the project
 must set is declared by its contract alone beside `gens.defaults`, `module | String`; the project
-sets it with a plain field, and a project leaving it out fails the sync.
+sets it with a plain field, and a project leaving it out fails the sync. A value the project's
+own files tell defaults to a fact, `module | String | default = gens.facts.go.module` from
+`go.mod`, declared beside `gens.defaults` too, which would read it even where a project overrides
+it. Facts are Nickel in the core library over `gens.files`, the text of each project file a
+registry names literally, as `gens.files."go.mod"`; a file the project lacks is absent, and a
+registry parses its own the same way.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =
 { tools.hk = "1.2.0" }` keeps lineage per value and lets a project override one, and a file gens

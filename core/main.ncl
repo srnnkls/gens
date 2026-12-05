@@ -44,6 +44,15 @@
       )
       {},
 
+  # The project's files, as text, by their path in the project: `gens.files."go.mod"`. gens reads
+  # the files a registry's Nickel names literally; one the project lacks is absent.
+  files = import "nickelfs://gens/files.ncl",
+
+  # What packages read about the project, parsed from its files, as `gens.facts.go.module`; a
+  # fact the project gives no ground for is absent. A value from a fact is declared `| default`
+  # beside `gens.defaults`, which would read the fact even where the project overrides it.
+  facts = import "facts.ncl",
+
   # Owns a table or list exactly as written: nothing may be added, and a list keeps its order.
   freeze = fun value => 'Freeze value,
 

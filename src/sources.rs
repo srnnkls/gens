@@ -179,7 +179,7 @@ fn registry(name: &str, spec: Value) -> Result<Registry> {
 }
 
 /// Whether a path names a directory below the one it is relative to.
-fn inside(path: &Path) -> bool {
+pub(crate) fn inside(path: &Path) -> bool {
     path.components().next().is_some()
         && path
             .components()

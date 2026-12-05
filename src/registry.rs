@@ -17,6 +17,7 @@ use crate::declaration::{FileDeclaration, OutputDeclaration, Text};
 use crate::defaults;
 use crate::facts;
 use crate::fetch::Pins;
+use crate::files;
 use crate::graph::{self, CORE};
 use crate::nickel::{self, Nickel};
 use crate::sources::{self, Registry};
@@ -43,6 +44,17 @@ pub(crate) fn outputs(
     nickel.packages(top_level, imports);
     for (dir, index) in &graph.indexes {
         nickel.source(&dir.join(graph::INDEX), index.clone());
+    }
+    let mut sources = vec![root.join(DECLARATION)];
+    for dir in graph.dirs.values() {
+        sources.extend(defaults::sources(dir)?);
+    }
+    let files = files::record(&mut nickel, root, &sources)?;
+    nickel.virtual_file(files::VIRTUAL, files);
+    for (key, dir) in &graph.dirs {
+        if graph.declared.contains(key) {
+            defaults::keep_marks(&mut nickel, key, dir)?;
+        }
     }
     let declaration = nickel.load(&root.join(DECLARATION))?;
     let place = placement(&mut nickel, &declaration, &graph.dirs[CORE], root)?;
@@ -432,7 +444,6 @@ fn proposals(
     let mut proposed = nickel.record([]);
     let mut providers = BTreeMap::new();
     for (name, dir) in registries {
-        defaults::keep_marks(nickel, name, dir)?;
         let index = nickel.load_package(dir)?;
         let index = nickel.shallow(index)?;
         for (_, entry) in nickel::fields(&index) {

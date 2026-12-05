@@ -2,6 +2,7 @@
 //! plain field; `outputs` only routes those values into files. `gens.defaults` marks a record of data so by rebuilding its fields, which drops
 //! their other annotations: an annotated field inside one is refused before it is lost.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,14 +13,18 @@ use nickel_lang_core::cache::InputFormat;
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::identifier::Ident;
 use nickel_lang_core::pretty::ident_quoted;
+use nickel_lang_core::traverse::{TraverseAlloc, TraverseControl};
 
 use crate::Result;
 use crate::graph::CORE;
 use crate::nickel::{self, Nickel};
+use crate::sources::{self, MANIFEST};
 
 /// The fields of a package that hold no values of their own: the packages it requires, and the
 /// files its values go into.
 const ROUTING: [&str; 2] = ["requires", "outputs"];
+/// The fields of gens's core library that read the project.
+const PROJECT: [&str; 2] = ["facts", "files"];
 
 /// Fails naming the values a registry's package declares at any priority but `default`.
 pub(crate) fn require(
@@ -83,6 +88,7 @@ pub(crate) fn keep_marks(nickel: &mut Nickel, registry: &str, dir: &Path) -> Res
     for file in sources(dir)? {
         let mut stripped = Vec::new();
         let mut imported = Vec::new();
+        let mut project = None;
         nickel.parse(&file, |ast| {
             let mut core = Vec::new();
             core_names(ast, &mut core);
@@ -90,9 +96,18 @@ pub(crate) fn keep_marks(nickel: &mut Nickel, registry: &str, dir: &Path) -> Res
             defaults_arguments(ast, &core, &mut arguments);
             for argument in arguments {
                 annotated(argument, &mut Vec::new(), &mut stripped, &mut imported);
+                project = project.or_else(|| reads_project(argument, &core));
             }
             Ok(())
         })?;
+        if let Some(field) = project {
+            let file = file.strip_prefix(dir).unwrap_or(&file).display();
+            return Err(format!(
+                "registry {registry}: {file}: `gens.defaults` would read `gens.{field}` even where \
+                 a project overrides the value; declare it `| default` beside `gens.defaults`"
+            )
+            .into());
+        }
         let base = file.parent().unwrap_or(dir);
         for path in imported {
             nickel.parse(&base.join(path), |ast| {
@@ -112,8 +127,29 @@ pub(crate) fn keep_marks(nickel: &mut Nickel, registry: &str, dir: &Path) -> Res
     Ok(())
 }
 
+/// A registry's Nickel files: its manifest and those under each entry's directory, or every one
+/// under the registry when its manifest names no entries.
+pub(crate) fn sources(dir: &Path) -> Result<Vec<PathBuf>> {
+    let manifest = dir.join(MANIFEST);
+    let packages = if manifest.is_file() {
+        Nickel::new([])
+            .parse(&manifest, sources::manifest)?
+            .packages
+    } else {
+        BTreeMap::new()
+    };
+    if packages.is_empty() {
+        return nickel_files(dir);
+    }
+    let mut files = vec![manifest];
+    for package in packages.values() {
+        files.extend(nickel_files(&dir.join(package))?);
+    }
+    Ok(files)
+}
+
 /// The Nickel files under a directory.
-fn sources(dir: &Path) -> Result<Vec<PathBuf>> {
+fn nickel_files(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut dirs = vec![dir.to_owned()];
     while let Some(dir) = dirs.pop() {
@@ -193,6 +229,23 @@ fn defaults_arguments<'ast>(
         Node::Array(elements) => elements.iter().for_each(visit),
         _ => {}
     }
+}
+
+/// The field of gens's core library holding the project's files or facts that a value reads.
+fn reads_project(ast: &Ast<'_>, core: &[Ident]) -> Option<&'static str> {
+    ast.traverse_ref(
+        &mut |node: &Ast<'_>, (): &()| match &node.node {
+            Node::PrimOpApp {
+                op: PrimOp::RecordStatAccess(field),
+                args: [on],
+            } if matches!(&on.node, Node::Var(name) if core.contains(&name.ident())) => PROJECT
+                .into_iter()
+                .find(|read| field.label() == *read)
+                .into(),
+            _ => TraverseControl::Continue,
+        },
+        &(),
+    )
 }
 
 /// The paths of the annotated fields in a value's record literals, and the Nickel files it
