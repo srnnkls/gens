@@ -1127,3 +1127,110 @@ $ cat nulls/.github/workflows/ci.yml
     branches:
       - main
 ```
+
+## Comments from data files
+
+A comment written beside a value in a YAML or TOML data file goes with the value into the file
+gens writes: the comment ending the value's line, and the comment lines above it.
+
+```scrut
+$ mkdir commented
+```
+
+```scrut
+$ cat > commented/steps.yml <<'YAML'
+> # the workflow's name
+> name: ci # shown in the checks
+> steps:
+>   # check out without credentials
+>   - uses: actions/checkout@aaa # v4.3.0
+>     with:
+>       persist-credentials: false
+>   - run: "mise run check" # the gate
+> YAML
+```
+
+```scrut
+$ cat > commented/gens.ncl <<'NCL'
+> let gens = import gens in
+> let data = import "steps.yml" in
+> {
+>   ci.outputs.".github/workflows/ci.yml" = {
+>     name = data.name,
+>     jobs.gate.steps = gens.freeze data.steps,
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C commented sync
+.github/workflows/ci.yml#jobs.gate.steps: created ← ci.outputs.".github/workflows/ci.yml".jobs.gate.steps, from no registry entry
+.github/workflows/ci.yml#name: created ← ci.outputs.".github/workflows/ci.yml".name, from no registry entry
+```
+
+```scrut
+$ cat commented/.github/workflows/ci.yml
+# the workflow's name
+name: ci # shown in the checks
+jobs:
+  gate:
+    steps:
+      # check out without credentials
+      - uses: actions/checkout@aaa # v4.3.0
+        with:
+          persist-credentials: false
+      - run: "mise run check" # the gate
+```
+
+A second sync finds every comment in place.
+
+```scrut
+$ gens -C commented sync --check
+```
+
+A value the project overrides carries no comment from the data file, and gens takes out the
+one it wrote.
+
+```scrut
+$ sed -i.bak 's|name = data.name|name = "release"|' commented/gens.ncl
+```
+
+```scrut
+$ gens -C commented sync
+.github/workflows/ci.yml#name: replaced ← ci.outputs.".github/workflows/ci.yml".name, from no registry entry
+```
+
+```scrut
+$ head -2 commented/.github/workflows/ci.yml
+name: release
+jobs:
+```
+
+A TOML data file's comments come along the same way.
+
+```scrut
+$ cat > commented/rust-lints.toml <<'TOML'
+> [rust]
+> # never in this crate
+> unsafe_code = "forbid" # see SECURITY.md
+> TOML
+```
+
+```scrut
+$ cat >> commented/gens.ncl <<'NCL'
+> & { lints.outputs."lints.toml" = (import "rust-lints.toml") }
+> NCL
+```
+
+```scrut
+$ gens -C commented sync
+lints.toml#rust.unsafe_code: created ← lints.outputs."lints.toml".rust.unsafe_code, from no registry entry
+```
+
+```scrut
+$ cat commented/lints.toml
+[rust]
+# never in this crate
+unsafe_code = "forbid" # see SECURITY.md
+```

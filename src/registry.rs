@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use meros::{Declared, Policy, Value};
+use meros::{Comment, Declared, Policy, Slot, Value, Within};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Node};
@@ -20,7 +20,7 @@ use crate::fetch::Pins;
 use crate::files;
 use crate::graph::{self, CORE};
 use crate::host::{self, Access};
-use crate::nickel::{self, Nickel};
+use crate::nickel::{self, Line, Nickel, Sources};
 use crate::sources::{self, Registry};
 use crate::unit::{Container, Origin, ProjectFile, Provenance, Source, UnitPath};
 
@@ -519,7 +519,8 @@ fn declare(
         .rev()
         .fold(value, |value, key| nickel.record([(key.as_str(), value)]));
     let placed = nickel.apply(place.place.clone(), [nested]);
-    let mut files = files_declared(&nickel.deep(placed)?, &policy)?;
+    let placed = nickel.deep(placed)?;
+    let mut files = files_declared(&placed, &policy, nickel.sources())?;
     for declaration in files.values_mut() {
         declaration.inner = declaration
             .units
@@ -678,7 +679,12 @@ fn inputs(
 fn files_declared(
     files: &NickelValue,
     policy: &Policy,
+    sources: Sources<'_>,
 ) -> Result<BTreeMap<ProjectFile, FileDeclaration>> {
+    let mut comments = Comments {
+        sources,
+        claimed: BTreeSet::new(),
+    };
     if files.as_record().is_none() {
         return Err("an output is a record of files".into());
     }
@@ -690,95 +696,198 @@ fn files_declared(
             }
             let file = ProjectFile::parse(file)?;
             file.format()?;
-            let mut declaration = FileDeclaration::default();
-            for (key, field) in nickel::fields(values) {
-                split_field(UnitPath::top(key), field, policy, &mut declaration)?;
+            let mut split = Split {
+                into: FileDeclaration::default(),
+                comments: &mut comments,
+            };
+            for (key, name, field) in nickel::named_fields(values) {
+                split.field(UnitPath::top(key), name, field, policy)?;
             }
-            Ok((file, declaration))
+            Ok((file, split.into))
         })
         .collect()
 }
 
-/// Splits a field's value under the policy its contracts mark: `gens.Seed` writes once.
-fn split_field(
-    path: UnitPath,
-    field: &Field,
-    policy: &Policy,
-    into: &mut FileDeclaration,
-) -> Result<()> {
-    let Some(value) = &field.value else {
-        return Ok(());
-    };
-    if nickel::has_contract(field, "Seed") {
-        split(path, value, &Policy::CreateOnly, into)
-    } else {
-        split(path, value, policy, into)
+/// Splits an output's values into the units one file declares, with the comments written
+/// beside them in data files.
+struct Split<'s, 'n> {
+    into: FileDeclaration,
+    comments: &'s mut Comments<'n>,
+}
+
+impl Split<'_, '_> {
+    /// Splits a field's value, whose name is written at `name`, under the policy its contracts
+    /// mark: `gens.Seed` writes once.
+    fn field(
+        &mut self,
+        path: UnitPath,
+        name: TermPos,
+        field: &Field,
+        policy: &Policy,
+    ) -> Result<()> {
+        let Some(value) = &field.value else {
+            return Ok(());
+        };
+        if nickel::has_contract(field, "Seed") {
+            self.value(path, name, value, &Policy::CreateOnly)
+        } else {
+            self.value(path, name, value, policy)
+        }
+    }
+
+    /// Splits a declared value into the units it owns: a record's fields and a list's elements
+    /// one by one, down to plain values. `gens.freeze` owns a value as written; `gens.refuse`
+    /// declares one and notes why it may not be written, `gens.alone` why not beside values gens
+    /// did not write.
+    fn value(
+        &mut self,
+        path: UnitPath,
+        name: TermPos,
+        expr: &NickelValue,
+        policy: &Policy,
+    ) -> Result<()> {
+        if let Some(variant) = expr.as_enum_variant() {
+            return match (variant.tag.label(), &variant.arg) {
+                ("Freeze", Some(frozen)) => {
+                    self.unit(path, name, frozen, value(frozen)?, policy);
+                    Ok(())
+                }
+                (tag @ ("Refuse" | "Alone"), Some(refused)) => {
+                    let field = |field_name| {
+                        nickel::fields(refused)
+                            .find(|(key, _)| *key == field_name)
+                            .and_then(|(_, field)| field.value.as_ref())
+                    };
+                    let reason = field("reason")
+                        .and_then(NickelValue::as_string)
+                        .ok_or(format!("{path}: a refusal gives its reason"))?;
+                    self.into.refused.insert(
+                        path.clone(),
+                        Refusal {
+                            reason: reason.as_str().to_owned(),
+                            crowded: tag == "Alone",
+                        },
+                    );
+                    let value = field("value").ok_or(format!("{path}: a refusal has a value"))?;
+                    self.value(path, name, value, policy)
+                }
+                (tag, _) => Err(format!("{path}: unknown mark '{tag}").into()),
+            };
+        }
+        if expr.as_record().is_some() {
+            self.into
+                .containers
+                .insert(path.clone(), Container::Members);
+            for (key, key_name, field) in nickel::named_fields(expr) {
+                self.field(path.child(key), key_name, field, policy)?;
+            }
+            return Ok(());
+        }
+        let declared = value(expr)?;
+        if let Value::List(items) = &declared {
+            if items
+                .iter()
+                .any(|item| matches!(item, Value::Map(_) | Value::List(_)))
+            {
+                return Err(format!(
+                    "{path}: elements of a list of tables have no identity; use gens.freeze"
+                )
+                .into());
+            }
+            self.into.containers.insert(path.clone(), Container::Set);
+        }
+        self.unit(path, name, expr, declared, policy);
+        Ok(())
+    }
+
+    /// Declares one unit, `declared`, read from `expr`, whose name is written at `name`.
+    fn unit(
+        &mut self,
+        path: UnitPath,
+        name: TermPos,
+        expr: &NickelValue,
+        declared: Value,
+        policy: &Policy,
+    ) {
+        let mut comments = Vec::new();
+        self.comments.line(name, expr, &[], &mut comments);
+        self.comments.inside(expr, &mut Vec::new(), &mut comments);
+        self.into.units.insert(
+            path,
+            Declared {
+                value: declared,
+                policy: policy.clone(),
+                comments,
+            },
+        );
     }
 }
 
-/// Splits a declared value into the units it owns: a record's fields and a list's elements one
-/// by one, down to plain values. `gens.freeze` owns a value as written; `gens.refuse` declares
-/// one and notes why it may not be written, `gens.alone` why not beside values gens did not write.
-fn split(
-    path: UnitPath,
-    expr: &NickelValue,
-    policy: &Policy,
-    into: &mut FileDeclaration,
-) -> Result<()> {
-    let declared = |value| Declared {
-        value,
-        policy: policy.clone(),
-    };
-    if let Some(variant) = expr.as_enum_variant() {
-        return match (variant.tag.label(), &variant.arg) {
-            ("Freeze", Some(frozen)) => {
-                into.units.insert(path, declared(value(frozen)?));
-                Ok(())
-            }
-            (tag @ ("Refuse" | "Alone"), Some(refused)) => {
-                let field = |name| {
-                    nickel::fields(refused)
-                        .find(|(key, _)| *key == name)
-                        .and_then(|(_, field)| field.value.as_ref())
-                };
-                let reason = field("reason")
-                    .and_then(NickelValue::as_string)
-                    .ok_or(format!("{path}: a refusal gives its reason"))?;
-                into.refused.insert(
-                    path.clone(),
-                    Refusal {
-                        reason: reason.as_str().to_owned(),
-                        crowded: tag == "Alone",
-                    },
-                );
-                let value = field("value").ok_or(format!("{path}: a refusal has a value"))?;
-                split(path, value, policy, into)
-            }
-            (tag, _) => Err(format!("{path}: unknown mark '{tag}").into()),
-        };
-    }
-    if expr.as_record().is_some() {
-        into.containers.insert(path.clone(), Container::Members);
-        for (key, field) in nickel::fields(expr) {
-            split_field(path.child(key), field, policy, into)?;
-        }
-        return Ok(());
-    }
-    let value = value(expr)?;
-    if let Value::List(items) = &value {
-        if items
-            .iter()
-            .any(|item| matches!(item, Value::Map(_) | Value::List(_)))
+/// Reads the comments written beside values in YAML and TOML data files: the comment ending a
+/// scalar's line, and the comment lines above a line, which go to the outermost value whose
+/// name or first line is there.
+struct Comments<'n> {
+    sources: Sources<'n>,
+    claimed: BTreeSet<Line>,
+}
+
+impl Comments<'_> {
+    /// The comment lines above the line holding `name`, or a scalar `expr` when its name is
+    /// written outside a data file, once per line; a record or list starts on the line of its
+    /// first member or element.
+    fn line(
+        &mut self,
+        name: TermPos,
+        expr: &NickelValue,
+        within: &[Within],
+        into: &mut Vec<Comment>,
+    ) {
+        let scalar = expr.as_record().is_none() && expr.as_array().is_none();
+        let above = self
+            .sources
+            .above(name)
+            .or_else(|| scalar.then(|| self.sources.above(self.sources.position(expr)))?);
+        if let Some((line, lines)) = above
+            && self.claimed.insert(line)
         {
-            return Err(format!(
-                "{path}: elements of a list of tables have no identity; use gens.freeze"
-            )
-            .into());
+            into.extend(lines.into_iter().map(|text| Comment {
+                within: within.to_vec(),
+                slot: Slot::Above,
+                text,
+            }));
         }
-        into.containers.insert(path.clone(), Container::Set);
     }
-    into.units.insert(path, declared(value));
-    Ok(())
+
+    /// The comments inside `expr`, at their positions below `within`.
+    fn inside(&mut self, expr: &NickelValue, within: &mut Vec<Within>, into: &mut Vec<Comment>) {
+        if expr.as_record().is_some() {
+            for (key, name, field) in nickel::named_fields(expr) {
+                if let Some(member) = &field.value {
+                    within.push(Within::Key(key.to_owned()));
+                    self.line(name, member, within, into);
+                    self.inside(member, within, into);
+                    within.pop();
+                }
+            }
+        } else if let Some(array) = expr.as_array() {
+            let elements = array
+                .into_opt()
+                .into_iter()
+                .flat_map(|array| array.array.iter());
+            for (index, element) in elements.enumerate() {
+                within.push(Within::Index(index));
+                self.line(self.sources.position(element), element, within, into);
+                self.inside(element, within, into);
+                within.pop();
+            }
+        } else if let Some(text) = self.sources.trailing(expr) {
+            into.push(Comment {
+                within: within.clone(),
+                slot: Slot::Trailing,
+                text,
+            });
+        }
+    }
 }
 
 /// Reads an evaluated Nickel value as a meros value.

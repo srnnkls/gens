@@ -35,10 +35,7 @@ pub(crate) fn targets(
             let declaration = declared
                 .into_iter()
                 .flat_map(|declared| &declared.units)
-                .map(|(unit, claim)| {
-                    let declared = claim.declared.clone();
-                    Ok((unit.to_meros()?, declared.value, declared.policy))
-                })
+                .map(|(unit, claim)| Ok((unit.to_meros()?, claim.declared.clone())))
                 .collect::<Result<_>>()?;
             Ok(Target {
                 format: file.format()?,

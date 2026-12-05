@@ -13,11 +13,11 @@ use nickel_lang_core::error::{Error as NickelError, IntoDiagnostics, NullReporte
 use nickel_lang_core::eval::cache::CacheImpl;
 use nickel_lang_core::eval::value::{Container, NickelValue};
 use nickel_lang_core::eval::{Environment, VirtualMachine, VmContext};
-use nickel_lang_core::files::FileId;
+use nickel_lang_core::files::{FileId, Files};
 use nickel_lang_core::identifier::{Ident, LocIdent};
 use nickel_lang_core::label::{Label, MergeLabel};
 use nickel_lang_core::package::PackageMap;
-use nickel_lang_core::position::{PosIdx, RawSpan, TermPos};
+use nickel_lang_core::position::{PosIdx, PosTable, RawSpan, TermPos};
 use nickel_lang_core::term::record::{Field, RecordData};
 use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
@@ -227,6 +227,14 @@ impl Nickel {
         evaluated.map_err(|error| self.report(error.into()))
     }
 
+    /// Where the evaluated values came from, for the comments beside them in data files.
+    pub(crate) fn sources(&self) -> Sources<'_> {
+        Sources {
+            files: self.context.import_resolver.sources.files(),
+            table: &self.context.pos_table,
+        }
+    }
+
     fn closurized(&mut self, value: NickelValue) -> NickelValue {
         value.closurize(&mut self.context.cache, Environment::new())
     }
@@ -250,6 +258,86 @@ impl Nickel {
             .map_or_else(|| text.clone(), str::to_owned)
             .into()
     }
+}
+
+/// The files Nickel read, for the comments written beside values in YAML and TOML data files.
+pub(crate) struct Sources<'a> {
+    files: &'a Files,
+    table: &'a PosTable,
+}
+
+/// A line of a data file, by the file and the offset the line starts at.
+pub(crate) type Line = (FileId, usize);
+
+impl Sources<'_> {
+    /// The text of the YAML or TOML file a position lies in, and the position's byte range.
+    fn data(&self, pos: TermPos) -> Option<(&str, RawSpan)> {
+        let span = pos.into_opt()?;
+        let extension = Path::new(self.files.name(span.src_id)).extension()?;
+        matches!(extension.to_str()?, "yml" | "yaml" | "toml")
+            .then(|| (self.files.source(span.src_id), span))
+    }
+
+    /// Where a value was written.
+    pub(crate) fn position(&self, value: &NickelValue) -> TermPos {
+        value.pos(self.table)
+    }
+
+    /// The comment ending the line a scalar ends on, when one follows it there.
+    pub(crate) fn trailing(&self, scalar: &NickelValue) -> Option<String> {
+        let (text, span) = self.data(self.position(scalar))?;
+        let start = span.start.to_usize();
+        let end = quoted_end(&text[start..]).map_or(span.end.to_usize(), |end| start + end);
+        let rest = text[end..].lines().next()?.trim_start();
+        rest.strip_prefix('#')
+            .map(|comment| body(comment).to_owned())
+    }
+
+    /// The line `pos` starts on, and the comment lines directly above it.
+    pub(crate) fn above(&self, pos: TermPos) -> Option<(Line, Vec<String>)> {
+        let (text, span) = self.data(pos)?;
+        let start = text[..span.start.to_usize()]
+            .rfind('\n')
+            .map_or(0, |newline| newline + 1);
+        let mut comments: Vec<String> = text[..start]
+            .lines()
+            .rev()
+            .map_while(|line| {
+                line.trim()
+                    .strip_prefix('#')
+                    .map(|comment| body(comment).to_owned())
+            })
+            .collect();
+        comments.reverse();
+        Some(((span.src_id, start), comments))
+    }
+}
+
+/// Where a quoted scalar at the start of `text` ends, after its closing quote; YAML's spans
+/// for quoted scalars run on to the end of the line.
+fn quoted_end(text: &str) -> Option<usize> {
+    let quote = text
+        .chars()
+        .next()
+        .filter(|first| matches!(first, '"' | '\''))?;
+    let mut chars = text.char_indices().skip(1);
+    while let Some((at, char)) = chars.next() {
+        let escaped = match quote {
+            '"' => char == '\\',
+            _ => char == quote && text[at + 1..].starts_with(quote),
+        };
+        if escaped {
+            chars.next();
+        } else if char == quote {
+            return Some(at + 1);
+        }
+    }
+    None
+}
+
+/// A comment's text after its marker: without one leading space and trailing whitespace.
+fn body(comment: &str) -> &str {
+    comment.strip_prefix(' ').unwrap_or(comment).trim_end()
 }
 
 /// The value a field defines whose name is written at `name`, found through `let` bodies,
@@ -282,6 +370,16 @@ pub(crate) fn name_position(value: &NickelValue, name: &str) -> TermPos {
         .and_then(Container::into_opt)
         .and_then(|record| record.fields.keys().find(|key| key.label() == name))
         .map_or(TermPos::None, |key| key.pos)
+}
+
+/// The fields of a record value with where each name is written; nothing for any other value.
+pub(crate) fn named_fields(value: &NickelValue) -> impl Iterator<Item = (&str, TermPos, &Field)> {
+    value
+        .as_record()
+        .and_then(Container::into_opt)
+        .into_iter()
+        .flat_map(|record| record.fields.iter())
+        .map(|(name, field)| (name.label(), name.pos, field))
 }
 
 /// The fields of a record value, with their metadata; nothing for any other value.

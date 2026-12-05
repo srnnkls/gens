@@ -283,6 +283,7 @@ mod tests {
         let declared = || Declared {
             value: Value::Boolean(true),
             policy: Policy::Enforce,
+            comments: Vec::new(),
         };
         let units = units
             .iter()
