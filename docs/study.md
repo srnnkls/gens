@@ -1,12 +1,12 @@
 # gens: declared project setup, kept aligned with a registry
 
-Status: Decided 2026-12-02.
+Status: Decided 2026-12-02; revised 2026-12-05 for gens 0.1.5.
 
 ## Summary
 
-gens is a home-manager for projects. The name is Latin for a Roman clan: members share an ancestor and a name, and each keeps its own first name. A project declares its setup in `gens.ncl`: it imports modules from a central, pinned registry (loqui) and customizes them freely through Nickel merge. The `gens` tool realizes the declaration and keeps the project aligned with the registry: `sync`, `update`, `explain`, `--check`. It wraps two libraries:
+gens is a home-manager for projects. The name is Latin for a Roman clan: members share an ancestor and a name, and each keeps its own first name. A project declares its setup in `gens.ncl`: it imports modules from a central, pinned registry (loqui) and customizes them freely through Nickel merge. The `gens` tool realizes the declaration and keeps the project aligned with the registry: `init`, `sync`, `update`, `explain`, `--check`. It wraps two libraries:
 
-- phora fetches, pins and copies whole files;
+- phora fetches registries through its shared git mirrors; gens pins them in `gens.lock` and writes whole files itself;
 - meros owns values inside files the project shares with the registry.
 
 Where home-manager owns whole files and refuses or clobbers the rest, the tool co-owns values inside the project's own files: it keeps the user's keys and comments, reports an edited managed value instead of overwriting it, retracts what a module drops, and traces every value to the module or the override that set it. It needs no Nix.
@@ -74,13 +74,18 @@ Configuration languages:
   - Of 35 targets on main, 26 are files only loqui writes, copied whole by phora.
   - `bin/loqui` builds `hk.pkl` as an f-string and merges `phora.toml` with tomlkit.
   - `merge-lints` replaces the whole lint table. Projects keep an old `hk.pkl` whose pinned `amends` URL drifts from the modules (the hk skew).
-- The prototype manages the Cargo workspace case:
+- gens 0.1.5 manages the Cargo workspace case and serves loqui's languages:
   - lints, rustfmt, `[workspace.package]`, profile, toolchain, cargo-deny;
   - meros units, per-unit lineage, `--check`, `--adopt`;
+  - `gens init` writes or extends `gens.ncl` from a registry, keeps a project's own values as overrides (`--keep`) and sets values (`--set`);
+  - registries are git repositories or directories whose `gens.ncl` names them and their entries; forge short forms (`github:owner/repo`) resolve through phora's forge table;
+  - a package declares every value `| default` (`gens.defaults`), so a project overrides any value with a plain field;
+  - templates are files with Nickel holes, imported as typed functions (`import "f.yml" as 'Template`, from gens's Nickel fork);
+  - facts about the project are Nickel over files gens serves (`gens.files`, `gens.glob`), as `gens.facts.go.module` and the Cargo layout;
   - a fragment author learns 17 rules (20 before Nickel `include`).
 - Running it on real projects:
   - A crate that grows into a workspace left empty `[lints.*]` parents, which Cargo rejects while `--check` passes. meros now removes a table its removals leave empty unless the table holds a comment.
-  - A member selection built from raw glob strings misses members Cargo adds implicitly through path dependencies, and matches excludes written with `./`.
+  - A member selection built from raw glob strings missed members Cargo adds implicitly through path dependencies, and matched excludes written with `./`. The Cargo layout now follows Cargo's rules, path dependencies included, and a test compares it with `cargo metadata`.
   - Grain carried by fragment syntax drifts on a reformat. meros writes a newly created atomic map as a `[header]` table.
 - meros gained named-member refinement during this work (commit `7cc0840`).
 
@@ -90,30 +95,32 @@ Configuration languages:
 
 The project declares its setup in `gens.ncl`. The `gens` tool realizes it and keeps the project aligned with the registry. It replaces `bin/loqui` and `merge-lints` and works through two libraries:
 
-- phora fetches the registry and copies whole files. gens builds phora's configuration in memory from the declaration and keeps its own lock, `gens.lock`; no project `phora.toml` or `phora.lock` is read, merged or rewritten. Only phora's cache of git mirrors is shared with a system phora, so a registry fetched once is fetched once for both. A project's own phora bindings stay in its `phora.toml`, untouched by gens.
+- phora's git backend fetches registries into a store of read-only checkouts, one per commit; gens pins each in its own lock, `gens.lock`, and writes whole files itself. No project `phora.toml` or `phora.lock` is read, merged or rewritten. Only phora's cache of git mirrors is shared with a system phora, so a registry fetched once is fetched once for both. A project's own phora bindings stay in its `phora.toml`, untouched by gens.
 - meros owns values inside shared files and keeps a committed record of them.
 
 | Command | Does | Through |
 |---|---|---|
+| `init` | writes `gens.ncl` from a registry or appends packages to it, then syncs; `--keep` turns the project's own values into overrides, `--set` sets one | `gens.ncl` |
 | `sync` | realizes the declaration: whole files and values in shared files | phora, meros |
 | `update` | moves the registry pin, then syncs | `gens.lock` |
 | `explain FILE[#UNIT]` | module, registry commit, or the override in `gens.ncl` | phora registry, meros record |
 | `sync --check` | fails on anything to change, any edited managed value, any invalid result | phora, meros, the tools' own parsers |
 | `sync --adopt` | takes values already present where a module declares them | meros |
 
-Shape, not final syntax:
+A project's declaration:
 
 ```nickel
 # project: gens.ncl
-let rust = import "loqui/rust.ncl" in      # registry module, pinned
-rust & {
-  options.lints = 'package,                 # contract: 'workspace | 'package
-  lints.clippy.todo = "warn",               # overrides a module default
-  deny.licenses.allow = rust.deny.licenses.allow @ ["BSD-3-Clause"],   # extends a list
+let loqui = import loqui in
+{ registries.loqui.git = "github:srnnkls/loqui" }    # pinned in gens.lock
+& loqui.rust
+& {
+  layouts."Cargo.toml".lints = 'package,             # a layout's option
+  rust.lints.clippy.todo = "warn",                    # overrides a package default
 }
 ```
 
-A registry module declares its options with contracts and its values with `| default`, so a typo or an invalid option fails at evaluation and a project overrides by plain merge. The tool puts the pinned registry on Nickel's import path, as the prototype does for its std library. Lineage gets a third origin: the tool evaluates the registry modules alone and diffs against the merged declaration; a value that differs comes from `gens.ncl`.
+A registry's root `gens.ncl` is its manifest, read as literal data before anything is imported: its `name`, the oldest `gens` it works with, the directory of each entry (`packages = { rust = "rust/gens" }`) and its own `registries`. Evaluated, the same file is the registry repository's own project declaration, importing itself by name. A package declares its values `| default` and its options with contracts, so a typo or an invalid option fails at evaluation and a project overrides by plain merge; a value the project must set is declared by its contract alone. Lineage gets a third origin: the tool evaluates the registry's entries alone and diffs against the merged declaration; a value that differs comes from `gens.ncl`.
 
 ### Generations are commits
 
@@ -135,7 +142,9 @@ Inside a module, data that needs no condition stays a plain file in the target's
 - `workspace` (default, as loqui's Rust guide prescribes): `[workspace.lints]` at the root, `lints.workspace = true` in members, `[lints]` in a single crate;
 - `package`: `[lints]` in every package, no inheritance.
 
-The host, not Nickel, enforces that two modules never write one value; Nickel's merge would accept equal values from both. Nickel conditions stay within the fragment; selections of project files (Cargo's members) come from the tool's own facts (`cargo metadata --no-deps`) rather than from globs.
+The host, not Nickel, enforces that two modules never write one value; Nickel's merge would accept equal values from both.
+
+A layout, keyed by the file it owns (`layouts."Cargo.toml"`), places what packages write there by the project's facts. Facts are Nickel in the core library and in registries, over project files the tool serves before evaluation: `gens.files."go.mod"` by literal name and `gens.glob."**/Cargo.toml"` by literal pattern, as the tool finds them in the sources; a file the project lacks is absent. A fact is read lazily, so a project that never uses one never fails on it, and a project overrides a value defaulted to a fact with a plain field. What depends on what gens wrote stays in the tool as a mark: `gens.alone` refuses a member's `lints.workspace` while its `[lints]` holds lints gens did not write.
 
 ### Validity gate
 
@@ -172,20 +181,20 @@ Partly published, so no new vocabulary is needed: the layering principle (system
 2. Grain principle: whole files where the tool layers config, values only where it cannot. Goals: G1, G4, G7. Rejected: co-owning every user file (`mise.toml`, `ruff.toml`, `hk.pkl`), which multiplies shared files without a goal that requires it.
 3. hk entry file: one line, `amends ".loqui/hk/config.pkl"`; pin, gate and language modules (`lang/*.pkl`) live in loqui-owned files; existing projects migrate once. Goals: G3, G8. Rejected: the f-string `hk.pkl`, and a seeded `hk.pkl` with a versioned `amends` URL, which fails on the first module bump.
 4. Engine: one tool that wraps phora and meros behind a project declaration in `gens.ncl`, with `sync`, `update`, `explain`, `--check` and `--adopt`: a home-manager for projects. Goals: G2, G4, G7, G8. Rejected: building merges into phora, which turns a general file projector into a project-setup engine and puts merge entries into the consumer's `phora.toml`; and a hook pipeline (phora `on_change` triggering a separate merger), which splits lineage across two tools.
-5. Lint placement: a module option, `workspace` by default, `package` on request, with a guard against an existing `lints.workspace = true`. Goals: G4, G8. Rejected: fixing one placement for every project.
+5. Lint placement: an option of the `Cargo.toml` layout, `workspace` by default, `package` on request, with a guard against an existing `lints.workspace = true`. Goals: G4, G8. Rejected: fixing one placement for every project.
 6. Language: Nickel for the project's declaration and for module logic, with contracts on options and `| default` on module values so the project customizes by plain merge; plain files for module data. Goals: G1, G3, G5, G6. Rejected: no language, which cannot express options, conditions or customization across ecosystems; a TOML declaration with a fixed option set, which cannot override or extend module values; and Nickel for every data file, which makes authors learn it for plain data.
 7. Grain markers: explicit (`freeze`, `seed`) where a fragment needs them, or a per-target schema in the manner of server-side apply. Goals: G4, G7. Rejected: grain from fragment syntax (inline versus standard tables). A reformat releases ownership in every project, and TOML treats both forms as one document.
 8. Validity gate: the tool's own parser over every manifest gens touched or retired, after each sync; CI runs `--check`. Goal: G5. Rejected: `--check` alone, which passes manifests Cargo rejects.
+9. Facts: Nickel over project files the tool serves by literal name or pattern, found in the sources before evaluation; decisions that depend on gens's own record stay marks the tool resolves at sync. Goals: G6, G7. Rejected: per-language providers in Rust, which put every ecosystem into gens's releases; `cargo metadata`, which needs Cargo and may install a toolchain during a sync; and staged evaluation that reads files a first pass names, which Nickel has no precedent for (nickel-lang/nickel#85, #623, #1865).
+10. Registry manifest: the registry's root `gens.ncl`, which is also the registry repository's project declaration. Goals: G1, G7. Rejected: a separate `manifest.ncl` beside an index `main.ncl`, and Nickel's experimental `Nickel-pkg.ncl`, which is off in releases and requires fields gens has no use for.
+11. Package values: every value `| default`, through `gens.defaults`; gens refuses one at any other priority and a fact or annotation inside `gens.defaults`. Goals: G1, G7. Rejected: `| force` overrides in projects.
 
 ## Open questions
 
 1. Should `--check` fail when a user layer shadows a module value (mise, ruff, hk), using `mise config explain`, `ruff --show-settings` or hk's config sources?
-2. Does the record of managed values live inside `gens.lock` or beside it, and what does a sync from a local registry checkout write?
-3. Is phora's library (`config`, `projection`, `sync`, `lock`) stable enough to depend on, or does phora need a narrow embedding API?
-4. Should `--adopt` write a user's edit to a managed value into `gens.ncl` as an override, so the declaration stays the single source?
-5. Should comments in fragments be carried into targets? That needs comment-carrying declarations in meros.
-6. Line formats (`.gitignore`, `.editorconfig`): whole-file or out of scope. Marker blocks are rejected.
-7. `.golangci.yml` stays a template until a fragment can read the module path from `go.mod`.
+2. Is phora's library (`config`, `projection`, `sync`, `lock`) stable enough to depend on, or does phora need a narrow embedding API?
+3. Should comments in fragments be carried into targets? That needs comment-carrying declarations in meros.
+4. Line formats (`.gitignore`, `.editorconfig`): whole-file or out of scope. Marker blocks are rejected.
 
 ## Sources
 
