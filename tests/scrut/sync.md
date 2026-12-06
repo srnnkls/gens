@@ -1262,3 +1262,52 @@ $ cat commented/strict.json commented/loose.jsonc
   "name": "ci" // shown in the checks
 }
 ```
+
+Adopting a file gens did not write takes over the comment ending a value's line where the data
+file ends that line with one, so a pin's version comment follows the new pin.
+
+```scrut
+$ mkdir -p pinned/.github/workflows
+```
+
+```scrut
+$ cat > pinned/steps.yml <<'YAML'
+> steps:
+>   - uses: jdx/mise-action@222 # v5.4.0
+>   - uses: actions/checkout@aaa # v4
+> YAML
+```
+
+```scrut
+$ cat > pinned/gens.ncl <<'NCL'
+> let gens = import gens in
+> let data = import "steps.yml" in
+> { ci.outputs.".github/workflows/ci.yml".jobs.gate.steps = gens.freeze data.steps }
+> NCL
+```
+
+```scrut
+$ cat > pinned/.github/workflows/ci.yml <<'YAML'
+> jobs:
+>   gate:
+>     # the gate
+>     steps:
+>       - uses: jdx/mise-action@111 # v5.3.0
+>       - uses: actions/checkout@aaa # v4
+> YAML
+```
+
+```scrut
+$ gens -C pinned sync --adopt
+.github/workflows/ci.yml#jobs.gate.steps: replaced ← ci.outputs.".github/workflows/ci.yml".jobs.gate.steps, from no registry entry
+```
+
+```scrut
+$ cat pinned/.github/workflows/ci.yml
+jobs:
+  gate:
+    # the gate
+    steps:
+      - uses: jdx/mise-action@222 # v5.4.0
+      - uses: actions/checkout@aaa # v4
+```
