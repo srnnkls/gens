@@ -34,6 +34,12 @@ local pins: Steps = new {
   }
 }
 
+// A push that updates the default branch `refs/remotes/<remote>/HEAD` names.
+local remote = "split(hook_args, ' ')[0]"
+local remoteHead = #"\#(remote) + '/HEAD'"#
+local pushesDefault =
+  #"exec_ok('git rev-parse -q --verify ' + \#(remoteHead)) && hook_stdin contains (' refs/heads/' + trim(exec('git rev-parse --abbrev-ref ' + \#(remoteHead)))[len(\#(remote)) + 1:] + ' ')"#
+
 function standard(fast: Steps, heavy: Steps, fixers: Steps): Mapping<String, Config.Hook> = let (quick = new Mapping<String, Config.Step> { ...pins; ...fast }) let (all = new Mapping<String, Config.Step> { ...quick; ...heavy }) new {
   ["pre-commit"] {
     fix = true
@@ -43,9 +49,13 @@ function standard(fast: Steps, heavy: Steps, fixers: Steps): Mapping<String, Con
     stash = "none"
     steps = quick
   }
-  // The same steps as `check`, which CI runs.
   ["pre-push"] {
-    steps = all
+    steps {
+      ["ci"] {
+        step_condition = pushesDefault
+        check = "mise run loqui:ci"
+      }
+    }
   }
   ["check"] {
     steps = all

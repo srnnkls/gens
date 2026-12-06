@@ -1,6 +1,5 @@
 [tools]
 "github:facebookincubator/scrut" = "0.4.3"
-"cargo:https://github.com/srnnkls/gens" = "rev:554df954dc4c5d0d3dd3b8a43b19afeae72237b4"
 cargo-deny = "0.22.0"
 cargo-dist = "0.34.0"
 hk = "2.14.0"
@@ -9,6 +8,7 @@ release-plz = "0.4.3"
 shellcheck = "0.11.0"
 uv = "0.13.9"
 rust = { components = ["clippy", "rustfmt"], version = "1.100.1" }
+"github:srnnkls/gens" = "0.1.13"
 
 [tasks."test:scrut"]
 description = "Run the scrut end-to-end suites against a fresh build"
@@ -41,6 +41,10 @@ description = "Run every test suite"
 [tasks."test:cargo"]
 description = "Run the Cargo workspace's tests"
 run = "cargo test --workspace"
+
+[tasks."loqui:ci"]
+description = "Run the CI workflow on the pushed commit or HEAD, its Linux jobs in a fresh container"
+run = "bash .loqui/replay-ci.sh"
 
 [hooks]
 postinstall = "hk install --mise"
