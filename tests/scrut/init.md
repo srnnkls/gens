@@ -139,12 +139,12 @@ $ mkdir fetched
 ```
 
 ```scrut
-$ gens -C fetched init --git "$PWD/loqui-git" --branch main rust | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c
-  23 Cargo.toml created
-  10 deny.toml created
-   1 gens.ncl created
-   3 rust-toolchain.toml created
-   4 rustfmt.toml created
+$ gens -C fetched init --git "$PWD/loqui-git" --branch main rust | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c | sed 's/^ *//'
+23 Cargo.toml created
+10 deny.toml created
+1 gens.ncl created
+3 rust-toolchain.toml created
+4 rustfmt.toml created
 ```
 
 ```scrut

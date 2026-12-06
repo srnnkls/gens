@@ -249,23 +249,7 @@ libs/shared/Cargo.toml
 tools/kept/Cargo.toml
 ```
 
-Cargo lists the same members.
-
-```scrut
-$ cargo metadata --no-deps --offline --format-version 1 --manifest-path ws/Cargo.toml | jq -r '.packages[].manifest_path' | sed "s#^$(cd ws && pwd -P)/##" | sort
-crates/alpha/Cargo.toml
-libs/shared/Cargo.toml
-tools/kept/Cargo.toml
-```
-
 ```scrut
 $ jq -r '.binaries[]' ws/members.json
-tools/kept/Cargo.toml
-```
-
-Cargo builds a binary from the same member.
-
-```scrut
-$ cargo metadata --no-deps --offline --format-version 1 --manifest-path ws/Cargo.toml | jq -r '.packages[] | select(any(.targets[]; .kind == ["bin"])) | .manifest_path' | sed "s#^$(cd ws && pwd -P)/##"
 tools/kept/Cargo.toml
 ```

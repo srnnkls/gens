@@ -36,11 +36,11 @@ $ cat > "$project/gens.ncl" <<'NCL'
 The sync writes some forty values; counted per file and outcome:
 
 ```scrut
-$ gens -C "$project" sync --registry loqui="$registry/loqui" | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c
-  23 Cargo.toml created
-  10 deny.toml created
-   3 rust-toolchain.toml created
-   4 rustfmt.toml created
+$ gens -C "$project" sync --registry loqui="$registry/loqui" | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c | sed 's/^ *//'
+23 Cargo.toml created
+10 deny.toml created
+3 rust-toolchain.toml created
+4 rustfmt.toml created
 ```
 
 ```scrut
@@ -294,12 +294,12 @@ $ cat > "$project/crates/beta/Cargo.toml" <<'TOML'
 ```
 
 ```scrut
-$ gens -C "$project" sync --registry loqui="$registry/loqui" | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c
-  24 Cargo.toml created
-  20 Cargo.toml removed
-   2 Cargo.toml replaced
-   3 crates/alpha/Cargo.toml created
-   3 crates/beta/Cargo.toml created
+$ gens -C "$project" sync --registry loqui="$registry/loqui" | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c | sed 's/^ *//'
+24 Cargo.toml created
+20 Cargo.toml removed
+2 Cargo.toml replaced
+3 crates/alpha/Cargo.toml created
+3 crates/beta/Cargo.toml created
 ```
 
 ```scrut
@@ -330,13 +330,13 @@ $ cat > "$project/gens.ncl" <<'NCL'
 ```
 
 ```scrut
-$ gens -C "$project" sync --registry loqui="$registry/loqui" | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c
-  19 Cargo.toml created
-  21 Cargo.toml removed
-  19 crates/alpha/Cargo.toml created
-   1 crates/alpha/Cargo.toml removed
-  19 crates/beta/Cargo.toml created
-   1 crates/beta/Cargo.toml removed
+$ gens -C "$project" sync --registry loqui="$registry/loqui" | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c | sed 's/^ *//'
+19 Cargo.toml created
+21 Cargo.toml removed
+19 crates/alpha/Cargo.toml created
+1 crates/alpha/Cargo.toml removed
+19 crates/beta/Cargo.toml created
+1 crates/beta/Cargo.toml removed
 ```
 
 ```scrut
@@ -873,11 +873,11 @@ $ cat > fetched/gens.ncl <<NCL
 ```
 
 ```scrut
-$ gens -C fetched sync | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c
-  23 Cargo.toml created
-  10 deny.toml created
-   3 rust-toolchain.toml created
-   4 rustfmt.toml created
+$ gens -C fetched sync | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c | sed 's/^ *//'
+23 Cargo.toml created
+10 deny.toml created
+3 rust-toolchain.toml created
+4 rustfmt.toml created
 ```
 
 ```scrut
