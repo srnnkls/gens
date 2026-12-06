@@ -75,7 +75,8 @@ pub(crate) fn plan(
             } else {
                 let recorded = recorded.ok_or("an undeclared text was recorded")?;
                 let mine = !recorded.seeded && read.as_deref() == Some(recorded.hash.as_str());
-                if mine {
+                let takes_values = declaration.file(file).is_some();
+                if mine && !takes_values {
                     (Some(Changed::Removed), Write::Delete, None)
                 } else {
                     (Some(Changed::Released), Write::Keep, None)

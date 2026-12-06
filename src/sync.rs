@@ -183,18 +183,16 @@ pub(crate) fn sync(
     Ok(Synced { changes, verdict })
 }
 
-/// Fails for a file an output now writes whole that gens wrote values into, or the other way
-/// round: the two would write one file in one sync.
+/// Fails for a file an output now writes whole that gens wrote values into: the release of the
+/// values and the text would write one file in one sync.
 fn switched(declaration: &Declaration, state: &State) -> Result<()> {
-    for file in declaration.files() {
-        let whole = declaration.text_lineage(file).is_some();
+    for (file, _) in declaration.texts() {
         let Some(written) = state.get(file) else {
             continue;
         };
-        let before = written.text.is_some();
-        if whole != before && (before || !written.record.entries.is_empty()) {
+        if written.text.is_none() && !written.record.entries.is_empty() {
             return Err(format!(
-                "{file}: switches between values and a whole file; sync once without it first"
+                "{file}: switches from values to a whole file; sync once without it first"
             )
             .into());
         }

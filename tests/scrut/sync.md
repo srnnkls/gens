@@ -742,6 +742,39 @@ error: notes.txt: written by two.outputs."notes.txt" and by one.outputs."notes.t
 [1]
 ```
 
+A file written whole that an output turns into values is released, and `--adopt` takes over the
+values it already holds.
+
+```scrut
+$ cat > whole/gens.ncl <<'NCL'
+> let gens = import gens in
+> { ci = { outputs = { "ci.yml" | gens.Seed = "name: ci\non: push\n" } } }
+> NCL
+```
+
+```scrut
+$ gens -C whole sync | grep ci.yml
+ci.yml: created ← ci.outputs."ci.yml", from no registry entry
+```
+
+```scrut
+$ echo '{ ci = { outputs = { "ci.yml" = { name = "ci", permissions.contents = "read" } } } }' > whole/gens.ncl
+```
+
+```scrut
+$ gens -C whole sync --adopt
+ci.yml#permissions.contents: created ← ci.outputs."ci.yml".permissions.contents, from no registry entry
+ci.yml: released ← ci.outputs."ci.yml", from no registry entry
+```
+
+```scrut
+$ cat whole/ci.yml
+name: ci
+on: push
+permissions:
+  contents: read
+```
+
 ## A registry's packages declare defaults
 
 Every value a registry's package declares is a default, so a project overrides it with a plain
