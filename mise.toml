@@ -43,8 +43,8 @@ description = "Run the Cargo workspace's tests"
 run = "cargo test --workspace"
 
 [tasks."loqui:ci"]
-description = "Run the CI workflow on the pushed commit or HEAD, its Linux jobs in a fresh container"
-run = "bash .loqui/replay-ci.sh"
+description = "Run the CI workflow with jactionlint, its Linux jobs in a container"
+run = "jactionlint run ci --container --image ubuntu-latest=buildpack-deps@sha256:2dbc0876e35c0a654cd04173009caf54e604e45d7e2f1433c3830706f1496149"
 
 [hooks]
 postinstall = "hk install --mise"
