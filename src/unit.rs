@@ -36,7 +36,7 @@ impl ProjectFile {
         }
         let format = match path.extension().and_then(|extension| extension.to_str()) {
             Some("toml") => Some(Format::Toml),
-            Some("json") => Some(Format::Json),
+            Some("json" | "jsonc") => Some(Format::Json),
             Some("yaml" | "yml") => Some(Format::Yaml),
             _ => None,
         };
@@ -55,6 +55,14 @@ impl ProjectFile {
     pub(crate) fn format(&self) -> Result<Format, FileError> {
         self.format
             .ok_or_else(|| FileError::NoFormat(self.path.clone()))
+    }
+
+    /// Whether the file can hold comments: every format meros edits but strict JSON, which
+    /// a `.json` file is read as.
+    pub(crate) fn holds_comments(&self) -> bool {
+        self.path
+            .extension()
+            .is_none_or(|extension| extension != "json")
     }
 
     /// The file's absolute path below `root`.

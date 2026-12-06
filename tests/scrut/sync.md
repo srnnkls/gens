@@ -1234,3 +1234,31 @@ $ cat commented/lints.toml
 # never in this crate
 unsafe_code = "forbid" # see SECURITY.md
 ```
+
+A `.json` file is strict JSON and takes no comments; a `.jsonc` file takes them as `//` lines.
+
+```scrut
+$ cat >> commented/gens.ncl <<'NCL'
+> & {
+>   json.outputs."strict.json" = { name = data.name },
+>   jsonc.outputs."loose.jsonc" = { name = data.name },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C commented sync
+loose.jsonc#name: created ← jsonc.outputs."loose.jsonc".name, from no registry entry
+strict.json#name: created ← json.outputs."strict.json".name, from no registry entry
+```
+
+```scrut
+$ cat commented/strict.json commented/loose.jsonc
+{
+  "name": "ci"
+}
+{
+  // the workflow's name
+  "name": "ci" // shown in the checks
+}
+```
