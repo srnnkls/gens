@@ -8,7 +8,7 @@ rust-version = "1.100"
 
 [dependencies]
 glob = "0.3.4"
-meros = { version = "0.5.0", git = "https://github.com/srnnkls/meros", tag = "v0.5.0" }
+meros = { version = "0.5.1", git = "https://github.com/srnnkls/meros", tag = "v0.5.1" }
 phora = "0.6.1"
 dirs = "6.0.0"
 toml = "1.1.2"

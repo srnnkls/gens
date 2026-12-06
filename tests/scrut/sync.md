@@ -1311,3 +1311,31 @@ jobs:
       - uses: jdx/mise-action@222 # v5.4.0
       - uses: actions/checkout@aaa # v4
 ```
+
+Adopting takes over a scalar standing where a table is declared, and the table replaces it.
+
+```scrut
+$ mkdir reshaped && printf '[tools]\nrust = "1.100.1"\n' > reshaped/mise.toml
+```
+
+```scrut
+$ cat > reshaped/gens.ncl <<'NCL'
+> {
+>   tools.outputs."mise.toml".tools.rust = {
+>     version = "1.100.1",
+>     components = ["clippy", "rustfmt"],
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C reshaped sync | grep -c conflict
+3
+```
+
+```scrut
+$ gens -C reshaped sync --adopt > /dev/null && cat reshaped/mise.toml
+[tools]
+rust = { components = ["clippy", "rustfmt"], version = "1.100.1" }
+```
