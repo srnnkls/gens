@@ -49,7 +49,7 @@
     registries = {
       ci = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     containers = {
@@ -63,7 +63,7 @@
     registries = {
       rust = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     text = {
@@ -76,7 +76,7 @@
     registries = {
       common = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     text = {
@@ -89,7 +89,7 @@
     registries = {
       common = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     text = {
@@ -102,7 +102,7 @@
     registries = {
       hk = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     text = {
@@ -115,7 +115,7 @@
     registries = {
       rust = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     text = {
@@ -128,7 +128,7 @@
     registries = {
       rust = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     text = {
@@ -202,7 +202,7 @@
     registries = {
       rust = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     containers = {
@@ -219,7 +219,7 @@
     registries = {
       license = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     text = {
@@ -233,7 +233,7 @@
     registries = {
       license = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     text = {
@@ -262,7 +262,7 @@
     registries = {
       rust = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
   },
@@ -328,7 +328,7 @@
     registries = {
       rust = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     sources = {
@@ -409,7 +409,7 @@
     registries = {
       rust = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     containers = {
@@ -432,8 +432,10 @@
         "tasks.\"loqui:check\".run" = { owned = "5279561bde224d4b3842854b8e4a49397b7a18b2c5550d733ed2c75247d2d559" },
         "tasks.\"loqui:check-pins\".description" = { owned = "2363c502699f5a9b594f6160f9dcd7299f908c54a4505b5da7ff988f760ca1ef" },
         "tasks.\"loqui:check-pins\".run" = { owned = "92f6adbae22c7ffc2d985563dee97fd813d1f5a851562b48a526ee1a00503ed4" },
-        "tasks.\"loqui:ci\".description" = { owned = "98a51b77acabec37e5cf69e7247b8deaa59ef0662821b41bfbfba639ed376f7f" },
-        "tasks.\"loqui:ci\".run" = { owned = "f9f807feba833d063cc573e8bd42bdf99b1ec34412b517be21a05038e21c6ca5" },
+        "tasks.\"loqui:ci\".description" = { owned = "c3208c4d969c69684d453437beff41ab836999e67e14ec16e0ea7a39e2f4f5c1" },
+        "tasks.\"loqui:ci\".run" = { owned = "ed091104adac1c0b9ecabde10c9cc9a5dc97bfec0a350150dcc33f63b6d00827" },
+        "tasks.\"loqui:ci\".shell" = { owned = "f73e60a3e8b18060027c225a0c0f3c2d9939de4abe0c0405d94ac0794869cc50" },
+        "tasks.\"loqui:ci\".usage" = { owned = "aab0c34262a02fed462d7339534771f5e11f599729dabb0cc54ec1277b05c223" },
         "tasks.\"loqui:fix\".description" = { owned = "22e91fa51d633448a800c0b457ab2b4fa886c65f8466ee5d8b71be64bcbe59fa" },
         "tasks.\"loqui:fix\".run" = { owned = "5284668fa597cdfaa399691423defc1bec20cdccbfbbe94cea329287a4e3f9e5" },
         "tasks.\"loqui:update\".description" = { owned = "fa78cb24be05877e83e9656d913e2e193fcc14d8ab1d521c7d314016fb9d8687" },
@@ -444,11 +446,11 @@
         "tasks.\"test:cargo\".run" = { owned = "651cdd1f7c1c0c708de2e44d5dbe98ca6938e9e303ae8fe3e2bf704dbbf90a36" },
         "tasks.test.depends[=\"test:*\"]" = { owned = "7f99be9a0fcfe66dd13d5880341407a252bb8192c9b33ffc1434cec9839843c6" },
         "tasks.test.description" = { owned = "b92e650084b966e3007af37522cd4e76db61b293264ce28ddf0feeaf2911f89f" },
-        "tools.\"github:srnnkls/gens\"" = { owned = "676ffb921ef792ac6af7484f49fea1ac0b3cc715d9654698e5d6f9897bb5cc58" },
+        "tools.\"github:srnnkls/gens\"" = { owned = "783c47ced6dd297fb60f0ca0c8adba710a64b1b8ac12e847623a184f76a47cdf" },
         "tools.cargo-deny" = { owned = "a0da544d2b0b1d001c256a38b39250d37a5b8e6e62608c693d51f421a17a8e95" },
         "tools.cargo-dist" = { owned = "41c93615c8bead3eb0ae3269a530796acf4c051ac35e65b90f689a5efd1e5837" },
         "tools.hk" = { owned = "3b269e1ece970ba24802d56fa572af6ef4cd3bc14851156a20bd38ac16b527a0" },
-        "tools.jactionlint" = { owned = "b9ee16917afb7bb24688826eabed6df6bcb6974115222eb318e4d565cfaa291e" },
+        "tools.jactionlint" = { owned = "4da3a32e407f0547e5f68742271d356c7f9e8fd6a02e1dff1f1c58a6310690e7" },
         "tools.release-plz" = { owned = "4ccc3c92dcf6ed2026a2d10791656df28d68faa3ea2a8547a29b23dbb489dacb" },
         "tools.rust.components[=\"clippy\"]" = { owned = "482ef9a35695c657b510617144e8a87426c68d0e0be2af63a7044739f9b7f62a" },
         "tools.rust.components[=\"rustfmt\"]" = { owned = "cf3b1b2730a49c48592c3c4251ca0bbc7ad3d564386c78806dcfdf3c2ead7a07" },
@@ -480,6 +482,8 @@
       "tasks.\"loqui:check-pins\".run" = "common/common.mise.tasks.\"loqui:check-pins\".run",
       "tasks.\"loqui:ci\".description" = "common/common.mise.tasks.\"loqui:ci\".description",
       "tasks.\"loqui:ci\".run" = "common/common.mise.tasks.\"loqui:ci\".run",
+      "tasks.\"loqui:ci\".shell" = "common/common.mise.tasks.\"loqui:ci\".shell",
+      "tasks.\"loqui:ci\".usage" = "common/common.mise.tasks.\"loqui:ci\".usage",
       "tasks.\"loqui:fix\".description" = "common/common.mise.tasks.\"loqui:fix\".description",
       "tasks.\"loqui:fix\".run" = "common/common.mise.tasks.\"loqui:fix\".run",
       "tasks.\"loqui:update\".description" = "common/common.mise.tasks.\"loqui:update\".description",
@@ -505,11 +509,11 @@
     registries = {
       common = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
       rust = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     containers = {
@@ -554,7 +558,7 @@
     registries = {
       rust = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     containers = {
@@ -579,7 +583,7 @@
     registries = {
       rust = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
     containers = {
@@ -606,7 +610,7 @@
     registries = {
       rust = {
         registry = "loqui",
-        commit = "37e6f182360a3fd3ec6f6fbe03fd5be1ee168356",
+        commit = "d512a32569b019a83e270345951c428b704aa05f",
       },
     },
   },
