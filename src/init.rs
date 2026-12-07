@@ -12,14 +12,15 @@ use std::str::FromStr;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Import, Node};
+use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::identifier::Ident;
 use nickel_lang_core::position::TermPos;
-use nickel_lang_core::pretty::ident_quoted;
+use nickel_lang_core::pretty::{enum_tag_quoted, ident_quoted};
 use serde::Serialize;
 
 use crate::Result;
 use crate::data;
-use crate::nickel::Nickel;
+use crate::nickel::{self, Nickel};
 use crate::registry;
 use crate::sources::{self, Registry};
 use crate::sync::Change;
@@ -298,7 +299,7 @@ pub(crate) fn keep<'a>(
 ) -> Result<(Vec<Kept>, Option<String>)> {
     let mut nickel = Nickel::new([]);
     let mut kept = Vec::new();
-    let mut overrides = serde_json::Map::new();
+    let mut overrides = BTreeMap::new();
     for (file, unit, lineage) in changes.into_iter().filter_map(Change::foreign) {
         let origin = lineage.origin.to_string();
         let at = nickel
@@ -308,14 +309,17 @@ pub(crate) fn keep<'a>(
             .filter(|names| names.get(1).is_none_or(|name| name != "outputs"));
         let Some(at) = at else { continue };
         let value = match unit {
-            None => serde_json::Value::String(fs::read_to_string(file.under(root))?),
+            None => Term::Data(serde_json::Value::String(fs::read_to_string(
+                file.under(root),
+            )?)),
             Some(unit) => {
                 let Some(keys) = unit.keys() else {
                     continue;
                 };
-                nickel
+                let data = nickel
                     .data_at(&file.under(root), &keys)?
-                    .ok_or_else(|| format!("{file}#{}: no value", unit.as_str()))?
+                    .ok_or_else(|| format!("{file}#{}: no value", unit.as_str()))?;
+                Term::Data(data)
             }
         };
         if insert(&mut overrides, &at, value) {
@@ -327,17 +331,13 @@ pub(crate) fn keep<'a>(
         }
     }
     let record = (!overrides.is_empty())
-        .then(|| data::print(&overrides))
+        .then(|| Term::Record(overrides).nickel())
         .transpose()?;
     Ok((kept, record))
 }
 
 /// Places a value at a path of nested records, unless the path crosses one already placed.
-fn insert(
-    into: &mut serde_json::Map<String, serde_json::Value>,
-    path: &[String],
-    value: serde_json::Value,
-) -> bool {
+fn insert(into: &mut BTreeMap<String, Term>, path: &[String], value: Term) -> bool {
     let Some((last, parents)) = path.split_last() else {
         return false;
     };
@@ -345,8 +345,8 @@ fn insert(
     for name in parents {
         let entry = record
             .entry(name.clone())
-            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
-        let serde_json::Value::Object(inner) = entry else {
+            .or_insert_with(|| Term::Record(BTreeMap::new()));
+        let Term::Record(inner) = entry else {
             return false;
         };
         record = inner;
@@ -359,13 +359,13 @@ fn insert(
 }
 
 /// The string `--set` gives a path: as written, or the environment variable `@env:NAME` names.
-pub(crate) fn set_value(path: &str, value: String) -> Result<serde_json::Value> {
+pub(crate) fn set_value(path: &str, value: String) -> Result<Term> {
     let value = match value.strip_prefix("@env:") {
         Some(name) => std::env::var(name)
             .map_err(|_| format!("--set {path}=@env:{name}: {name} is not set"))?,
         None => value,
     };
-    Ok(serde_json::Value::String(value))
+    Ok(Term::Data(serde_json::Value::String(value)))
 }
 
 /// A declaration's text without the fields setting `paths`, so `gens init` fills them again.
@@ -436,27 +436,151 @@ fn setting(ast: &Ast<'_>, path: &[String], into: &mut Vec<(usize, usize)>) {
 }
 
 /// A declaration's text with a record setting each path to its value merged after it.
-pub(crate) fn with_sets(base: &str, sets: &[(String, serde_json::Value)]) -> Result<String> {
+pub(crate) fn with_sets(base: &str, sets: &[(String, Term)]) -> Result<String> {
     Ok(format!("{}\n& {}\n", base.trim_end(), assign(sets)?))
 }
 
 /// A record setting each path to its value.
-pub(crate) fn assign(sets: &[(String, serde_json::Value)]) -> Result<String> {
-    let mut record = serde_json::Map::new();
+pub(crate) fn assign(sets: &[(String, Term)]) -> Result<String> {
+    let mut record = BTreeMap::new();
     for (path, value) in sets {
         let Entry(names) = path.parse()?;
         if !insert(&mut record, &names, value.clone()) {
             return Err(format!("--set {path}: set twice, or inside another value set").into());
         }
     }
-    Ok(data::print(&record)?)
+    Term::Record(record).nickel()
+}
+
+/// A value `gens init` writes into `gens.ncl`, as Nickel: plain data, or a record, array or enum
+/// variant of values.
+#[derive(Debug, Clone)]
+pub(crate) enum Term {
+    Data(serde_json::Value),
+    Record(BTreeMap<String, Term>),
+    Array(Vec<Term>),
+    Variant(String, Option<Box<Term>>),
+}
+
+impl Term {
+    /// A completely evaluated value.
+    pub(crate) fn evaluated(value: &NickelValue) -> Result<Self> {
+        if let Some(variant) = value.as_enum_variant() {
+            let data = variant.arg.as_ref().map(Self::evaluated).transpose()?;
+            return Ok(Self::Variant(
+                variant.tag.label().to_owned(),
+                data.map(Box::new),
+            ));
+        }
+        if value.as_record().is_some() {
+            return nickel::fields(value)
+                .filter_map(|(name, field)| Some((name, field.value.as_ref()?)))
+                .map(|(name, value)| Ok((name.to_owned(), Self::evaluated(value)?)))
+                .collect::<Result<_>>()
+                .map(Self::Record);
+        }
+        if let Some(array) = value.as_array() {
+            return array
+                .into_opt()
+                .into_iter()
+                .flat_map(|array| array.array.iter())
+                .map(Self::evaluated)
+                .collect::<Result<_>>()
+                .map(Self::Array);
+        }
+        Ok(Self::Data(serde_json::to_value(value)?))
+    }
+
+    /// The term as `gens.ncl` holds it, a record or array over indented lines.
+    fn nickel(&self) -> Result<String> {
+        let mut out = String::new();
+        self.write(&mut out, Some(0))?;
+        Ok(out)
+    }
+
+    /// Writes the term over indented lines at `depth`, or on one line without one.
+    fn write(&self, out: &mut String, depth: Option<usize>) -> Result<()> {
+        let line = |out: &mut String, depth: usize| {
+            out.push('\n');
+            out.push_str(&"  ".repeat(depth));
+        };
+        let (open, close, items): (char, char, Vec<(Option<&str>, &Self)>) = match self {
+            Self::Data(data) => {
+                let indent = format!("\n{}", "  ".repeat(depth.unwrap_or(0)));
+                out.push_str(&data::print(data)?.replace('\n', &indent));
+                return Ok(());
+            }
+            Self::Variant(tag, data) => {
+                out.push('\'');
+                out.push_str(&enum_tag_quoted(Ident::new(tag)));
+                if let Some(data) = data {
+                    let atom = matches!(
+                        **data,
+                        Self::Record(_) | Self::Array(_) | Self::Data(serde_json::Value::String(_))
+                    );
+                    out.push_str(if atom { " " } else { " (" });
+                    data.write(out, depth)?;
+                    if !atom {
+                        out.push(')');
+                    }
+                }
+                return Ok(());
+            }
+            Self::Record(fields) => (
+                '{',
+                '}',
+                fields
+                    .iter()
+                    .map(|(name, value)| (Some(name.as_str()), value))
+                    .collect(),
+            ),
+            Self::Array(elements) => (
+                '[',
+                ']',
+                elements.iter().map(|value| (None, value)).collect(),
+            ),
+        };
+        out.push(open);
+        if items.is_empty() {
+            out.push(close);
+            return Ok(());
+        }
+        for (index, (name, value)) in items.iter().enumerate() {
+            match depth {
+                Some(depth) => line(out, depth + 1),
+                None => out.push_str(if index == 0 { " " } else { ", " }),
+            }
+            if let Some(name) = name {
+                out.push_str(&ident_quoted(Ident::new(name)));
+                out.push_str(" = ");
+            }
+            value.write(out, depth.map(|depth| depth + 1))?;
+            if depth.is_some() {
+                out.push(',');
+            }
+        }
+        match depth {
+            Some(depth) => line(out, depth),
+            None => out.push(' '),
+        }
+        out.push(close);
+        Ok(())
+    }
+}
+
+impl fmt::Display for Term {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut out = String::new();
+        self.write(&mut out, None).map_err(|_| fmt::Error)?;
+        f.write_str(&out)
+    }
 }
 
 /// A value marked `gens.Init` that `gens init` filled from its default.
 #[derive(Debug)]
 pub(crate) struct Captured {
     pub(crate) path: String,
-    pub(crate) value: serde_json::Value,
+    pub(crate) value: Term,
     from: String,
 }
 

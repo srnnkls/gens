@@ -614,6 +614,66 @@ error: --refresh license.id: gens.ncl sets no license.id
 [1]
 ```
 
+A filled value is written as Nickel, so an enum variant keeps its tag and its data.
+
+```scrut
+$ mkdir -p chosen/terms && echo '{ name = "chosen", packages.terms = "terms" }' > chosen/gens.ncl
+```
+
+```scrut
+$ cat > chosen/terms/main.ncl <<'NCL'
+> let gens = import gens in
+> let Signed = { holder | String, year | String } in
+> {
+>   terms = {
+>     license
+>       | [| 'Mit Signed, 'MitOrApache2 Signed |]
+>       | gens.Init
+>       | default = 'MitOrApache2 { holder = gens.host.git.user, year = gens.host.date.year },
+>     notice | [| 'Short, 'Long |] | gens.Init | default = 'Short,
+>     outputs = {
+>       "LICENSE" | gens.Seed =
+>         terms.license
+>         |> match {
+>           'Mit signed => "MIT, %{signed.year} %{signed.holder}\n",
+>           'MitOrApache2 signed => "MIT OR Apache-2.0, %{signed.year} %{signed.holder}\n",
+>         },
+>     },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ git init -q dual && git -C dual config user.name "Kim Oyelaran"
+```
+
+```scrut
+$ SOURCE_DATE_EPOCH=1767225600 gens -C dual init --path ../chosen terms
+gens.ncl: created
+terms.license = 'MitOrApache2 { holder = "Kim Oyelaran", year = "2026" }: set in gens.ncl from 'MitOrApache2 { holder = gens.host.git.user, year = gens.host.date.year }
+terms.notice = 'Short: set in gens.ncl from 'Short
+LICENSE: created ← terms.outputs.LICENSE @ chosen
+```
+
+```scrut
+$ tail -n 9 dual/gens.ncl
+& {
+  terms = {
+    license = 'MitOrApache2 {
+      holder = "Kim Oyelaran",
+      year = "2026",
+    },
+    notice = 'Short,
+  },
+}
+```
+
+```scrut
+$ cat dual/LICENSE && gens -C dual sync --check
+MIT OR Apache-2.0, 2026 Kim Oyelaran
+```
+
 ## Finding the project
 
 Without `-C`, gens works on the nearest directory holding `gens.ncl`, from the current directory

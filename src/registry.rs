@@ -20,6 +20,7 @@ use crate::fetch::Pins;
 use crate::files;
 use crate::graph::{self, CORE};
 use crate::host::{self, Access};
+use crate::init::Term;
 use crate::nickel::{self, Line, Nickel, Sources};
 use crate::sources::{self, Registry};
 use crate::unit::{Container, Origin, ProjectFile, Provenance, Source, UnitPath};
@@ -152,7 +153,7 @@ impl std::fmt::Display for Unset {
 
 /// What `gens init` fills: each value marked `gens.Init` that `gens.ncl` leaves out, evaluated
 /// with the host.
-pub(crate) fn captured(root: &Path) -> Result<Vec<(Unset, serde_json::Value)>> {
+pub(crate) fn captured(root: &Path) -> Result<Vec<(Unset, Term)>> {
     let (mut nickel, _, declaration) = load(root, &BTreeMap::new(), &Pins::Keep, Access::Init)?;
     unset(&mut nickel, declaration)?
         .into_iter()
@@ -167,7 +168,7 @@ pub(crate) fn captured(root: &Path) -> Result<Vec<(Unset, serde_json::Value)>> {
                     unset.path, unset.path
                 )
             })?;
-            Ok((unset, serde_json::to_value(value)?))
+            Ok((unset, Term::evaluated(&value)?))
         })
         .collect()
 }

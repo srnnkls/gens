@@ -158,7 +158,7 @@ fn capture(
     root: &std::path::Path,
     declaration: &std::path::Path,
     base: &str,
-    mut sets: Vec<(String, serde_json::Value)>,
+    mut sets: Vec<(String, init::Term)>,
 ) -> Result<Vec<init::Captured>> {
     let captured = init::capture(root)?;
     if !captured.is_empty() {

@@ -175,8 +175,8 @@ gens.files`; a file the project lacks is absent, and a
 registry parses its own the same way. A value that depends on who sets up the project or when,
 as a license's holder and year, is marked `gens.Init` and defaults to an expression over
 `gens.host`, git's user, email and repository and the date: `holder | String | gens.Init |
-default = gens.host.git.user`. `gens init` writes what it evaluates to into `gens.ncl`, as
-`--set` would; a sync never reads the host, and fails on a marked value `gens.ncl` leaves out.
+default = gens.host.git.user`. `gens init` writes what it evaluates to into `gens.ncl` as
+Nickel, an enum variant with its tag and data, as `--set` would; a sync never reads the host, and fails on a marked value `gens.ncl` leaves out.
 `gens init --refresh license.year` fills one again; a file written once keeps its text.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =
