@@ -83,7 +83,8 @@ pub(crate) struct InitArgs {
     #[arg(long)]
     pub(crate) keep: bool,
     /// Sets a package value in `gens.ncl`, as `go.module=example.com/demo`; the value is a string,
-    /// or an environment variable's, as `license.holder=@env:FULL_NAME`.
+    /// or an environment variable's, as `go.module=@env:MODULE`. `PATH:=TERM` sets a Nickel term,
+    /// as `license.terms:='Mit { holder = "Ines Bakker", year = "2024" }`.
     #[arg(long = "set", value_name = "PATH=VALUE", value_parser = named::<String>)]
     pub(crate) sets: Vec<(String, String)>,
     /// Fills a value marked `gens.Init` again from the host, replacing what `gens.ncl` holds, as

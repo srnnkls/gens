@@ -358,14 +358,21 @@ fn insert(into: &mut BTreeMap<String, Term>, path: &[String], value: Term) -> bo
     true
 }
 
-/// The string `--set` gives a path: as written, or the environment variable `@env:NAME` names.
-pub(crate) fn set_value(path: &str, value: String) -> Result<Term> {
+/// The path and value `--set` gives: `PATH:=TERM` a Nickel term, `PATH=VALUE` a string as
+/// written, or the one the environment variable `@env:NAME` names.
+pub(crate) fn set_value(path: String, value: String) -> Result<(String, Term)> {
+    if let Some(path) = path.strip_suffix(':') {
+        Nickel::new([])
+            .parse_text(Path::new("--set"), value.clone(), |_| Ok(()))
+            .map_err(|error| format!("--set {path}: {error}"))?;
+        return Ok((path.to_owned(), Term::Source(value)));
+    }
     let value = match value.strip_prefix("@env:") {
         Some(name) => std::env::var(name)
             .map_err(|_| format!("--set {path}=@env:{name}: {name} is not set"))?,
         None => value,
     };
-    Ok(Term::Data(serde_json::Value::String(value)))
+    Ok((path, Term::Data(serde_json::Value::String(value))))
 }
 
 /// A declaration's text without the fields setting `paths`, so `gens init` fills them again.
@@ -452,14 +459,15 @@ pub(crate) fn assign(sets: &[(String, Term)]) -> Result<String> {
     Term::Record(record).nickel()
 }
 
-/// A value `gens init` writes into `gens.ncl`, as Nickel: plain data, or a record, array or enum
-/// variant of values.
+/// A value `gens init` writes into `gens.ncl`, as Nickel: plain data, a record, array or enum
+/// variant of values, or a term as `--set` gives it.
 #[derive(Debug, Clone)]
 pub(crate) enum Term {
     Data(serde_json::Value),
     Record(BTreeMap<String, Term>),
     Array(Vec<Term>),
     Variant(String, Option<Box<Term>>),
+    Source(String),
 }
 
 impl Term {
@@ -508,6 +516,10 @@ impl Term {
             Self::Data(data) => {
                 let indent = format!("\n{}", "  ".repeat(depth.unwrap_or(0)));
                 out.push_str(&data::print(data)?.replace('\n', &indent));
+                return Ok(());
+            }
+            Self::Source(source) => {
+                out.push_str(source);
                 return Ok(());
             }
             Self::Variant(tag, data) => {

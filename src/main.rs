@@ -231,10 +231,7 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
     let base = text.clone().or_else(|| source.clone()).unwrap_or_default();
     let sets = sets
         .into_iter()
-        .map(|(path, value)| {
-            let value = init::set_value(&path, value)?;
-            Ok((path, value))
-        })
+        .map(|(path, value)| init::set_value(path, value))
         .collect::<Result<Vec<_>>>()?;
     if !sets.is_empty() {
         text = Some(init::with_sets(&base, &sets)?);

@@ -674,6 +674,24 @@ $ cat dual/LICENSE && gens -C dual sync --check
 MIT OR Apache-2.0, 2026 Kim Oyelaran
 ```
 
+`PATH:=TERM` sets a value as Nickel, where `PATH=VALUE` sets a string.
+
+```scrut
+$ mkdir picked && gens -C picked init --path ../chosen terms --set "terms.license:='Mit { holder = \"Ines Bakker\", year = \"2024\" }" | head -n 1
+gens.ncl: created
+```
+
+```scrut
+$ grep license picked/gens.ncl && cat picked/LICENSE
+    license = 'Mit { holder = "Ines Bakker", year = "2024" },
+MIT, 2024 Ines Bakker
+```
+
+```scrut
+$ mkdir unparsed && gens -C unparsed init --path ../chosen terms --set "terms.license:='Mit {" 2>&1 | head -n 1
+error: --set terms.license: unexpected end of file when parsing --set
+```
+
 ## Finding the project
 
 Without `-C`, gens works on the nearest directory holding `gens.ncl`, from the current directory

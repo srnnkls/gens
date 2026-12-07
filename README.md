@@ -56,8 +56,9 @@ syncs; run again with more packages, it appends them to the chain of `&`. A fail
 each value it holds where a package declares another into `gens.ncl`, as an override at the path
 the package defines it at, so the project's deviations from the registry are listed there;
 `--adopt` takes the registry's values instead. `--set go.module=example.com/demo` writes a value
-into `gens.ncl`, as for one a package leaves to the project, and `--set holder=@env:FULL_NAME`
-takes it from the environment; a sync leaving such a value out lists each with its `doc`. Every
+into `gens.ncl`, as for one a package leaves to the project, `--set go.module=@env:MODULE` takes
+it from the environment, and `--set "license.terms:='Mit { holder = \"Ines Bakker\", year =
+\"2024\" }"` writes a Nickel term; a sync leaving such a value out lists each with its `doc`. Every
 command works on the nearest directory holding `gens.ncl`, from the current one up to the
 repository's root, or on `-C DIR`.
 
@@ -176,7 +177,8 @@ registry parses its own the same way. A value that depends on who sets up the pr
 as a license's holder and year, is marked `gens.Init` and defaults to an expression over
 `gens.host`, git's user, email and repository and the date: `holder | String | gens.Init |
 default = gens.host.git.user`. `gens init` writes what it evaluates to into `gens.ncl` as
-Nickel, an enum variant with its tag and data, as `--set` would; a sync never reads the host, and fails on a marked value `gens.ncl` leaves out.
+Nickel, an enum variant with its tag and data, as `--set` would; a sync never reads the host,
+and fails on a marked value `gens.ncl` leaves out.
 `gens init --refresh license.year` fills one again; a file written once keeps its text.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =
