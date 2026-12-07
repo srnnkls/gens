@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.15](https://github.com/srnnkls/gens/compare/v0.1.14...v0.1.15) - 2026-12-07
+
+### Features
+
+- Write values gens init fills as Nickel, keeping enum variants
+
+### Miscellaneous Tasks
+
+- Take serde_json 1.0.157 for RUSTSEC-2026-0649 and -0650
+- Sync onto loqui d512a32, with gens 0.1.14
+
+
 ## [0.1.14](https://github.com/srnnkls/gens/compare/v0.1.13...v0.1.14) - 2026-12-06
 
 ### Bug Fixes
