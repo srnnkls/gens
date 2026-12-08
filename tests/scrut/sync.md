@@ -775,6 +775,32 @@ permissions:
   contents: read
 ```
 
+A data file holds plain data; an enum tag or variant fails where it is declared.
+
+```scrut
+$ cat > whole/gens.ncl <<'NCL'
+> { ci = { outputs = { "ci.toml" = { license.terms = 'Mit { holder = "Ines Bakker" } } } } }
+> NCL
+```
+
+```scrut
+$ gens -C whole sync 2>&1
+error: ci.toml#license.terms: 'Mit has no form in a data file; match it to plain data
+[1]
+```
+
+```scrut
+$ cat > whole/gens.ncl <<'NCL'
+> { ci = { outputs = { "ci.toml" = { licenses = ['Mit, 'Apache2] } } } }
+> NCL
+```
+
+```scrut
+$ gens -C whole sync 2>&1
+error: ci.toml#licenses: 'Mit has no form in a data file; match it to plain data
+[1]
+```
+
 ## A registry's packages declare defaults
 
 Every value a registry's package declares is a default, so a project overrides it with a plain

@@ -10,7 +10,7 @@ use nickel_lang_core::ast::{Ast, Node};
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::identifier::Ident;
 use nickel_lang_core::position::TermPos;
-use nickel_lang_core::pretty::ident_quoted;
+use nickel_lang_core::pretty::{enum_tag_quoted, ident_quoted};
 use nickel_lang_core::term::record::Field;
 
 use crate::Result;
@@ -702,7 +702,9 @@ fn files_declared(
                 comments: &mut comments,
             };
             for (key, name, field) in nickel::named_fields(values) {
-                split.field(UnitPath::top(key), name, field, policy)?;
+                split
+                    .field(UnitPath::top(key), name, field, policy)
+                    .map_err(|error| format!("{file}#{error}"))?;
             }
             Ok((file, split.into))
         })
@@ -750,7 +752,7 @@ impl Split<'_, '_> {
         if let Some(variant) = expr.as_enum_variant() {
             return match (variant.tag.label(), &variant.arg) {
                 ("Freeze", Some(frozen)) => {
-                    self.unit(path, name, frozen, value(frozen)?, policy);
+                    self.unit(path.clone(), name, frozen, value(&path, frozen)?, policy);
                     Ok(())
                 }
                 (tag @ ("Refuse" | "Alone"), Some(refused)) => {
@@ -772,7 +774,7 @@ impl Split<'_, '_> {
                     let value = field("value").ok_or(format!("{path}: a refusal has a value"))?;
                     self.value(path, name, value, policy)
                 }
-                (tag, _) => Err(format!("{path}: unknown mark '{tag}").into()),
+                _ => value(&path, expr).map(|_| ()),
             };
         }
         if expr.as_record().is_some() {
@@ -784,7 +786,7 @@ impl Split<'_, '_> {
             }
             return Ok(());
         }
-        let declared = value(expr)?;
+        let declared = value(&path, expr)?;
         if let Value::List(items) = &declared {
             if items
                 .iter()
@@ -891,12 +893,12 @@ impl Comments<'_> {
     }
 }
 
-/// Reads an evaluated Nickel value as a meros value.
-fn value(expr: &NickelValue) -> Result<Value> {
+/// Reads an evaluated Nickel value, declared at `path`, as a meros value.
+fn value(path: &UnitPath, expr: &NickelValue) -> Result<Value> {
     if expr.as_record().is_some() {
         nickel::fields(expr)
             .filter_map(|(key, field)| field.value.as_ref().map(|field| (key, field)))
-            .map(|(key, field)| Ok((key.to_owned(), value(field)?)))
+            .map(|(key, field)| Ok((key.to_owned(), value(&path.child(key), field)?)))
             .collect::<Result<_>>()
             .map(Value::Map)
     } else if let Some(array) = expr.as_array() {
@@ -904,7 +906,7 @@ fn value(expr: &NickelValue) -> Result<Value> {
             .into_opt()
             .into_iter()
             .flat_map(|array| array.array.iter())
-            .map(value)
+            .map(|item| value(path, item))
             .collect::<Result<_>>()
             .map(Value::List)
     } else if let Some(text) = expr.as_string() {
@@ -915,7 +917,10 @@ fn value(expr: &NickelValue) -> Result<Value> {
         Ok(i64::try_from(number).map_or_else(|_| Value::Float(number.to_f64()), Value::Integer))
     } else if expr.is_null() {
         Ok(Value::Null)
+    } else if let Some(variant) = expr.as_enum_variant() {
+        let tag = enum_tag_quoted(variant.tag.ident());
+        Err(format!("{path}: '{tag} has no form in a data file; match it to plain data").into())
     } else {
-        Err("an output holds a value no file can hold, such as a function or an enum tag".into())
+        Err(format!("{path}: holds a value no data file can, such as a function").into())
     }
 }
