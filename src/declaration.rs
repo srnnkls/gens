@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
+use std::ops::Range;
+use std::path::PathBuf;
 
 use meros::{Declared, Policy};
 
@@ -19,7 +21,16 @@ pub(crate) struct FileDeclaration {
     pub(crate) inner: BTreeMap<UnitPath, String>,
     pub(crate) sources: BTreeMap<UnitPath, Source>,
     pub(crate) refused: BTreeMap<UnitPath, Refusal>,
+    pub(crate) defined: BTreeMap<UnitPath, Definition>,
     pub(crate) text: Option<Text>,
+}
+
+/// Where a value is written in the source that won: a package's data or Nickel, or the
+/// project's `gens.ncl` where it overrides the package; a byte range of that file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Definition {
+    pub(crate) file: PathBuf,
+    pub(crate) span: Range<usize>,
 }
 
 /// Why a unit may not be written: always, or while the table holding it holds a value gens did
@@ -36,6 +47,7 @@ pub(crate) struct Text {
     pub(crate) body: String,
     pub(crate) policy: Policy,
     pub(crate) source: Source,
+    pub(crate) defined: Option<Definition>,
 }
 
 /// What one package output declares, per file: one value the package writes, with where it is
@@ -98,6 +110,7 @@ pub(crate) struct Claim {
     pub(crate) declared: Declared,
     pub(crate) origin: Origin,
     pub(crate) source: Source,
+    pub(crate) defined: Option<Definition>,
 }
 
 /// What all outputs declare for one file, or its whole text and the output declaring it, and the
@@ -159,6 +172,7 @@ impl Declaration {
                     }));
                 }
                 claimed.text = declaration.text.map(|text| (text, output.origin.clone()));
+                let mut defined = declaration.defined;
                 for (unit, declared) in declaration.units {
                     let origin = output
                         .origin
@@ -178,6 +192,7 @@ impl Declaration {
                         declared,
                         origin,
                         source: declaration.sources.get(&unit).copied().unwrap_or_default(),
+                        defined: defined.remove(&unit),
                     };
                     claimed.units.insert(unit, claim);
                 }
@@ -227,6 +242,25 @@ impl Declaration {
             registry: claimed.registries.get(origin.package()).cloned(),
             source: text.source,
         })
+    }
+
+    /// Where the value of a unit, or of the list it is an element of, or of a file written
+    /// whole, is defined.
+    pub(crate) fn definition(
+        &self,
+        file: &ProjectFile,
+        unit: Option<&UnitPath>,
+    ) -> Option<&Definition> {
+        let claimed = self.0.get(file)?;
+        let Some(unit) = unit else {
+            return claimed.text.as_ref()?.0.defined.as_ref();
+        };
+        let units = &claimed.units;
+        units
+            .get(unit)
+            .or_else(|| units.get(&unit.declared()))?
+            .defined
+            .as_ref()
     }
 
     /// Where a unit, or the list it is an element of, comes from.

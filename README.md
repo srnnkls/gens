@@ -204,6 +204,30 @@ does from `gens.glob."**/Cargo.toml"`
 refuses them beside inherited ones. [`core/README.md`](core/README.md) covers the library and
 the naming rules packages follow.
 
+## Editors
+
+`gens lsp` is a language server over stdin and stdout. In a file gens writes, hover names where
+a value comes from, as `gens explain` does, and go to definition opens where the value that won
+is written: the package's data or Nickel, or the override in `gens.ncl`. Errors evaluating the
+project show in `gens.ncl` and in each file they point at.
+
+Hover reads `.gens/state.ncl` as the last sync left it. Definitions and errors evaluate the
+project as `gens sync --check` does, once until a file is saved, so every git registry needs a
+pin; the server never writes `gens.lock`.
+
+The server runs beside each format's own, in the files below a directory holding
+`.gens/state.ncl`. In Emacs, as an lsp-mode add-on, which joins the buffers lsp-mode runs in:
+
+```elisp
+(lsp-register-client
+ (make-lsp-client
+  :new-connection (lsp-stdio-connection '("gens" "lsp"))
+  :activation-fn (lambda (file _mode)
+                   (and file (locate-dominating-file file ".gens/state.ncl")))
+  :add-on? t
+  :server-id 'gens))
+```
+
 ## Development
 
 ```sh

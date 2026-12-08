@@ -22,6 +22,7 @@ use nickel_lang_core::term::record::{Field, RecordData};
 use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
 use crate::Result;
+use crate::declaration::Definition;
 
 /// The file `import <package>` loads.
 const PACKAGE_INDEX: &str = "main.ncl";
@@ -281,6 +282,16 @@ impl Sources<'_> {
     /// Where a value was written.
     pub(crate) fn position(&self, value: &NickelValue) -> TermPos {
         value.pos(self.table)
+    }
+
+    /// The file and byte range a position lies in, when Nickel read it from a file.
+    pub(crate) fn definition(&self, pos: TermPos) -> Option<Definition> {
+        let span = pos.into_opt()?;
+        let file = Path::new(self.files.name(span.src_id));
+        file.is_absolute().then(|| Definition {
+            file: file.to_owned(),
+            span: span.start.to_usize()..span.end.to_usize(),
+        })
     }
 
     /// The comment ending the line a scalar ends on, when one follows it there.

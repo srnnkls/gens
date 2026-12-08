@@ -47,6 +47,12 @@ pub(crate) enum Unexplained {
     NotOwned(Address),
 }
 
+impl Address {
+    pub(crate) fn new(file: ProjectFile, unit: Option<UnitPath>) -> Self {
+        Self { file, unit }
+    }
+}
+
 impl FromStr for Address {
     type Err = Box<dyn Error + Send + Sync>;
 

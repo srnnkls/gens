@@ -152,6 +152,11 @@ impl UnitPath {
         Self(text)
     }
 
+    /// The element of this list whose value is `literal`, a meros selector literal.
+    pub(crate) fn element(&self, literal: &str) -> Self {
+        Self(format!("{}[={literal}]", self.0))
+    }
+
     /// The unit meros records under `key`.
     pub(crate) fn recorded(key: &UnitKey) -> Self {
         Self(key.as_str().to_owned())

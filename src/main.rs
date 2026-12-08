@@ -12,6 +12,8 @@ mod files;
 mod graph;
 mod host;
 mod init;
+mod locate;
+mod lsp;
 mod nickel;
 mod registry;
 mod sources;
@@ -54,6 +56,10 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Init(arguments) => init(project, arguments),
+        Command::Lsp => {
+            lsp::serve()?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Sync(SyncArgs {
             registries,
             check,
@@ -82,22 +88,30 @@ fn project(given: Option<PathBuf>, command: &Command) -> Result<PathBuf> {
         return Ok(given);
     }
     let here = std::env::current_dir()?;
-    for dir in here.ancestors() {
-        if dir.join(registry::DECLARATION).is_file() {
-            return Ok(dir.to_owned());
-        }
-        if dir.join(".git").exists() {
-            break;
-        }
+    if let Some(root) = root_of(&here) {
+        return Ok(root);
     }
     match command {
-        Command::Init(_) => Ok(here),
+        Command::Init(_) | Command::Lsp => Ok(here),
         _ => Err(format!(
             "no {} here or above, up to the repository's root; `gens init` writes one",
             registry::DECLARATION
         )
         .into()),
     }
+}
+
+/// The nearest directory holding `gens.ncl`, from `start` up to the repository's root.
+pub(crate) fn root_of(start: &std::path::Path) -> Option<PathBuf> {
+    for dir in start.ancestors() {
+        if dir.join(registry::DECLARATION).is_file() {
+            return Some(dir.to_owned());
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+    }
+    None
 }
 
 fn existing(adopt: bool) -> Existing {

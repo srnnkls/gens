@@ -493,6 +493,8 @@ fn declare(
     }
     let evaluated = nickel.deep(value.clone())?;
     if let ([file], Some(text)) = (binding.keys.as_slice(), evaluated.as_string()) {
+        let sources = nickel.sources();
+        let defined = sources.definition(sources.position(&evaluated));
         if place.owned.contains(file) {
             return Err(format!(
                 "{package}: {file} has a layout, which places values into it; its output is a record"
@@ -504,6 +506,7 @@ fn declare(
                 body: text.as_str().to_owned(),
                 policy,
                 source: Source::Registry,
+                defined,
             }),
             ..FileDeclaration::default()
         };
@@ -812,6 +815,13 @@ impl Split<'_, '_> {
         declared: Value,
         policy: &Policy,
     ) {
+        let sources = &self.comments.sources;
+        if let Some(defined) = sources
+            .definition(sources.position(expr))
+            .or_else(|| sources.definition(name))
+        {
+            self.into.defined.insert(path.clone(), defined);
+        }
         let mut comments = Vec::new();
         self.comments.line(name, expr, &[], &mut comments);
         self.comments.inside(expr, &mut Vec::new(), &mut comments);

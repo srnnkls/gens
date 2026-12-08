@@ -35,6 +35,9 @@ pub(crate) enum Command {
         /// The value, as `FILE#UNIT`, or a file written whole, as `FILE`.
         address: Address,
     },
+    /// Serves the language server over stdin and stdout: where a written value comes from on
+    /// hover and where it is defined on go to definition, and gens's errors in `gens.ncl`.
+    Lsp,
 }
 
 #[derive(Debug, Args)]
