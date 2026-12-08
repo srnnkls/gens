@@ -8,7 +8,7 @@ release-plz = "0.4.3"
 shellcheck = "0.11.0"
 uv = "0.13.9"
 rust = { components = ["clippy", "rustfmt"], version = "1.100.1" }
-"github:srnnkls/gens" = "0.1.14"
+"github:srnnkls/gens" = "0.1.16"
 
 [tasks."test:scrut"]
 description = "Run the scrut end-to-end suites against a fresh build"

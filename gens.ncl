@@ -9,9 +9,8 @@ let loqui = import loqui in
 & loqui.common
 & loqui.rust
 & {
-  license = {
+  license.terms = 'MitOrApache2 {
     holder = "Sören Nikolaus",
-    id = "MitOrApache2",
     year = "2026",
   },
   rust = {
