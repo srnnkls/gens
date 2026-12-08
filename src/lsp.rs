@@ -22,7 +22,7 @@ use lsp_types::{
 use serde::de::DeserializeOwned;
 
 use crate::Result;
-use crate::declaration::Declaration;
+use crate::declaration::{Declaration, Definition};
 use crate::explain::{self, Address};
 use crate::fetch::Pins;
 use crate::locate::{self, Step};
@@ -88,12 +88,12 @@ struct Project {
     published: BTreeSet<Url>,
 }
 
-/// A position in a file gens writes: the project, the file, and the unit there, which is none
-/// in a file written whole; with the bytes naming the unit.
+/// A position in a file gens writes: the project, the file, and the unit there, or the units
+/// inside the table or list there, none in a file written whole; with the bytes naming them.
 struct Located {
     root: PathBuf,
     file: ProjectFile,
-    unit: Option<UnitPath>,
+    units: Vec<UnitPath>,
     span: Option<Range<usize>>,
     text: String,
 }
@@ -194,15 +194,29 @@ impl Server<'_> {
         let Some(located) = self.locate(&params.text_document_position_params)? else {
             return Ok(None);
         };
-        let address = Address::new(located.file.clone(), located.unit.clone());
-        let Ok(explanation) = explain::explain(&located.root, address) else {
-            return Ok(None);
+        let units = located.units.iter().map(Some);
+        let units: Vec<Option<&UnitPath>> = if located.units.is_empty() {
+            vec![None]
+        } else {
+            units.collect()
         };
+        let explained: Vec<String> = units
+            .into_iter()
+            .filter_map(|unit| {
+                let address = Address::new(located.file.clone(), unit.cloned());
+                explain::explain(&located.root, address)
+                    .ok()
+                    .map(|explanation| explanation.to_string())
+            })
+            .collect();
+        if explained.is_empty() {
+            return Ok(None);
+        }
         let lines = Lines::new(&located.text);
         Ok(Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::PlainText,
-                value: explanation.to_string(),
+                value: explained.join("\n"),
             }),
             range: located.span.map(|span| lines.range(span, self.encoding)),
         }))
@@ -215,27 +229,42 @@ impl Server<'_> {
         let Some(located) = self.locate(&params.text_document_position_params)? else {
             return Ok(None);
         };
-        let defined = self
-            .evaluated(&located.root)?
-            .definition(&located.file, located.unit.as_ref())
-            .cloned();
-        let Some(defined) = defined else {
-            return Ok(None);
+        let declaration = self.evaluated(&located.root)?;
+        let mut defined: Vec<Definition> = if located.units.is_empty() {
+            declaration
+                .definition(&located.file, None)
+                .into_iter()
+                .cloned()
+                .collect()
+        } else {
+            located
+                .units
+                .iter()
+                .filter_map(|unit| declaration.definition(&located.file, Some(unit)))
+                .cloned()
+                .collect()
         };
-        let uri = Url::from_file_path(&defined.file)
-            .map_err(|()| format!("{}: not a file URL", defined.file.display()))?;
-        let text = match self.documents.get(&uri) {
-            Some(text) => text.clone(),
-            None => fs::read_to_string(&defined.file)?,
-        };
-        let range = Lines::new(&text).range(defined.span.clone(), self.encoding);
-        Ok(Some(GotoDefinitionResponse::Scalar(Location {
-            uri,
-            range,
-        })))
+        defined.dedup();
+        let mut locations = Vec::new();
+        for defined in defined {
+            let uri = Url::from_file_path(&defined.file)
+                .map_err(|()| format!("{}: not a file URL", defined.file.display()))?;
+            let text = match self.documents.get(&uri) {
+                Some(text) => text.clone(),
+                None => fs::read_to_string(&defined.file)?,
+            };
+            let range = Lines::new(&text).range(defined.span, self.encoding);
+            locations.push(Location { uri, range });
+        }
+        Ok(match locations.len() {
+            0 => None,
+            1 => locations.pop().map(GotoDefinitionResponse::Scalar),
+            _ => Some(GotoDefinitionResponse::Array(locations)),
+        })
     }
 
-    /// The unit gens wrote at a position, by the record of the last sync.
+    /// The unit gens wrote at a position, or the units inside the table or list there, by the
+    /// record of the last sync.
     fn locate(&self, at: &TextDocumentPositionParams) -> Result<Option<Located>> {
         let uri = &at.text_document.uri;
         let Some(path) = local(uri) else {
@@ -259,7 +288,7 @@ impl Server<'_> {
             return Ok(Some(Located {
                 root,
                 file,
-                unit: None,
+                units: Vec::new(),
                 span: None,
                 text,
             }));
@@ -281,16 +310,26 @@ impl Server<'_> {
             };
             units.push(unit);
         }
+        let span = |key: &locate::Key| Some(key.span.clone()).filter(|span| !span.is_empty());
         let found = units
-            .into_iter()
+            .iter()
             .zip(&keys)
             .rev()
             .find(|(unit, _)| written.lineage(unit).is_some());
-        Ok(found.map(|(unit, key)| Located {
+        let (units, span) = match (found, units.last().zip(keys.last())) {
+            (Some((unit, key)), _) => (vec![unit.clone()], span(key)),
+            (None, Some((container, key))) => {
+                let inside = written.origins.keys();
+                let inside = inside.filter(|unit| container.covers(unit)).cloned();
+                (inside.collect(), span(key))
+            }
+            (None, None) => return Ok(None),
+        };
+        Ok((!units.is_empty()).then_some(Located {
             root,
             file,
-            unit: Some(unit),
-            span: Some(key.span.clone()).filter(|span| !span.is_empty()),
+            units,
+            span,
             text,
         }))
     }
