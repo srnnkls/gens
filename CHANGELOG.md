@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.17](https://github.com/srnnkls/gens/compare/v0.1.16...v0.1.17) - 2026-12-09
+
+### Features
+
+- Add gens lsp: provenance on hover, definitions, errors in gens.ncl
+
+### Bug Fixes
+
+- Let gens lsp answer on a key holding units
+- Name the unit where an enum value fails in a data file
+
+### Testing
+
+- Keep scrut's git off the repo a hook runs in
+
+### Miscellaneous Tasks
+
+- Take serde 1.0.230 over the yanked 1.0.229
+- Take gens 0.1.16 and loqui's license terms
+
+
 ## [0.1.16](https://github.com/srnnkls/gens/compare/v0.1.15...v0.1.16) - 2026-12-07
 
 ### Features
