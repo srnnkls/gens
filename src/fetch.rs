@@ -175,6 +175,11 @@ impl Fetcher {
         data::write(&self.path, HEADER, &self.lock)
     }
 
+    /// The tag a registry was pinned at before this fetch.
+    pub(crate) fn tag(&self, key: &str) -> Option<&str> {
+        self.pinned(key)?.tag.as_deref()
+    }
+
     fn pinned(&self, key: &str) -> Option<&Pin> {
         self.written.as_ref()?.registries.get(key)
     }

@@ -15,7 +15,7 @@ use nickel_lang_core::pretty::ident_quoted;
 
 use crate::Result;
 use crate::data;
-use crate::fetch::{Fetcher, Moved, Pins, Source};
+use crate::fetch::{Fetcher, LOCK, Moved, Pins, Source};
 use crate::nickel::Nickel;
 use crate::sources::{self, MANIFEST, Registry, Revision};
 
@@ -141,6 +141,7 @@ pub(crate) fn resolve(
     overrides: &BTreeMap<String, PathBuf>,
     pins: Pins,
 ) -> Result<Graph> {
+    let locked = pins == Pins::Locked;
     let mut roots = declared.clone();
     roots.entry(CORE.to_owned()).or_insert_with(core);
     if let Some(name) = overrides.keys().find(|name| !roots.contains_key(*name)) {
@@ -164,6 +165,9 @@ pub(crate) fn resolve(
             .collect(),
         queue: VecDeque::new(),
     };
+    if !declared.contains_key(CORE) {
+        check_core_pin(resolver.fetcher.tag(CORE), locked)?;
+    }
     for (key, registry) in &roots {
         let located = match overrides.get(key) {
             Some(dir) => {
@@ -401,13 +405,10 @@ fn describe(revision: &Revision) -> String {
 
 /// Fails unless the running gens is at least the version a registry needs.
 fn check_version(key: &str, needed: &str) -> Result<()> {
-    let parse = |version: &str| -> Option<Vec<u64>> {
-        version.split('.').map(|part| part.parse().ok()).collect()
-    };
-    let wanted = parse(needed).ok_or_else(|| {
+    let wanted = numeric(needed).ok_or_else(|| {
         format!("registry {key}: `gens = \"{needed}\"` is not a version, as in \"0.1\"")
     })?;
-    let running = parse(VERSION).ok_or("gens has no numeric version")?;
+    let running = numeric(VERSION).ok_or("gens has no numeric version")?;
     if running < wanted {
         return Err(
             format!("registry {key} needs gens {needed} or newer; this is gens {VERSION}").into(),
@@ -416,9 +417,52 @@ fn check_version(key: &str, needed: &str) -> Result<()> {
     Ok(())
 }
 
+/// Refuses a lock pinning gens's core at a newer gens than this one, which a sync would move
+/// back, and, when the pins may not move, at an older one.
+fn check_core_pin(tag: Option<&str>, locked: bool) -> Result<()> {
+    let Some(pinned) = tag.map(|tag| tag.strip_prefix('v').unwrap_or(tag)) else {
+        return Ok(());
+    };
+    let (Some(wanted), Some(running)) = (numeric(pinned), numeric(VERSION)) else {
+        return Ok(());
+    };
+    if wanted > running {
+        return Err(format!(
+            "{LOCK} pins gens {pinned}, newer than this gens {VERSION}; install gens {pinned}"
+        )
+        .into());
+    }
+    if locked && wanted < running {
+        return Err(format!(
+            "{LOCK} pins gens {pinned}, older than this gens {VERSION}; a sync moves the pin"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn numeric(version: &str) -> Option<Vec<u64>> {
+    version.split('.').map(|part| part.parse().ok()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_core_pin_from_another_gens_is_refused() {
+        assert!(check_core_pin(None, true).is_ok());
+        assert!(check_core_pin(Some(&format!("v{VERSION}")), true).is_ok());
+        assert!(
+            check_core_pin(Some("v99.0.0"), false)
+                .is_err_and(|error| error.to_string().contains("install gens 99.0.0"))
+        );
+        assert!(check_core_pin(Some("v0.0.1"), false).is_ok());
+        assert!(
+            check_core_pin(Some("v0.0.1"), true)
+                .is_err_and(|error| error.to_string().contains("a sync moves the pin"))
+        );
+    }
 
     #[test]
     fn an_older_gens_is_refused() {
