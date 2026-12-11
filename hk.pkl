@@ -1,15 +1,14 @@
 amends "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
 import ".loqui/hk/gate.pkl"
-import ".loqui/hk/rust.pkl"
+import ".loqui/hk/languages.pkl"
 
 hooks = gate.standard(
-  new Mapping<String, Step> { ...rust.fast },
-  new Mapping<String, Step> {
-    ...rust.heavy
+  languages.fast,
+  (languages.heavy) {
     ["scrut"] {
       glob = List("src/**/*.rs", "core/**", "registry/**", "tests/scrut/**", "Cargo.lock")
       check = "mise run test:scrut"
     }
   },
-  new Mapping<String, Step> { ...rust.fixers }
+  languages.fixers
 )

@@ -1,0 +1,40 @@
+{
+  "fast": {
+    "rust-clippy": {
+      "check": "cargo clippy --workspace --all-targets -- -D warnings",
+      "glob": ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
+    },
+    "rust-dist": {
+      "check": "test ! -f dist-workspace.toml || dist generate --check",
+      "depends": "gens",
+      "fix": "test ! -f dist-workspace.toml || dist generate",
+      "glob": ["dist-workspace.toml", "**/Cargo.toml", ".github/workflows/release.yml", "mise.toml"]
+    },
+    "rust-fmt": {
+      "check": "cargo fmt --all --check",
+      "fix": "cargo fmt --all",
+      "glob": ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
+    }
+  },
+  "fixers": {
+    "rust-dist": {
+      "depends": "gens",
+      "fix": "test ! -f dist-workspace.toml || dist generate",
+      "glob": ["dist-workspace.toml", "**/Cargo.toml", ".github/workflows/release.yml", "mise.toml"]
+    },
+    "rust-fmt": {
+      "fix": "cargo fmt --all",
+      "glob": ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
+    }
+  },
+  "heavy": {
+    "rust-deny": {
+      "check": "cargo deny --all-features check",
+      "glob": ["**/Cargo.toml", "Cargo.lock", "deny.toml"]
+    },
+    "rust-test": {
+      "check": "mise run test:cargo",
+      "glob": ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
+    }
+  }
+}
