@@ -1,6 +1,0 @@
-import "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
-import "rust.pkl"
-
-fast: Mapping<String, Config.Step> = new { ...rust.fast }
-heavy: Mapping<String, Config.Step> = new { ...rust.heavy }
-fixers: Mapping<String, Config.Step> = new { ...rust.fixers }

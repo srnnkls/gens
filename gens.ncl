@@ -13,14 +13,18 @@ let loqui = import loqui in
     holder = "Sören Nikolaus",
     year = "2026",
   },
-  rust = {
+  cargo = {
     package = {
       repository = "https://github.com/srnnkls/gens",
     },
   },
+  hk.layers.gens.heavy.scrut = {
+    glob = ["src/**/*.rs", "core/**", "registry/**", "tests/scrut/**", "Cargo.lock"],
+    check = "mise run test:scrut",
+  },
 }
 & {
-  rust.deny = {
+  cargo-deny = {
     licenses.allow = [
       "Apache-2.0",
       "Apache-2.0 WITH LLVM-exception",
