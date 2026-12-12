@@ -340,7 +340,7 @@ impl Server<'_> {
         project
             .evaluated
             .get_or_insert_with(|| {
-                registry::outputs(root, &BTreeMap::new(), &Pins::Locked)
+                registry::outputs(root, &BTreeMap::new(), &Pins::Offline)
                     .and_then(|outputs| Ok(Declaration::combine(outputs)?))
                     .map_err(|error| error.to_string())
             })

@@ -18,7 +18,12 @@ pub(crate) enum Access {
     Denied,
 }
 
-pub(crate) fn serve(nickel: &mut Nickel, root: &Path, access: Access) -> Result<()> {
+/// Serves `gens.host`, and returns its virtual file's name and text.
+pub(crate) fn serve(
+    nickel: &mut Nickel,
+    root: &Path,
+    access: Access,
+) -> Result<(&'static str, String)> {
     let text = match access {
         Access::Denied => "let unread = std.fail_with \"gens.host is read by gens init only, \
                            through a value marked gens.Init\" in { git = unread, date = unread }"
@@ -33,8 +38,8 @@ pub(crate) fn serve(nickel: &mut Nickel, root: &Path, access: Access) -> Result<
             )
         }
     };
-    nickel.virtual_file(HOST, text);
-    Ok(())
+    nickel.virtual_file(HOST, text.clone());
+    Ok((HOST, text))
 }
 
 /// A git setting for the project as Nickel: its value, or a failure naming it.

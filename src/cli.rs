@@ -38,6 +38,13 @@ pub(crate) enum Command {
     /// Serves the language server over stdin and stdout: where a written value comes from on
     /// hover and where it is defined on go to definition, and gens's errors in `gens.ncl`.
     Lsp,
+    /// Prints, as JSON, how gens resolves the imports of the project `FILE` belongs to, for the
+    /// Nickel language server: the package map, the files virtual imports load, and the files
+    /// whose change makes both stale.
+    Nickel {
+        /// A file of the project.
+        file: PathBuf,
+    },
 }
 
 #[derive(Debug, Args)]

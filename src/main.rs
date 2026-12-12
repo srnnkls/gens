@@ -15,6 +15,7 @@ mod init;
 mod locate;
 mod lsp;
 mod nickel;
+mod nickel_project;
 mod registry;
 mod sources;
 mod state;
@@ -60,6 +61,13 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
             lsp::serve()?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Nickel { file } => {
+            println!(
+                "{}",
+                serde_json::to_string(&nickel_project::answer(&file)?)?
+            );
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Sync(SyncArgs {
             registries,
             check,
@@ -92,7 +100,7 @@ fn project(given: Option<PathBuf>, command: &Command) -> Result<PathBuf> {
         return Ok(root);
     }
     match command {
-        Command::Init(_) | Command::Lsp => Ok(here),
+        Command::Init(_) | Command::Lsp | Command::Nickel { .. } => Ok(here),
         _ => Err(format!(
             "no {} here or above, up to the repository's root; `gens init` writes one",
             registry::DECLARATION
