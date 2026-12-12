@@ -43,9 +43,9 @@ pub(crate) struct Graph {
     pub(crate) imports: BTreeMap<String, BTreeMap<String, String>>,
     /// The keys of the registries `gens.ncl` declares.
     pub(crate) declared: BTreeSet<String>,
-    /// The `main.ncl` of each registry whose manifest names its entries' directories, by the
-    /// registry's directory.
-    pub(crate) indexes: BTreeMap<PathBuf, String>,
+    /// The entries' directories of each registry whose manifest names them, by the registry's
+    /// directory; the registry's `main.ncl` is their [`index`].
+    pub(crate) indexes: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
 }
 
 impl Graph {
@@ -141,7 +141,7 @@ pub(crate) fn resolve(
     overrides: &BTreeMap<String, PathBuf>,
     pins: Pins,
 ) -> Result<Graph> {
-    let locked = pins == Pins::Locked;
+    let locked = matches!(pins, Pins::Locked | Pins::Offline);
     let mut roots = declared.clone();
     roots.entry(CORE.to_owned()).or_insert_with(core);
     if let Some(name) = overrides.keys().find(|name| !roots.contains_key(*name)) {
@@ -212,7 +212,7 @@ impl Resolver<'_> {
         if !manifest.packages.is_empty() {
             self.graph
                 .indexes
-                .insert(dir.clone(), index(&manifest.packages)?);
+                .insert(dir.clone(), manifest.packages.clone());
         } else if !dir.join(INDEX).is_file() {
             return Err(format!(
                 "registry {key}: {} has no {INDEX}, and its {MANIFEST} names no `packages`",
@@ -366,7 +366,7 @@ pub(crate) fn update(
 
 /// A path with `.` and `..` resolved lexically.
 /// A registry's `main.ncl`: a record importing each entry's.
-fn index(packages: &BTreeMap<String, PathBuf>) -> Result<String> {
+pub(crate) fn index(packages: &BTreeMap<String, PathBuf>) -> Result<String> {
     let entries: Vec<String> = packages
         .iter()
         .map(|(entry, dir)| {

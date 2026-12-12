@@ -33,8 +33,19 @@ struct Reads {
     patterns: BTreeSet<String>,
 }
 
+/// What gens served: the virtual files by name, and the project's files they hold.
+pub(crate) struct Served {
+    pub(crate) virtual_files: Vec<(&'static str, String)>,
+    /// The files read by path, present or not, and the files the patterns matched.
+    pub(crate) files: BTreeSet<String>,
+}
+
 /// Serves `gens.files` and `gens.glob` with what the Nickel files at `sources` read.
-pub(crate) fn serve(nickel: &mut Nickel, root: &Path, sources: &[impl AsRef<Path>]) -> Result<()> {
+pub(crate) fn serve(
+    nickel: &mut Nickel,
+    root: &Path,
+    sources: &[impl AsRef<Path>],
+) -> Result<Served> {
     let mut reads = Reads::default();
     for source in sources {
         nickel.parse(source.as_ref(), |ast| {
@@ -43,19 +54,30 @@ pub(crate) fn serve(nickel: &mut Nickel, root: &Path, sources: &[impl AsRef<Path
         })?;
     }
     let mut files = BTreeMap::new();
-    for name in reads.files {
-        if !inside(Path::new(&name)) {
+    for name in &reads.files {
+        if !inside(Path::new(name)) {
             return Err(
                 format!("`files.\"{name}\"`: gens reads files inside the project only").into(),
             );
         }
-        if let Some(text) = text(&root.join(&name))? {
-            files.insert(name, text);
+        if let Some(text) = text(&root.join(name))? {
+            files.insert(name.clone(), text);
         }
     }
-    nickel.virtual_file(FILES.1, data::print(&files)?);
-    nickel.virtual_file(GLOB.1, data::print(&globbed(root, &reads.patterns)?)?);
-    Ok(())
+    let globbed = globbed(root, &reads.patterns)?;
+    let virtual_files = vec![
+        (FILES.1, data::print(&files)?),
+        (GLOB.1, data::print(&globbed)?),
+    ];
+    for (name, text) in &virtual_files {
+        nickel.virtual_file(name, text.clone());
+    }
+    let mut read = reads.files;
+    read.extend(globbed.into_values().flat_map(BTreeMap::into_keys));
+    Ok(Served {
+        virtual_files,
+        files: read,
+    })
 }
 
 /// A file's text; nothing for a file that is absent or not text.

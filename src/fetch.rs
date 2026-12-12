@@ -29,6 +29,9 @@ pub(crate) enum Pins {
     Keep,
     /// Keeps every pin; a registry without a matching pin is an error.
     Locked,
+    /// Keeps every pin and reads only the store: a registry without a matching pin, or whose
+    /// commit the store lacks, is an error. A language server reads this way.
+    Offline,
     /// Moves the named registries' pins to their revisions' current commits, or every pin.
     Refresh(Option<BTreeSet<String>>),
 }
@@ -128,7 +131,7 @@ impl Fetcher {
                             .is_some_and(|rest| rest.starts_with('/'))
                 })
             }),
-            Pins::Keep | Pins::Locked => false,
+            Pins::Keep | Pins::Locked | Pins::Offline => false,
         };
         let store = match &mut self.store {
             Some(store) => store,
@@ -136,13 +139,20 @@ impl Fetcher {
         };
         let commit = match pinned {
             Some(pin) if !refresh => pin.commit,
-            None if self.pins == Pins::Locked => {
+            None if matches!(self.pins, Pins::Locked | Pins::Offline) => {
                 return Err(
                     format!("registry {key} is not pinned in {LOCK}; a sync pins it").into(),
                 );
             }
             _ => store.resolve(key, source.url, source.revision)?,
         };
+        if self.pins == Pins::Offline && !store.holds(&commit) {
+            return Err(format!(
+                "registry {key}: {} is not fetched yet; a sync fetches it",
+                short(&commit)
+            )
+            .into());
+        }
         let dir = store.checkout(key, source.url, &commit)?;
         self.lock
             .registries
@@ -168,7 +178,8 @@ impl Fetcher {
 
     /// Writes the pins, unless locked; a project without git registries gets no lock.
     pub(crate) fn finish(self) -> Result<()> {
-        if self.pins == Pins::Locked || (self.written.is_none() && self.lock.registries.is_empty())
+        if matches!(self.pins, Pins::Locked | Pins::Offline)
+            || (self.written.is_none() && self.lock.registries.is_empty())
         {
             return Ok(());
         }
@@ -210,14 +221,24 @@ struct Store {
     git: GitBackend,
 }
 
+/// gens's directory in the user's cache.
+pub(crate) fn cache() -> Result<PathBuf> {
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(dirs::cache_dir)
+        .ok_or("no cache directory")?;
+    Ok(cache.join("gens"))
+}
+
+/// The directory of the store's checkouts.
+pub(crate) fn store() -> Result<PathBuf> {
+    Ok(cache()?.join("sources"))
+}
+
 impl Store {
     fn open() -> Result<Self> {
-        let cache = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(dirs::cache_dir)
-            .ok_or("no cache directory")?;
-        let dir = cache.join("gens").join("sources");
+        let dir = store()?;
         fs::create_dir_all(&dir)?;
         let mirrors = phora::paths::cache_root()?.join("git");
         fs::create_dir_all(&mirrors)?;
@@ -245,6 +266,10 @@ impl Store {
                 Err(format!("registry {name}: {url} is not a git repository").into())
             }
         }
+    }
+
+    fn holds(&self, commit: &str) -> bool {
+        self.dir.join(commit).is_dir()
     }
 
     /// A commit's directory, exported from the mirror unless the store holds it already. An

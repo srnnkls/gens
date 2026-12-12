@@ -91,6 +91,43 @@ pub(crate) fn outputs(
         .collect())
 }
 
+/// A Nickel context resolving the project's imports as gens does, with what it was given: the
+/// registries, their indexes, and the virtual files serving the project's files and the host.
+pub(crate) struct Imports {
+    pub(crate) nickel: Nickel,
+    pub(crate) graph: graph::Graph,
+    pub(crate) served: files::Served,
+    pub(crate) host: (&'static str, String),
+}
+
+/// Sets up the imports of the project's `gens.ncl`.
+pub(crate) fn imports(
+    root: &Path,
+    overrides: &BTreeMap<String, PathBuf>,
+    pins: &Pins,
+    access: Access,
+) -> Result<Imports> {
+    let graph = graph::resolve(root, &registries(root)?, overrides, pins.clone())?;
+    let mut nickel = Nickel::new([]);
+    let (top_level, imports) = graph.package_map();
+    nickel.packages(top_level, imports);
+    for (dir, entries) in &graph.indexes {
+        nickel.source(&dir.join(graph::INDEX), graph::index(entries)?);
+    }
+    let mut sources = vec![root.join(DECLARATION)];
+    for dir in graph.dirs.values() {
+        sources.extend(defaults::sources(dir)?);
+    }
+    let served = files::serve(&mut nickel, root, &sources)?;
+    let host = host::serve(&mut nickel, root, access)?;
+    Ok(Imports {
+        nickel,
+        graph,
+        served,
+        host,
+    })
+}
+
 /// The project's `gens.ncl`, unevaluated, with the registries it uses.
 fn load(
     root: &Path,
@@ -98,19 +135,9 @@ fn load(
     pins: &Pins,
     access: Access,
 ) -> Result<(Nickel, graph::Graph, NickelValue)> {
-    let graph = graph::resolve(root, &registries(root)?, overrides, pins.clone())?;
-    let mut nickel = Nickel::new([]);
-    let (top_level, imports) = graph.package_map();
-    nickel.packages(top_level, imports);
-    for (dir, index) in &graph.indexes {
-        nickel.source(&dir.join(graph::INDEX), index.clone());
-    }
-    let mut sources = vec![root.join(DECLARATION)];
-    for dir in graph.dirs.values() {
-        sources.extend(defaults::sources(dir)?);
-    }
-    files::serve(&mut nickel, root, &sources)?;
-    host::serve(&mut nickel, root, access)?;
+    let Imports {
+        mut nickel, graph, ..
+    } = imports(root, overrides, pins, access)?;
     for (key, dir) in &graph.dirs {
         if graph.declared.contains(key) {
             defaults::keep_marks(&mut nickel, key, dir)?;
