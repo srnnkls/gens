@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
@@ -26,6 +27,7 @@ use crate::declaration::{Declaration, Definition};
 use crate::explain::{self, Address};
 use crate::fetch::Pins;
 use crate::locate::{self, Step};
+use crate::nickel::Reported;
 use crate::registry;
 use crate::state;
 use crate::unit::{ProjectFile, UnitPath};
@@ -64,6 +66,8 @@ pub(crate) fn serve() -> Result<()> {
         encoding,
         documents: HashMap::new(),
         projects: HashMap::new(),
+        drafts: HashMap::new(),
+        due: None,
     }
     .run()?;
     drop(connection);
@@ -77,15 +81,29 @@ struct Server<'c> {
     /// The text of each open document, as the editor holds it.
     documents: HashMap<Url, String>,
     projects: HashMap<PathBuf, Project>,
+    /// The unsaved text of each project's `gens.ncl` an editor changed, by project root.
+    drafts: HashMap<PathBuf, String>,
+    /// When to evaluate the drafts: a pause after the last change.
+    due: Option<Instant>,
 }
+
+/// How long the editor stays quiet before the drafts are evaluated.
+const PAUSE: Duration = Duration::from_millis(400);
 
 /// What the server keeps per project root.
 #[derive(Default)]
 struct Project {
-    /// The project evaluated, or why it does not evaluate; none until asked or after a save.
-    evaluated: Option<std::result::Result<Declaration, String>>,
+    /// The project evaluated, or why it does not evaluate; none until asked or after a change.
+    evaluated: Option<std::result::Result<Declaration, Failure>>,
     /// The documents diagnostics were last published for.
     published: BTreeSet<Url>,
+}
+
+/// Why a project does not evaluate. A static failure is one Nickel's language server reports.
+#[derive(Clone)]
+struct Failure {
+    message: String,
+    static_: bool,
 }
 
 /// A position in a file gens writes: the project, the file, and the unit there, or the units
@@ -100,7 +118,28 @@ struct Located {
 
 impl Server<'_> {
     fn run(&mut self) -> Result<()> {
-        for message in &self.connection.receiver {
+        loop {
+            let message = match self.due {
+                Some(due) => {
+                    let wait = due.saturating_duration_since(Instant::now());
+                    match self.connection.receiver.recv_timeout(wait) {
+                        Ok(message) => message,
+                        Err(error) if error.is_timeout() => {
+                            self.due = None;
+                            let roots: Vec<PathBuf> = self.drafts.keys().cloned().collect();
+                            for root in roots {
+                                self.diagnose(&root)?;
+                            }
+                            continue;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                None => match self.connection.receiver.recv() {
+                    Ok(message) => message,
+                    Err(_) => break,
+                },
+            };
             match message {
                 Message::Request(request) => {
                     if self.connection.handle_shutdown(&request)? {
@@ -151,8 +190,14 @@ impl Server<'_> {
             }
             DidChangeTextDocument::METHOD => {
                 let params: lsp_types::DidChangeTextDocumentParams = notify(notification)?;
+                let uri = params.text_document.uri;
                 if let Some(change) = params.content_changes.into_iter().last() {
-                    self.documents.insert(params.text_document.uri, change.text);
+                    if let Some(root) = declaration_root(&uri) {
+                        self.drafts.insert(root.clone(), change.text.clone());
+                        self.projects.entry(root).or_default().evaluated = None;
+                        self.due = Some(Instant::now() + PAUSE);
+                    }
+                    self.documents.insert(uri, change.text);
                 }
             }
             DidSaveTextDocument::METHOD => {
@@ -170,6 +215,9 @@ impl Server<'_> {
                     if let Some(project) = self.projects.get_mut(root) {
                         project.evaluated = None;
                     }
+                }
+                if let Some(root) = declaration_root(&params.text_document.uri) {
+                    self.drafts.remove(&root);
                 }
                 let open: Vec<PathBuf> = self
                     .documents
@@ -192,7 +240,7 @@ impl Server<'_> {
 
     fn hover(&mut self, params: &HoverParams) -> Result<Option<Hover>> {
         let Some(located) = self.locate(&params.text_document_position_params)? else {
-            return Ok(None);
+            return self.written(&params.text_document_position_params);
         };
         let units = located.units.iter().map(Some);
         let units: Vec<Option<&UnitPath>> = if located.units.is_empty() {
@@ -219,6 +267,53 @@ impl Server<'_> {
                 value: explained.join("\n"),
             }),
             range: located.span.map(|span| lines.range(span, self.encoding)),
+        }))
+    }
+
+    /// What gens writes from the value defined at a position in a Nickel file, as the hover
+    /// there: each unit, or file written whole, with where it stands.
+    fn written(&mut self, position: &TextDocumentPositionParams) -> Result<Option<Hover>> {
+        let uri = &position.text_document.uri;
+        let Some(path) = local(uri).filter(|path| path.extension() == Some("ncl".as_ref())) else {
+            return Ok(None);
+        };
+        let text = match self.documents.get(uri) {
+            Some(text) => text.clone(),
+            None => fs::read_to_string(&path)?,
+        };
+        let lines = Lines::new(&text);
+        let Some(offset) = lines.offset(position.position, self.encoding) else {
+            return Ok(None);
+        };
+        let line_start = text[..offset].rfind('\n').map_or(0, |at| at + 1);
+        let line_end = text[offset..]
+            .find('\n')
+            .map_or(text.len(), |at| offset + at);
+        let mut roots: Vec<PathBuf> = self.projects.keys().cloned().collect();
+        roots.extend(declaration_root(uri));
+        roots.sort();
+        roots.dedup();
+        let mut explained = Vec::new();
+        for root in roots {
+            let Ok(declaration) = self.evaluated(&root) else {
+                continue;
+            };
+            let defined = declaration.defined_at(&path, offset, line_start..line_end);
+            for (file, unit) in defined {
+                if let Ok(explanation) = explain::explain(&root, Address::new(file, unit)) {
+                    explained.push(explanation.to_string());
+                }
+            }
+        }
+        if explained.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::PlainText,
+                value: explained.join("\n"),
+            }),
+            range: None,
         }))
     }
 
@@ -334,24 +429,38 @@ impl Server<'_> {
         }))
     }
 
-    /// The project evaluated as a check evaluates it, once until a save.
+    /// The project evaluated as a check evaluates it, with its `gens.ncl` as the editor holds
+    /// it; once until a change.
     fn evaluated(&mut self, root: &Path) -> std::result::Result<&Declaration, String> {
+        let draft = self.drafts.get(root).map(String::as_str);
         let project = self.projects.entry(root.to_owned()).or_default();
         project
             .evaluated
             .get_or_insert_with(|| {
-                registry::outputs(root, &BTreeMap::new(), &Pins::Offline)
+                registry::outputs_of(root, &BTreeMap::new(), &Pins::Offline, draft)
                     .and_then(|outputs| Ok(Declaration::combine(outputs)?))
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| Failure {
+                        static_: error
+                            .downcast_ref::<Reported>()
+                            .is_some_and(|reported| reported.static_),
+                        message: error.to_string(),
+                    })
             })
             .as_ref()
-            .map_err(Clone::clone)
+            .map_err(|failure| failure.message.clone())
     }
 
     /// Publishes the error evaluating a project at each place it points at, and atop its
     /// `gens.ncl` when it points at no place there; clears what was published before.
     fn diagnose(&mut self, root: &Path) -> Result<()> {
-        let error = self.evaluated(root).err();
+        let _ = self.evaluated(root);
+        let error = self
+            .projects
+            .get(root)
+            .and_then(|project| project.evaluated.as_ref())
+            .and_then(|evaluated| evaluated.as_ref().err())
+            .filter(|failure| !failure.static_)
+            .map(|failure| failure.message.clone());
         let declaration = root.join(registry::DECLARATION);
         let mut diagnostics: BTreeMap<Url, Vec<Diagnostic>> = BTreeMap::new();
         if let Some(error) = error {

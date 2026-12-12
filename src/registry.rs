@@ -41,7 +41,17 @@ pub(crate) fn outputs(
     overrides: &BTreeMap<String, PathBuf>,
     pins: &Pins,
 ) -> Result<Vec<OutputDeclaration>> {
-    let (mut nickel, graph, declaration) = load(root, overrides, pins, Access::Denied)?;
+    outputs_of(root, overrides, pins, None)
+}
+
+/// [`outputs`], with `draft` standing in for the text of `gens.ncl`, as an editor holds it.
+pub(crate) fn outputs_of(
+    root: &Path,
+    overrides: &BTreeMap<String, PathBuf>,
+    pins: &Pins,
+    draft: Option<&str>,
+) -> Result<Vec<OutputDeclaration>> {
+    let (mut nickel, graph, declaration) = load(root, overrides, pins, Access::Denied, draft)?;
     let unset = unset(&mut nickel, declaration.clone())?;
     if !unset.is_empty() {
         let lines: Vec<String> = unset.iter().map(Unset::to_string).collect();
@@ -100,15 +110,19 @@ pub(crate) struct Imports {
     pub(crate) host: (&'static str, String),
 }
 
-/// Sets up the imports of the project's `gens.ncl`.
+/// Sets up the imports of the project's `gens.ncl`, or of `draft` standing in for its text.
 pub(crate) fn imports(
     root: &Path,
     overrides: &BTreeMap<String, PathBuf>,
     pins: &Pins,
     access: Access,
+    draft: Option<&str>,
 ) -> Result<Imports> {
     let graph = graph::resolve(root, &registries(root)?, overrides, pins.clone())?;
     let mut nickel = Nickel::new([]);
+    if let Some(text) = draft {
+        nickel.source(&root.join(DECLARATION), text.to_owned());
+    }
     let (top_level, imports) = graph.package_map();
     nickel.packages(top_level, imports);
     for (dir, entries) in &graph.indexes {
@@ -134,10 +148,11 @@ fn load(
     overrides: &BTreeMap<String, PathBuf>,
     pins: &Pins,
     access: Access,
+    draft: Option<&str>,
 ) -> Result<(Nickel, graph::Graph, NickelValue)> {
     let Imports {
         mut nickel, graph, ..
-    } = imports(root, overrides, pins, access)?;
+    } = imports(root, overrides, pins, access, draft)?;
     for (key, dir) in &graph.dirs {
         if graph.declared.contains(key) {
             defaults::keep_marks(&mut nickel, key, dir)?;
@@ -181,7 +196,8 @@ impl std::fmt::Display for Unset {
 /// What `gens init` fills: each value marked `gens.Init` that `gens.ncl` leaves out, evaluated
 /// with the host.
 pub(crate) fn captured(root: &Path) -> Result<Vec<(Unset, Term)>> {
-    let (mut nickel, _, declaration) = load(root, &BTreeMap::new(), &Pins::Keep, Access::Init)?;
+    let (mut nickel, _, declaration) =
+        load(root, &BTreeMap::new(), &Pins::Keep, Access::Init, None)?;
     unset(&mut nickel, declaration)?
         .into_iter()
         .filter_map(|unset| {

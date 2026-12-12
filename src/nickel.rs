@@ -27,6 +27,22 @@ use crate::declaration::Definition;
 /// The file `import <package>` loads.
 const PACKAGE_INDEX: &str = "main.ncl";
 
+/// A Nickel error rendered with the sources it points into. A static one, raised parsing,
+/// typechecking or importing, is also what Nickel's language server reports.
+#[derive(Debug)]
+pub(crate) struct Reported {
+    pub(crate) text: String,
+    pub(crate) static_: bool,
+}
+
+impl std::fmt::Display for Reported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for Reported {}
+
 pub(crate) struct Nickel {
     context: VmContext<CacheHub, CacheImpl>,
 }
@@ -243,6 +259,12 @@ impl Nickel {
     /// Renders an error with the sources it points into, without the leading `error: ` gens
     /// prints before every error.
     fn report(&self, error: NickelError) -> Box<dyn std::error::Error> {
+        let static_ = matches!(
+            error,
+            NickelError::ParseErrors(_)
+                | NickelError::TypecheckError(_)
+                | NickelError::ImportError(_)
+        );
         let mut files = self.context.import_resolver.sources.files().clone();
         let diagnostics = error.into_diagnostics(&mut files);
         let mut text = NoColor::new(Vec::new());
@@ -255,9 +277,10 @@ impl Nickel {
             }
         }
         let text = String::from_utf8_lossy(&text.into_inner()).into_owned();
-        text.strip_prefix("error: ")
-            .map_or_else(|| text.clone(), str::to_owned)
-            .into()
+        let text = text
+            .strip_prefix("error: ")
+            .map_or_else(|| text.clone(), str::to_owned);
+        Box::new(Reported { text, static_ })
     }
 }
 

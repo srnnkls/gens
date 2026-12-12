@@ -208,12 +208,13 @@ the naming rules packages follow.
 
 `gens lsp` is a language server over stdin and stdout. In a file gens writes, hover names where
 a value comes from, as `gens explain` does, and go to definition opens where the value that won
-is written: the package's data or Nickel, or the override in `gens.ncl`. Errors evaluating the
-project show in `gens.ncl` and in each file they point at.
+is written: the package's data or Nickel, or the override in `gens.ncl`. In a Nickel file of the
+project or of a registry, hover names what gens writes from the value there. Errors evaluating
+the project show in `gens.ncl` and in each file they point at, as you type.
 
-Hover reads `.gens/state.ncl` as the last sync left it. Definitions and errors evaluate the
-project as `gens sync --check` does, once until a file is saved, so every git registry needs a
-pin; the server never writes `gens.lock`.
+Hover in a written file reads `.gens/state.ncl` as the last sync left it. Everything else
+evaluates the project as `gens sync --check` does, from the store alone: every git registry needs
+a pin and a fetched checkout, and the server never writes `gens.lock` or fetches.
 
 The server runs beside each format's own, in the files below a directory holding
 `.gens/state.ncl`. In Emacs, as an lsp-mode add-on, which joins the buffers lsp-mode runs in:
@@ -227,6 +228,25 @@ The server runs beside each format's own, in the files below a directory holding
   :add-on? t
   :server-id 'gens))
 ```
+
+### Nickel's language server
+
+nls, Nickel's language server, serves completion, types, definitions and parse and type errors in
+`gens.ncl` and the registry files it reaches, once it knows how gens resolves their imports. An
+`Nls-project.ncl` at the project root tells it:
+
+```nickel
+{ command = ["gens", "nickel"] }
+```
+
+nls then runs `gens nickel FILE` for a file under no project it knows. gens prints, as JSON, the
+package map it evaluates with, the files `import "nickelfs://gens/…"` loads, and the files whose
+change makes both stale, which nls watches. What gens generates is written to disk first, so a
+definition into it opens a file: a registry's index into its checkout in the store, the project's
+files and host facts into the project's directory in gens's cache. A file in the store belongs to
+the project whose imports reached it. nls's own evaluation stays off in the project, since gens
+lsp reports evaluation errors. This needs nls from `srnnkls/nickel`, which reads
+`Nls-project.ncl`.
 
 ## Development
 
