@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use meros::{Declared, Policy};
 
@@ -261,6 +261,45 @@ impl Declaration {
             .or_else(|| units.get(&unit.declared()))?
             .defined
             .as_ref()
+    }
+
+    /// The units, and files written whole, whose value is defined at `offset` in `file`; or, when
+    /// no definition holds the offset, those defined on its line.
+    pub(crate) fn defined_at(
+        &self,
+        file: &Path,
+        offset: usize,
+        line: Range<usize>,
+    ) -> Vec<(ProjectFile, Option<UnitPath>)> {
+        let found = |at: &dyn Fn(&Range<usize>) -> bool| -> Vec<(ProjectFile, Option<UnitPath>)> {
+            let holds = |defined: &Option<Definition>| {
+                defined
+                    .as_ref()
+                    .is_some_and(|defined| defined.file == file && at(&defined.span))
+            };
+            self.0
+                .iter()
+                .flat_map(|(written, claimed)| {
+                    let whole = claimed
+                        .text
+                        .as_ref()
+                        .filter(|(text, _)| holds(&text.defined))
+                        .map(|_| (written.clone(), None));
+                    let units = claimed
+                        .units
+                        .iter()
+                        .filter(|(_, claim)| holds(&claim.defined))
+                        .map(|(unit, _)| (written.clone(), Some(unit.clone())));
+                    whole.into_iter().chain(units)
+                })
+                .collect()
+        };
+        let exact = found(&|span| span.contains(&offset));
+        if exact.is_empty() {
+            found(&|span| line.contains(&span.start))
+        } else {
+            exact
+        }
     }
 
     /// Where a unit, or the list it is an element of, comes from.

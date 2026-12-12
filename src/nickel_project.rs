@@ -64,7 +64,13 @@ pub(crate) fn answer(file: &Path) -> Result<Answer> {
     let Some(root) = file.parent().and_then(crate::root_of) else {
         return Ok(Answer::NotHandled("NotHandled"));
     };
-    let imports = registry::imports(&root, &BTreeMap::new(), &Pins::Offline, Access::Denied)?;
+    let imports = registry::imports(
+        &root,
+        &BTreeMap::new(),
+        &Pins::Offline,
+        Access::Denied,
+        None,
+    )?;
     let generated = fetch::cache()?.join("projects").join(directory_name(&root));
     let (mut top_level, mut packages) = imports.graph.package_map();
     for (dir, entries) in &imports.graph.indexes {
