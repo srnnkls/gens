@@ -3,9 +3,9 @@
   registries = {
     gens = {
       git = "https://github.com/srnnkls/gens",
-      tag = "v0.1.18",
+      tag = "v0.1.19",
       dir = "core",
-      commit = "973749015dbb42f73b6f3e484a8a22d35740d35f",
+      commit = "929916ab1c6ae76c400abe11cd47726c7ad10831",
     },
     loqui = {
       git = "https://github.com/srnnkls/loqui.git",
