@@ -210,7 +210,10 @@ the naming rules packages follow.
 a value comes from, as `gens explain` does, and go to definition opens where the value that won
 is written: the package's data or Nickel, or the override in `gens.ncl`. In a Nickel file of the
 project or of a registry, hover names what gens writes from the value there. Errors evaluating
-the project show in `gens.ncl` and in each file they point at, as you type.
+the project show as you type, with the open Nickel files read as the editor holds them: in each
+file they point at, and atop `gens.ncl` when none of those is `gens.ncl` or open. A layout refusal
+shows at the value refused. The parse and type errors of `gens.ncl` and of open files are nls's to
+report; gens's diagnostics carry the source `gens`, nls's the source `nickel`.
 
 Hover in a written file reads `.gens/state.ncl` as the last sync left it. Everything else
 evaluates the project as `gens sync --check` does, from the store alone: every git registry needs
@@ -243,8 +246,9 @@ written to disk first, so a definition into it opens a file: a registry's index 
 the store; the `files`, `glob` and `host` packages the core library imports into the project's
 directory in gens's cache. A project gens cannot resolve yet, as one whose registries are not
 fetched, answers without packages until a sync. A file in the store belongs to the project whose
-imports reached it. nls's own evaluation stays off in the project, since gens lsp reports
-evaluation errors. This needs nls from `srnnkls/nickel`, which runs package drivers.
+imports reached it. nls's own evaluation stays off in the project: gens evaluates `gens.ncl`
+otherwise than a plain Nickel evaluation does, and gens lsp reports its errors. This needs nls from
+`srnnkls/nickel`, which runs package drivers.
 
 ## Development
 

@@ -20,7 +20,7 @@ use crate::fetch::{self, Fetcher, LOCK, Pins};
 use crate::graph::{self, INDEX};
 use crate::host::Access;
 use crate::registry::{self, DECLARATION};
-use crate::sources::MANIFEST;
+use crate::sources::{MANIFEST, Registry};
 
 /// What gens answers for a file: its project's resolution, or `"NotHandled"`, which leaves the
 /// file to the language server.
@@ -84,6 +84,7 @@ pub(crate) fn answer(file: &Path) -> Result<Answer> {
                     .into_values()
                     .map(|commit| store.join(commit)),
             );
+            watch.extend(path_registries(&root));
             Packages::default()
         }
     };
@@ -96,10 +97,33 @@ pub(crate) fn answer(file: &Path) -> Result<Answer> {
     }))
 }
 
+/// The directories of the path registries `gens.ncl` declares, as far as it parses.
+fn path_registries(root: &Path) -> Vec<PathBuf> {
+    let Ok(registries) = registry::registries(root) else {
+        return Vec::new();
+    };
+    registries
+        .into_values()
+        .filter_map(|registry| match registry {
+            Registry::Path(dir) => {
+                let dir = root.join(dir);
+                Some(fs::canonicalize(&dir).unwrap_or(dir))
+            }
+            Registry::Git { .. } => None,
+        })
+        .collect()
+}
+
 /// The package map of the project at `root`, with what gens generates for it written, and the
 /// files besides `gens.ncl`, `gens.lock` and gens itself whose change makes it stale.
 fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
-    let imports = registry::imports(root, &BTreeMap::new(), &Pins::Offline, Access::Denied, None)?;
+    let imports = registry::imports(
+        root,
+        &BTreeMap::new(),
+        &Pins::Offline,
+        Access::Denied,
+        &registry::Drafts::new(),
+    )?;
     let project = registry::project_dir(root)?;
     let (mut top_level, mut packages) = (imports.top_level, imports.packages);
     for (dir, entries) in &imports.graph.indexes {

@@ -216,7 +216,7 @@ fn adopt(root: &Path, targets: &mut [Target], declaration: &Declaration) -> Resu
 
 /// The units a layout refuses to write now, and why: a crowded refusal holds while the table
 /// holding the unit holds a value gens did not write.
-fn refused<'a>(
+pub(crate) fn refused<'a>(
     root: &Path,
     declaration: &'a Declaration,
     state: &State,

@@ -146,6 +146,24 @@ true
 $ mv gens.keep "$project/gens.ncl"
 ```
 
+A registry file that does not parse, though nothing imports it, fails the resolution too; the
+path registries `gens.ncl` declares are watched, so fixing the file asks again:
+
+```scrut
+$ cp -R "$registry/loqui" loqui-path && cp "$project/gens.ncl" gens.keep && printf '& { registries.extra.path = "%s" }\n' "$(pwd -P)/loqui-path" >> "$project/gens.ncl" && gens -C "$project" sync > /dev/null && echo synced
+synced
+```
+
+```scrut
+$ echo '{ x =' > loqui-path/packages/rust/scratch.ncl && gens resolve "$project/gens.ncl" 2> error.txt > broken.json; grep -c 'unexpected end of file' error.txt; jq -r --arg dir "$(pwd -P)/loqui-path" '.watch | index($dir) != null' broken.json
+1
+true
+```
+
+```scrut
+$ mv gens.keep "$project/gens.ncl"
+```
+
 `files`, `glob` and `host` name the packages gens writes, so no registry takes those names:
 
 ```scrut
