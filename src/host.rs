@@ -7,9 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::Result;
 use crate::data;
-use crate::nickel::Nickel;
 
-const HOST: &str = "nickelfs://gens/host.ncl";
+/// The package serving `gens.host`.
+pub(crate) const HOST: &str = "host";
 
 /// Whether an evaluation may read the host: only `gens init`'s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,12 +18,8 @@ pub(crate) enum Access {
     Denied,
 }
 
-/// Serves `gens.host`, and returns its virtual file's name and text.
-pub(crate) fn serve(
-    nickel: &mut Nickel,
-    root: &Path,
-    access: Access,
-) -> Result<(&'static str, String)> {
+/// The text of `gens.host`.
+pub(crate) fn serve(root: &Path, access: Access) -> Result<String> {
     let text = match access {
         Access::Denied => "let unread = std.fail_with \"gens.host is read by gens init only, \
                            through a value marked gens.Init\" in { git = unread, date = unread }"
@@ -38,8 +34,7 @@ pub(crate) fn serve(
             )
         }
     };
-    nickel.virtual_file(HOST, text.clone());
-    Ok((HOST, text))
+    Ok(text)
 }
 
 /// A git setting for the project as Nickel: its value, or a failure naming it.

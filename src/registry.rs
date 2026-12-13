@@ -102,12 +102,25 @@ pub(crate) fn outputs_of(
 }
 
 /// A Nickel context resolving the project's imports as gens does, with what it was given: the
-/// registries, their indexes, and the virtual files serving the project's files and the host.
+/// registries and their indexes, the package map, and the packages serving the project's files
+/// and the host.
 pub(crate) struct Imports {
     pub(crate) nickel: Nickel,
     pub(crate) graph: graph::Graph,
-    pub(crate) served: files::Served,
-    pub(crate) host: (&'static str, String),
+    /// The directory each name finds from the files gens loads.
+    pub(crate) top_level: BTreeMap<String, PathBuf>,
+    /// The directory each name finds from a package's files, by the package's directory.
+    pub(crate) packages: BTreeMap<(PathBuf, String), PathBuf>,
+    pub(crate) generated: Vec<Generated>,
+    /// The project's files the generated packages hold.
+    pub(crate) read: BTreeSet<String>,
+}
+
+/// A package gens writes for the project: `files`, `glob` or `host`, imported by the core.
+pub(crate) struct Generated {
+    pub(crate) name: &'static str,
+    pub(crate) dir: PathBuf,
+    pub(crate) text: String,
 }
 
 /// Sets up the imports of the project's `gens.ncl`, or of `draft` standing in for its text.
@@ -123,8 +136,6 @@ pub(crate) fn imports(
     if let Some(text) = draft {
         nickel.source(&root.join(DECLARATION), text.to_owned());
     }
-    let (top_level, imports) = graph.package_map();
-    nickel.packages(top_level, imports);
     for (dir, entries) in &graph.indexes {
         nickel.source(&dir.join(graph::INDEX), graph::index(entries)?);
     }
@@ -133,13 +144,40 @@ pub(crate) fn imports(
         sources.extend(defaults::sources(dir)?);
     }
     let served = files::serve(&mut nickel, root, &sources)?;
-    let host = host::serve(&mut nickel, root, access)?;
+    let host = host::serve(root, access)?;
+    let dir = project_dir(root)?;
+    let generated: Vec<Generated> = served
+        .packages
+        .into_iter()
+        .chain([(host::HOST, host)])
+        .map(|(name, text)| Generated {
+            name,
+            dir: dir.join(name),
+            text,
+        })
+        .collect();
+    let (mut top_level, mut packages) = graph.package_map();
+    let core = graph.dirs[CORE].clone();
+    for package in &generated {
+        nickel.source(&package.dir.join(graph::INDEX), package.text.clone());
+        top_level.insert(package.name.to_owned(), package.dir.clone());
+        packages.insert((core.clone(), package.name.to_owned()), package.dir.clone());
+    }
+    nickel.packages(top_level.clone(), packages.clone());
     Ok(Imports {
         nickel,
         graph,
-        served,
-        host,
+        top_level,
+        packages,
+        generated,
+        read: served.files,
     })
+}
+
+/// The project's directory in gens's cache, which holds what gens writes for it.
+pub(crate) fn project_dir(root: &Path) -> Result<PathBuf> {
+    let digest = crate::text::hash(root.as_os_str().as_encoded_bytes());
+    Ok(crate::fetch::cache()?.join("projects").join(&digest[..16]))
 }
 
 /// The project's `gens.ncl`, unevaluated, with the registries it uses.

@@ -1,4 +1,4 @@
-let raw = import "nickelfs://gens/host.ncl" in
+let raw = import host in
 raw
 & {
   git.repository =

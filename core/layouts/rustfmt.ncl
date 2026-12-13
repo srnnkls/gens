@@ -1,5 +1,5 @@
 # rustfmt configuration, in whichever of its file names the project already uses.
-let files = import "nickelfs://gens/files.ncl" in
+let files = import files in
 {
   place = fun config =>
     let name =

@@ -15,8 +15,8 @@ mod init;
 mod locate;
 mod lsp;
 mod nickel;
-mod nickel_project;
 mod registry;
+mod resolve;
 mod sources;
 mod state;
 mod sync;
@@ -56,16 +56,17 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Command::Init(arguments) => init(project, arguments),
+        Command::Init(arguments) => {
+            resolve::register();
+            init(project, arguments)
+        }
         Command::Lsp => {
+            resolve::register();
             lsp::serve()?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Nickel { file } => {
-            println!(
-                "{}",
-                serde_json::to_string(&nickel_project::answer(&file)?)?
-            );
+        Command::Resolve { file } => {
+            println!("{}", serde_json::to_string(&resolve::answer(&file)?)?);
             Ok(ExitCode::SUCCESS)
         }
         Command::Sync(SyncArgs {
@@ -74,6 +75,9 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
             adopt,
         }) => {
             let action = if check { Action::Check } else { Action::Apply };
+            if !check {
+                resolve::register();
+            }
             let registries = registries
                 .into_iter()
                 .map(|(name, dir)| Ok((name, fs::canonicalize(dir)?)))
@@ -100,7 +104,7 @@ fn project(given: Option<PathBuf>, command: &Command) -> Result<PathBuf> {
         return Ok(root);
     }
     match command {
-        Command::Init(_) | Command::Lsp | Command::Nickel { .. } => Ok(here),
+        Command::Init(_) | Command::Lsp | Command::Resolve { .. } => Ok(here),
         _ => Err(format!(
             "no {} here or above, up to the repository's root; `gens init` writes one",
             registry::DECLARATION

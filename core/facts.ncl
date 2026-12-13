@@ -1,8 +1,8 @@
 # What packages read about the project, `gens.facts`: per ecosystem, the values its manifests
 # hold, named as the manifest spells them; a fact the project gives no ground for fails when read,
 # saying where it comes from. A registry defines its own facts the same way, over `gens.files`.
-let files = import "nickelfs://gens/files.ncl" in
-let glob = import "nickelfs://gens/glob.ncl" in
+let files = import files in
+let glob = import glob in
 {
   # `go.mod`'s module path.
   go.module =

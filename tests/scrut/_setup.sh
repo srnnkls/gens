@@ -8,6 +8,9 @@ mkdir -p "$project"
 
 # phora's git mirrors and gens' store of registries stay inside the test directory.
 export XDG_CACHE_HOME="$PWD/.cache"
+# The registration for the Nickel language server lands in the test's own data directory.
+export HOME="$PWD/home" XDG_DATA_HOME="$PWD/.local/share"
+mkdir -p "$HOME" "$XDG_DATA_HOME"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=gens GIT_AUTHOR_EMAIL=gens@example.com GIT_COMMITTER_NAME=gens GIT_COMMITTER_EMAIL=gens@example.com
 
