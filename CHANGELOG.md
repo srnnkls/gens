@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.19](https://github.com/srnnkls/gens/compare/v0.1.18...v0.1.19) - 2026-12-13
+
+### Features
+
+- Publish gens lsp's errors with ranges from open buffers, leaving nls only gens.ncl's own static errors
+
+### Documentation
+
+- Decide who reports errors on gens.ncl
+
+### Miscellaneous Tasks
+
+- Take gens 0.1.18
+
+
 ## [0.1.18](https://github.com/srnnkls/gens/compare/v0.1.17...v0.1.18) - 2026-12-13
 
 ### Features
