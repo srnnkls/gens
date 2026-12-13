@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use codespan_reporting::diagnostic::Diagnostic;
 use codespan_reporting::term::termcolor::NoColor;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, AstAlloc, Node};
@@ -27,12 +28,50 @@ use crate::declaration::Definition;
 /// The file `import <package>` loads.
 const PACKAGE_INDEX: &str = "main.ncl";
 
-/// A Nickel error rendered with the sources it points into. A static one, raised parsing,
-/// typechecking or importing, is also what Nickel's language server reports.
-#[derive(Debug)]
+/// A Nickel error with the sources it points into: rendered, and as the diagnostics it renders
+/// from. A static one is raised parsing, typechecking or importing; one raised loading
+/// `gens.ncl` itself is what Nickel's language server reports.
 pub(crate) struct Reported {
     pub(crate) text: String,
+    pub(crate) diagnostics: Vec<Diagnostic<FileId>>,
+    pub(crate) files: Files,
     pub(crate) static_: bool,
+    pub(crate) declaration: bool,
+}
+
+impl std::fmt::Debug for Reported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Reported")
+            .field("text", &self.text)
+            .field("static_", &self.static_)
+            .field("declaration", &self.declaration)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Marks an error as raised loading `gens.ncl` itself.
+pub(crate) fn of_declaration(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    match error.downcast::<Reported>() {
+        Ok(mut reported) => {
+            reported.declaration = true;
+            reported
+        }
+        Err(error) => error,
+    }
+}
+
+/// An error with what it concerns written before it, keeping a Nickel error's diagnostics.
+pub(crate) fn within(
+    error: Box<dyn std::error::Error>,
+    concern: &str,
+) -> Box<dyn std::error::Error> {
+    match error.downcast::<Reported>() {
+        Ok(mut reported) => {
+            reported.text = format!("{concern}{}", reported.text);
+            reported
+        }
+        Err(error) => format!("{concern}{error}").into(),
+    }
 }
 
 impl std::fmt::Display for Reported {
@@ -272,7 +311,13 @@ impl Nickel {
         let text = text
             .strip_prefix("error: ")
             .map_or_else(|| text.clone(), str::to_owned);
-        Box::new(Reported { text, static_ })
+        Box::new(Reported {
+            text,
+            diagnostics,
+            files,
+            static_,
+            declaration: false,
+        })
     }
 }
 

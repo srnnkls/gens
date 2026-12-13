@@ -41,7 +41,7 @@ pub(crate) fn outputs(
     overrides: &BTreeMap<String, PathBuf>,
     pins: &Pins,
 ) -> Result<Vec<OutputDeclaration>> {
-    outputs_of(root, overrides, pins, None)
+    outputs_of(root, overrides, pins, &Drafts::new())
 }
 
 /// [`outputs`], with `draft` standing in for the text of `gens.ncl`, as an editor holds it.
@@ -49,9 +49,9 @@ pub(crate) fn outputs_of(
     root: &Path,
     overrides: &BTreeMap<String, PathBuf>,
     pins: &Pins,
-    draft: Option<&str>,
+    drafts: &Drafts,
 ) -> Result<Vec<OutputDeclaration>> {
-    let (mut nickel, graph, declaration) = load(root, overrides, pins, Access::Denied, draft)?;
+    let (mut nickel, graph, declaration) = load(root, overrides, pins, Access::Denied, drafts)?;
     let unset = unset(&mut nickel, declaration.clone())?;
     if !unset.is_empty() {
         let lines: Vec<String> = unset.iter().map(Unset::to_string).collect();
@@ -101,6 +101,9 @@ pub(crate) fn outputs_of(
         .collect())
 }
 
+/// The unsaved text of files an editor holds, by path.
+pub(crate) type Drafts = BTreeMap<PathBuf, String>;
+
 /// A Nickel context resolving the project's imports as gens does, with what it was given: the
 /// registries and their indexes, the package map, and the packages serving the project's files
 /// and the host.
@@ -123,18 +126,21 @@ pub(crate) struct Generated {
     pub(crate) text: String,
 }
 
-/// Sets up the imports of the project's `gens.ncl`, or of `draft` standing in for its text.
+/// Sets up the imports of the project's `gens.ncl`, with the Nickel files `drafts` holds read
+/// from their unsaved text.
 pub(crate) fn imports(
     root: &Path,
     overrides: &BTreeMap<String, PathBuf>,
     pins: &Pins,
     access: Access,
-    draft: Option<&str>,
+    drafts: &Drafts,
 ) -> Result<Imports> {
-    let graph = graph::resolve(root, &registries(root)?, overrides, pins.clone())?;
+    let graph = graph::resolve(root, &declared(root, drafts)?, overrides, pins.clone())?;
     let mut nickel = Nickel::new([]);
-    if let Some(text) = draft {
-        nickel.source(&root.join(DECLARATION), text.to_owned());
+    for (path, text) in drafts {
+        if path.extension().is_some_and(|extension| extension == "ncl") {
+            nickel.source(path, text.clone());
+        }
     }
     for (dir, entries) in &graph.indexes {
         nickel.source(&dir.join(graph::INDEX), graph::index(entries)?);
@@ -186,17 +192,19 @@ fn load(
     overrides: &BTreeMap<String, PathBuf>,
     pins: &Pins,
     access: Access,
-    draft: Option<&str>,
+    drafts: &Drafts,
 ) -> Result<(Nickel, graph::Graph, NickelValue)> {
     let Imports {
         mut nickel, graph, ..
-    } = imports(root, overrides, pins, access, draft)?;
+    } = imports(root, overrides, pins, access, drafts)?;
     for (key, dir) in &graph.dirs {
         if graph.declared.contains(key) {
             defaults::keep_marks(&mut nickel, key, dir)?;
         }
     }
-    let declaration = nickel.load(&root.join(DECLARATION))?;
+    let declaration = nickel
+        .load(&root.join(DECLARATION))
+        .map_err(nickel::of_declaration)?;
     Ok((nickel, graph, declaration))
 }
 
@@ -234,8 +242,13 @@ impl std::fmt::Display for Unset {
 /// What `gens init` fills: each value marked `gens.Init` that `gens.ncl` leaves out, evaluated
 /// with the host.
 pub(crate) fn captured(root: &Path) -> Result<Vec<(Unset, Term)>> {
-    let (mut nickel, _, declaration) =
-        load(root, &BTreeMap::new(), &Pins::Keep, Access::Init, None)?;
+    let (mut nickel, _, declaration) = load(
+        root,
+        &BTreeMap::new(),
+        &Pins::Keep,
+        Access::Init,
+        &Drafts::new(),
+    )?;
     unset(&mut nickel, declaration)?
         .into_iter()
         .filter_map(|unset| {
@@ -323,7 +336,18 @@ fn source_text(ast: &Ast<'_>, text: &str) -> Option<String> {
 
 /// The registries the project's `gens.ncl` declares, read without evaluating it.
 pub(crate) fn registries(root: &Path) -> Result<BTreeMap<String, Registry>> {
-    Nickel::new([]).parse(&root.join(DECLARATION), sources::project)
+    declared(root, &Drafts::new())
+}
+
+/// The registries `gens.ncl` declares, read from its unsaved text when `drafts` holds it.
+fn declared(root: &Path, drafts: &Drafts) -> Result<BTreeMap<String, Registry>> {
+    let path = root.join(DECLARATION);
+    let mut nickel = Nickel::new([]);
+    match drafts.get(&path) {
+        Some(text) => nickel.parse_text(&path, text.clone(), sources::project),
+        None => nickel.parse(&path, sources::project),
+    }
+    .map_err(nickel::of_declaration)
 }
 
 /// A package as evaluated: the packages it requires and what its outputs declare.
@@ -788,7 +812,7 @@ fn files_declared(
             for (key, name, field) in nickel::named_fields(values) {
                 split
                     .field(UnitPath::top(key), name, field, policy)
-                    .map_err(|error| format!("{file}#{error}"))?;
+                    .map_err(|error| nickel::within(error, &format!("{file}#")))?;
             }
             Ok((file, split.into))
         })
