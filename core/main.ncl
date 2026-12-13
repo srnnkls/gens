@@ -41,11 +41,11 @@
 
   # The project's files, as text, by their path in the project: `gens.files."go.mod"`. gens reads
   # the files a registry's Nickel names literally; one the project lacks is absent.
-  files = import "nickelfs://gens/files.ncl",
+  files = import files,
 
   # The project's files a pattern matches, as text by path: `gens.glob."**/Cargo.toml"`. The
   # pattern is literal, and the walk skips what the project's ignore files ignore.
-  glob = import "nickelfs://gens/glob.ncl",
+  glob = import glob,
 
   # What packages read about the project, parsed from its files, as `gens.facts.go.module`; a
   # fact the project gives no ground for is absent. A value from a fact is declared `| default`

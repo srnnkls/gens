@@ -21,6 +21,8 @@ use crate::sources::{self, MANIFEST, Registry, Revision};
 
 /// The name every registry imports gens's core library by.
 pub(crate) const CORE: &str = "gens";
+/// The packages gens writes for each project, which the core imports by these names.
+pub(crate) const GENERATED: [&str; 3] = ["files", "glob", "host"];
 /// The repository gens's core library is fetched from, at the tag of the running gens.
 const CORE_GIT: &str = "https://github.com/srnnkls/gens";
 /// Replaces [`CORE_GIT`], as for a mirror or a local clone.
@@ -142,6 +144,12 @@ pub(crate) fn resolve(
     pins: Pins,
 ) -> Result<Graph> {
     let locked = matches!(pins, Pins::Locked | Pins::Offline);
+    if let Some(name) = declared
+        .keys()
+        .find(|key| GENERATED.contains(&key.as_str()))
+    {
+        return Err(generated_name(&format!("gens.ncl's registry {name}"), name));
+    }
     let mut roots = declared.clone();
     roots.entry(CORE.to_owned()).or_insert_with(core);
     if let Some(name) = overrides.keys().find(|name| !roots.contains_key(*name)) {
@@ -237,6 +245,9 @@ impl Resolver<'_> {
                     "registry {key}: `{CORE}` is gens's core library, which every registry imports; a manifest names the gens it needs as `gens = \"0.1\"`"
                 )
                 .into());
+            }
+            if GENERATED.contains(&name.as_str()) {
+                return Err(generated_name(&format!("registry {key}"), &name));
             }
             let target = self.import(format!("{key}/{name}"), &registry, located)?;
             imports.insert(name, target);
@@ -419,6 +430,13 @@ fn check_version(key: &str, needed: &str) -> Result<()> {
 
 /// Refuses a lock pinning gens's core at a newer gens than this one, which a sync would move
 /// back, and, when the pins may not move, at an older one.
+fn generated_name(owner: &str, name: &str) -> Box<dyn std::error::Error> {
+    format!(
+        "{owner}: `{name}` is a package gens writes for each project; name the registry otherwise"
+    )
+    .into()
+}
+
 fn check_core_pin(tag: Option<&str>, locked: bool) -> Result<()> {
     let Some(pinned) = tag.map(|tag| tag.strip_prefix('v').unwrap_or(tag)) else {
         return Ok(());

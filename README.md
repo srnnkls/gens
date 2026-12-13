@@ -232,21 +232,19 @@ The server runs beside each format's own, in the files below a directory holding
 ### Nickel's language server
 
 nls, Nickel's language server, serves completion, types, definitions and parse and type errors in
-`gens.ncl` and the registry files it reaches, once it knows how gens resolves their imports. An
-`Nls-project.ncl` at the project root tells it:
+`gens.ncl` and the registry files it reaches, once it knows how gens resolves their imports. gens
+tells it as a package driver: `gens sync`, `gens init` and `gens lsp` register gens, once per
+machine, in the drivers directory of Nickel's data directory, and nls then runs `gens resolve FILE`
+for a file under a directory holding a `gens.ncl`. Projects hold no file for it.
 
-```nickel
-{ command = ["gens", "nickel"] }
-```
-
-nls then runs `gens nickel FILE` for a file under no project it knows. gens prints, as JSON, the
-package map it evaluates with, the files `import "nickelfs://gens/…"` loads, and the files whose
-change makes both stale, which nls watches. What gens generates is written to disk first, so a
-definition into it opens a file: a registry's index into its checkout in the store, the project's
-files and host facts into the project's directory in gens's cache. A file in the store belongs to
-the project whose imports reached it. nls's own evaluation stays off in the project, since gens
-lsp reports evaluation errors. This needs nls from `srnnkls/nickel`, which reads
-`Nls-project.ncl`.
+`gens resolve` resolves the imports of the file's project to package roots, offline, and prints
+them as JSON with the files whose change makes them stale, which nls watches. What gens generates is
+written to disk first, so a definition into it opens a file: a registry's index into its checkout in
+the store; the `files`, `glob` and `host` packages the core library imports into the project's
+directory in gens's cache. A project gens cannot resolve yet, as one whose registries are not
+fetched, answers without packages until a sync. A file in the store belongs to the project whose
+imports reached it. nls's own evaluation stays off in the project, since gens lsp reports
+evaluation errors. This needs nls from `srnnkls/nickel`, which runs package drivers.
 
 ## Development
 

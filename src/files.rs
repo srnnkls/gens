@@ -1,4 +1,4 @@
-//! The project's files packages read, served to Nickel as virtual files: `gens.files."go.mod"`,
+//! The project's files packages read, served to Nickel as packages of the core: `gens.files."go.mod"`,
 //! a file's text by its path, and `gens.glob."**/Cargo.toml"`, the texts of the files a pattern
 //! matches by their paths. gens reads only what a Nickel source names literally, before
 //! evaluating; a file the project lacks is absent, so a package that never reads it never fails
@@ -20,9 +20,9 @@ use crate::data;
 use crate::nickel::Nickel;
 use crate::sources::inside;
 
-/// The fields of gens's core library that read the project, and the virtual files serving them.
-const FILES: (&str, &str) = ("files", "nickelfs://gens/files.ncl");
-const GLOB: (&str, &str) = ("glob", "nickelfs://gens/glob.ncl");
+/// The packages serving the fields of gens's core library that read the project.
+pub(crate) const FILES: &str = "files";
+pub(crate) const GLOB: &str = "glob";
 /// Directories no pattern reaches: git's, and gens's own.
 const UNWALKED: [&str; 2] = [".git", ".gens"];
 
@@ -33,14 +33,14 @@ struct Reads {
     patterns: BTreeSet<String>,
 }
 
-/// What gens served: the virtual files by name, and the project's files they hold.
+/// What gens serves: the packages' texts by name, and the project's files they hold.
 pub(crate) struct Served {
-    pub(crate) virtual_files: Vec<(&'static str, String)>,
+    pub(crate) packages: Vec<(&'static str, String)>,
     /// The files read by path, present or not, and the files the patterns matched.
     pub(crate) files: BTreeSet<String>,
 }
 
-/// Serves `gens.files` and `gens.glob` with what the Nickel files at `sources` read.
+/// The texts of `gens.files` and `gens.glob`, with what the Nickel files at `sources` read.
 pub(crate) fn serve(
     nickel: &mut Nickel,
     root: &Path,
@@ -65,17 +65,14 @@ pub(crate) fn serve(
         }
     }
     let globbed = globbed(root, &reads.patterns)?;
-    let virtual_files = vec![
-        (FILES.1, data::print(&files)?),
-        (GLOB.1, data::print(&globbed)?),
+    let packages = vec![
+        (FILES, data::print(&files)?),
+        (GLOB, data::print(&globbed)?),
     ];
-    for (name, text) in &virtual_files {
-        nickel.virtual_file(name, text.clone());
-    }
     let mut read = reads.files;
     read.extend(globbed.into_values().flat_map(BTreeMap::into_keys));
     Ok(Served {
-        virtual_files,
+        packages,
         files: read,
     })
 }
@@ -204,9 +201,9 @@ fn reader<'a>(ast: &Ast<'_>, reads: &'a mut Reads) -> Option<&'a mut BTreeSet<St
         } => name.label(),
         _ => return None,
     };
-    if name == FILES.0 {
+    if name == FILES {
         Some(&mut reads.files)
-    } else if name == GLOB.0 {
+    } else if name == GLOB {
         Some(&mut reads.patterns)
     } else {
         None
