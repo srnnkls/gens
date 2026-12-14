@@ -208,7 +208,6 @@ error: */bare/../nameless: the registry names itself in gens.ncl, as `name = "lo
 
 `--keep` keeps what a project already holds where a package declares other values: each value,
 or file written whole, becomes an override in `gens.ncl` at the path its package defines it at.
-A value written literally in a package's `outputs` has no such path and stays a conflict.
 
 ```scrut
 $ mkdir -p styled/style && echo '{ name = "styled", packages.style = "style" }' > styled/gens.ncl
@@ -219,9 +218,10 @@ $ cat > styled/style/main.ncl <<'NCL'
 > {
 >   rustfmt = {
 >     width | default = 90,
+>     tabs | default = false,
 >     notes | default = "Formatted by gens.\n",
 >     outputs = {
->       "rustfmt.toml" = { max_width = rustfmt.width, hard_tabs = false },
+>       "rustfmt.toml" = { max_width = rustfmt.width, hard_tabs = rustfmt.tabs },
 >       "NOTES.md" = rustfmt.notes,
 >     },
 >   },
@@ -244,17 +244,17 @@ $ cat > existing/rustfmt.toml <<'TOML'
 $ gens -C existing init --path ../styled style --keep
 gens.ncl: created
 NOTES.md: kept in gens.ncl as rustfmt.notes
+rustfmt.toml#hard_tabs: kept in gens.ncl as rustfmt.tabs
 rustfmt.toml#max_width: kept in gens.ncl as rustfmt.width
-rustfmt.toml#hard_tabs: conflict, set outside gens; --adopt takes it over ← rustfmt.outputs."rustfmt.toml".hard_tabs @ styled
-[1]
 ```
 
 ```scrut
-$ tail -n 7 existing/gens.ncl
+$ tail -n 8 existing/gens.ncl
 & styled.style
 & {
   rustfmt = {
     notes = "mine\n",
+    tabs = true,
     width = 100,
   },
 }

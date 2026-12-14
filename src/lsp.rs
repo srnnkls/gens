@@ -885,6 +885,32 @@ mod tests {
     }
 
     #[test]
+    fn a_constant_in_a_package_outputs_lands_at_the_literal() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let text = "{ p = { outputs = { \"p.toml\" = { size = 42 } } } }";
+        let main = dir.path().join("main.ncl");
+        fs::write(&main, text)?;
+        let mut nickel = Nickel::new([]);
+        let record = nickel.load(&main)?;
+        let record = nickel.shallow(record)?;
+        let package = nickel::field(&record, "p").ok_or("no package p")?;
+        let Err(error) = crate::defaults::require(&mut nickel, "r", "p", package) else {
+            return Err("a constant passed".into());
+        };
+        let placed = errors(dir.path(), Encoding::Utf16).failure(error.as_ref());
+        let at = &placed[&main][0];
+        let size = text.find("42").ok_or("no literal")?;
+        let start = Position::new(0, u32::try_from(size)?);
+        let end = Position::new(0, u32::try_from(size + 2)?);
+        assert_eq!(at.range, lsp_types::Range::new(start, end));
+        assert!(
+            at.message
+                .contains("p.outputs.\"p.toml\".size is a constant")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn an_error_in_a_closed_file_also_lands_atop_gens_ncl() -> TestResult {
         let dir = tempfile::tempdir()?;
         let files = [
