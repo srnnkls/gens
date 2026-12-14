@@ -824,6 +824,15 @@ amends "package://example/hk@1#/Config.pkl"
 python = "3.13"
 ```
 
+The text is computed from one package value, which `trace` names as its path: setting
+`templated.python` in `gens.ncl` changes the file, though `--keep` cannot write an edit back
+through the template.
+
+```scrut
+$ gens -C whole trace .loqui/hk/python.pkl | grep path
+  path     computed from templated.python, kept in sync
+```
+
 ```scrut
 $ cat > common/templated.ncl <<'NCL'
 > { templated = { values | default = {}, outputs = { ".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) templated.values } } }

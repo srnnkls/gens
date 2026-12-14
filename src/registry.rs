@@ -12,6 +12,7 @@ use nickel_lang_core::identifier::Ident;
 use nickel_lang_core::position::TermPos;
 use nickel_lang_core::pretty::{enum_tag_quoted, ident_quoted};
 use nickel_lang_core::term::record::Field;
+use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
 use crate::Result;
 use crate::declaration::{Declaration, FileDeclaration, OutputDeclaration, Places, Refusal, Text};
@@ -409,7 +410,9 @@ fn packages(
 ) -> Result<BTreeMap<String, Package>> {
     let record = nickel.shallow(record)?;
     let mut packages = BTreeMap::new();
-    for (name, package) in package_fields(&record)? {
+    let fields = package_fields(&record)?;
+    let names: BTreeSet<String> = fields.iter().map(|(name, _)| name.clone()).collect();
+    for (name, package) in fields {
         let package = nickel.shallow(package)?;
         let requires = match nickel::field(&package, "requires") {
             Some(requires) => nickel.shallow(requires)?,
@@ -420,7 +423,7 @@ fn packages(
             .collect();
         let mut declared = Vec::new();
         if let Some(outputs) = nickel::field(&package, OUTPUTS) {
-            for binding in bindings(nickel, &name, &package, &outputs, evaluation)? {
+            for binding in bindings(nickel, &name, &package, &outputs, evaluation, &names)? {
                 match declare(nickel, &name, &outputs, &binding, place) {
                     Ok(output) => declared.push(output),
                     Err(_) if evaluation == Evaluation::Partial => {}
@@ -443,6 +446,7 @@ fn packages(
 struct Binding {
     keys: Vec<String>,
     origin: String,
+    derived: bool,
 }
 
 /// The values a package's `outputs` writes, read from where `outputs` is defined: each file's
@@ -456,12 +460,19 @@ fn bindings(
     record: &NickelValue,
     outputs: &NickelValue,
     evaluation: Evaluation,
+    packages: &BTreeSet<String>,
 ) -> Result<Vec<Binding>> {
     let at = nickel::name_position(record, OUTPUTS);
     let found = nickel
         .definition(at, |ast, text| {
             let mut found = Vec::new();
-            walk(ast, text, package, &mut Vec::new(), &mut found);
+            let mut walk = Walk {
+                text,
+                package,
+                packages,
+                into: &mut found,
+            };
+            walk.value(ast, &mut Vec::new());
             found
         })?
         .unwrap_or_default();
@@ -485,11 +496,13 @@ fn bindings(
             bindings.extend(mine.into_iter().map(|binding| Binding {
                 keys: binding.keys.clone(),
                 origin: binding.origin.clone(),
+                derived: binding.derived,
             }));
         } else {
             bindings.push(Binding {
                 origin: defined_in(package, &path),
                 keys: path,
+                derived: false,
             });
         }
     }
@@ -517,48 +530,105 @@ fn covered(value: &NickelValue, path: &mut Vec<String>, bindings: &[&Binding]) -
     })
 }
 
-fn walk(ast: &Ast<'_>, text: &str, package: &str, keys: &mut Vec<String>, into: &mut Vec<Binding>) {
-    match &ast.node {
-        Node::PrimOpApp {
-            op: PrimOp::Merge(_),
-            args,
-        } => {
-            for arg in *args {
-                if matches!(arg.node, Node::Record(_)) {
-                    walk(arg, text, package, keys, into);
+/// Reads where the values a package's `outputs` writes are defined, from its source: `text`,
+/// in the package `package`, among the declared `packages`.
+struct Walk<'w> {
+    text: &'w str,
+    package: &'w str,
+    packages: &'w BTreeSet<String>,
+    into: &'w mut Vec<Binding>,
+}
+
+impl Walk<'_> {
+    /// The bindings of a value at `keys` in `outputs`: a reference is defined where it points; a
+    /// value computed from exactly one package path is derived from that path; any other value
+    /// is defined in `outputs` itself.
+    fn value(&mut self, ast: &Ast<'_>, keys: &mut Vec<String>) {
+        match &ast.node {
+            Node::PrimOpApp {
+                op: PrimOp::Merge(_),
+                args,
+            } => {
+                for arg in *args {
+                    if matches!(arg.node, Node::Record(_)) {
+                        self.value(arg, keys);
+                    }
                 }
             }
-        }
-        Node::Record(record) if record.includes.is_empty() => {
-            for def in record.field_defs {
-                let Some(value) = &def.value else { continue };
-                let names: Option<Vec<String>> = def
-                    .path
-                    .iter()
-                    .map(|element| match element {
-                        FieldPathElem::Ident(ident) => Some(ident.label().to_owned()),
-                        FieldPathElem::Expr(expr) => match &expr.node {
-                            Node::String(name) => Some((*name).to_owned()),
-                            _ => None,
-                        },
-                    })
-                    .collect();
-                let Some(names) = names else { continue };
-                let depth = keys.len();
-                keys.extend(names);
-                walk(value, text, package, keys, into);
-                keys.truncate(depth);
+            Node::Record(record) if record.includes.is_empty() => {
+                for def in record.field_defs {
+                    let Some(value) = &def.value else { continue };
+                    let names: Option<Vec<String>> = def
+                        .path
+                        .iter()
+                        .map(|element| match element {
+                            FieldPathElem::Ident(ident) => Some(ident.label().to_owned()),
+                            FieldPathElem::Expr(expr) => match &expr.node {
+                                Node::String(name) => Some((*name).to_owned()),
+                                _ => None,
+                            },
+                        })
+                        .collect();
+                    let Some(names) = names else { continue };
+                    let depth = keys.len();
+                    keys.extend(names);
+                    self.value(value, keys);
+                    keys.truncate(depth);
+                }
+            }
+            _ if keys.is_empty() => {}
+            _ if is_reference(ast) => self.into.push(Binding {
+                keys: keys.clone(),
+                origin: source_text(ast, self.text)
+                    .unwrap_or_else(|| defined_in(self.package, keys)),
+                derived: false,
+            }),
+            _ => {
+                let read = self.reads(ast);
+                let binding = match read.iter().next() {
+                    Some(path) if read.len() == 1 => Binding {
+                        keys: keys.clone(),
+                        origin: path
+                            .iter()
+                            .map(|name| ident_quoted(Ident::new(name)))
+                            .collect::<Vec<_>>()
+                            .join("."),
+                        derived: true,
+                    },
+                    _ => Binding {
+                        keys: keys.clone(),
+                        origin: defined_in(self.package, keys),
+                        derived: false,
+                    },
+                };
+                self.into.push(binding);
             }
         }
-        _ if keys.is_empty() => {}
-        _ if is_reference(ast) => into.push(Binding {
-            keys: keys.clone(),
-            origin: source_text(ast, text).unwrap_or_else(|| defined_in(package, keys)),
-        }),
-        _ => into.push(Binding {
-            keys: keys.clone(),
-            origin: defined_in(package, keys),
-        }),
+    }
+
+    /// The package paths an expression reads, as `github.rulesets`: each field access rooted at
+    /// a declared package's name, whole.
+    fn reads(&self, ast: &Ast<'_>) -> BTreeSet<Vec<String>> {
+        let mut read = BTreeSet::new();
+        ast.traverse_ref(
+            &mut |node: &Ast<'_>, (): &()| -> TraverseControl<(), ()> {
+                match nickel::accessed(node) {
+                    Some(names)
+                        if names.len() > 1
+                            && names
+                                .first()
+                                .is_some_and(|root| self.packages.contains(root)) =>
+                    {
+                        read.insert(names);
+                        TraverseControl::SkipBranch
+                    }
+                    Some(_) => TraverseControl::SkipBranch,
+                    None => TraverseControl::Continue,
+                }
+            },
+            &(),
+        );
+        read
     }
 }
 
@@ -626,7 +696,11 @@ fn declare(
             ..FileDeclaration::default()
         };
         return Ok(OutputDeclaration {
-            origin: Origin::new(package, &binding.origin),
+            origin: if binding.derived {
+                Origin::derived(package, &binding.origin)
+            } else {
+                Origin::new(package, &binding.origin)
+            },
             registry: None,
             files: BTreeMap::from([(ProjectFile::parse(file)?, declaration)]),
         });
@@ -657,7 +731,11 @@ fn declare(
             .collect();
     }
     Ok(OutputDeclaration {
-        origin: Origin::new(package, &binding.origin),
+        origin: if binding.derived {
+            Origin::derived(package, &binding.origin)
+        } else {
+            Origin::new(package, &binding.origin)
+        },
         registry: None,
         files,
     })

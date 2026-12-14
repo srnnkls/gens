@@ -815,11 +815,13 @@ pub(crate) enum Resolution {
 }
 
 /// How the file's value can be kept: by `--keep`; by changing the line of `gens.ncl` that sets
-/// it; by changing the values the package computes it from; or not from `gens.ncl` at all.
+/// it; by setting, in `gens.ncl`, the package path the package computes it from; by changing the
+/// values the package computes it from; or not from `gens.ncl` at all.
 #[derive(Debug, Clone)]
 pub(crate) enum Keep {
     Flag,
     Change(Place),
+    Derived(String),
     Inputs,
     Unreachable,
 }
@@ -837,6 +839,9 @@ impl Resolution {
             Self::Choose(Keep::Change(place)) => {
                 format!("to keep {held}, change {}; {replace}", plain(place))
             }
+            Self::Choose(Keep::Derived(path)) => format!(
+                "to keep {held}, set {path} in gens.ncl so the package computes it; {replace}"
+            ),
             Self::Choose(Keep::Inputs) => format!(
                 "to keep {held}, change the values gens.ncl sets that the package computes it from; {replace}"
             ),
@@ -854,6 +859,9 @@ impl Resolution {
             Self::Choose(Keep::Flag) => "--keep keeps it, --replace replaces it".to_owned(),
             Self::Choose(Keep::Change(place)) => {
                 format!("change {} to keep it, --replace replaces it", plain(place))
+            }
+            Self::Choose(Keep::Derived(path)) => {
+                format!("set {path} to keep it, --replace replaces it")
             }
             Self::Choose(Keep::Inputs | Keep::Unreachable) => "--replace replaces it".to_owned(),
         }
@@ -879,6 +887,9 @@ impl Part {
             Standing::Edited | Standing::Foreign => {
                 Resolution::Choose(match (&self.setter, &self.lineage) {
                     (_, Some(lineage)) if lineage.keepable() => Keep::Flag,
+                    (Some(Setter::Registry), Some(lineage)) if lineage.origin.is_derived() => {
+                        Keep::Derived(lineage.origin.to_string())
+                    }
                     (Some(Setter::Project(Some(place))), _) => Keep::Change(place.clone()),
                     (Some(Setter::Through), _) => Keep::Inputs,
                     _ => Keep::Unreachable,
@@ -1005,7 +1016,12 @@ impl Part {
 
     /// The Nickel path to override the value at, with how gens keeps it.
     fn path_said(&self, code: &dyn Fn(&str) -> String) -> Option<String> {
-        let path = code(&self.lineage.as_ref()?.origin.to_string());
+        let origin = &self.lineage.as_ref()?.origin;
+        let path = if origin.is_derived() {
+            format!("computed from {}", code(&origin.to_string()))
+        } else {
+            code(&origin.to_string())
+        };
         Some(match self.hold {
             Some(hold) => format!("{path}, {}", hold.said()),
             None => path,
@@ -1147,15 +1163,42 @@ mod tests {
         assert!(cut.ends_with('…'));
     }
 
-    /// Every phrase a value's standing, its keeping and its resolution can print, on one page.
-    fn catalog() -> String {
-        let (held, next) = (Some("120"), Some("100"));
-        let place = Place {
+    const HELD: Option<&str> = Some("120");
+    const NEXT: Option<&str> = Some("100");
+
+    fn place() -> Place {
+        Place {
             file: PathBuf::from("/project/gens.ncl"),
             dir: None,
             path: "gens.ncl".to_owned(),
             line: 5,
-        };
+        }
+    }
+
+    /// A value gens wrote from loqui's default, `rust.format.max_width`, as `setter` set it.
+    fn part(setter: Setter, proposed: Proposed, origin: crate::unit::Origin) -> Part {
+        Part {
+            unit: None,
+            held: HELD.map(str::to_owned),
+            next: NEXT.map(str::to_owned),
+            standing: Standing::Written,
+            acquired: Acquired::Wrote,
+            hold: Some(Hold::Kept),
+            lineage: Some(Lineage {
+                origin,
+                registry: Some(Provenance {
+                    registry: "loqui".to_owned(),
+                    commit: Some("613f0bbcd3a9".to_owned()),
+                }),
+                source: Source::Registry,
+            }),
+            setter: Some(setter),
+            proposed,
+        }
+    }
+
+    fn standings(page: &mut String) {
+        page.push_str("standing\n");
         let standings = [
             Standing::Written,
             Standing::Seeded,
@@ -1171,18 +1214,9 @@ mod tests {
             Standing::Blocked("the member sets lints of its own".to_owned()),
             Standing::Added,
         ];
-        let resolutions = [
-            Resolution::Adopt,
-            Resolution::Restore,
-            Resolution::Choose(Keep::Flag),
-            Resolution::Choose(Keep::Change(place.clone())),
-            Resolution::Choose(Keep::Inputs),
-            Resolution::Choose(Keep::Unreachable),
-        ];
-        let mut page = String::from("standing\n");
         for standing in standings {
-            let wrote = standing.said(held, next, Acquired::Wrote).1;
-            let adopted = standing.said(held, next, Acquired::Adopted).1;
+            let wrote = standing.said(HELD, NEXT, Acquired::Wrote).1;
+            let adopted = standing.said(HELD, NEXT, Acquired::Adopted).1;
             if wrote == adopted {
                 let _ = writeln!(page, "  {standing:?}: {wrote}");
             } else {
@@ -1193,15 +1227,10 @@ mod tests {
         for hold in [Hold::Kept, Hold::Seeded, Hold::Frozen] {
             let _ = writeln!(page, "  {hold:?}: {}", hold.said());
         }
+    }
+
+    fn setters(page: &mut String) {
         page.push_str("who set it / the default\n");
-        let lineage = Lineage {
-            origin: crate::unit::Origin::new("rust", "rust.format.max_width"),
-            registry: Some(Provenance {
-                registry: "loqui".to_owned(),
-                commit: Some("613f0bbcd3a9".to_owned()),
-            }),
-            source: Source::Registry,
-        };
         let default = Place {
             file: PathBuf::from("/store/rust/rustfmt.toml"),
             dir: Some("loqui".to_owned()),
@@ -1216,34 +1245,55 @@ mod tests {
                     place: Some(default),
                 },
             ),
-            (Setter::Project(Some(place.clone())), Proposed::Input),
+            (Setter::Project(Some(place())), Proposed::Input),
             (Setter::Project(None), Proposed::None),
             (Setter::Through, Proposed::Unknown),
             (Setter::Unregistered, Proposed::Unknown),
         ];
+        let max_width = crate::unit::Origin::new("rust", "rust.format.max_width");
         for (setter, proposed) in cases {
-            let part = Part {
-                unit: None,
-                held: held.map(str::to_owned),
-                next: next.map(str::to_owned),
-                standing: Standing::Written,
-                acquired: Acquired::Wrote,
-                hold: Some(Hold::Kept),
-                lineage: Some(lineage.clone()),
-                setter: Some(setter),
-                proposed,
-            };
+            let part = part(setter, proposed, max_width.clone());
             let said = part.setter_said(&plain).unwrap_or_default();
             let default = part
                 .proposed_said(&|text| text.to_owned(), &plain)
                 .unwrap_or_default();
             let _ = writeln!(page, "  {said} / {default}");
         }
+        page.push_str("path\n");
+        for origin in [
+            crate::unit::Origin::new("rust", "rust.format.max_width"),
+            crate::unit::Origin::derived("github", "github.rulesets"),
+        ] {
+            let part = part(Setter::Registry, Proposed::Unknown, origin);
+            let said = part.path_said(&|text| text.to_owned()).unwrap_or_default();
+            let _ = writeln!(page, "  {said}");
+        }
+    }
+
+    fn resolutions(page: &mut String) {
         page.push_str("resolution, in a trace / ending a sync line\n");
+        let resolutions = [
+            Resolution::Adopt,
+            Resolution::Restore,
+            Resolution::Choose(Keep::Flag),
+            Resolution::Choose(Keep::Change(place())),
+            Resolution::Choose(Keep::Derived("github.rulesets".to_owned())),
+            Resolution::Choose(Keep::Inputs),
+            Resolution::Choose(Keep::Unreachable),
+        ];
         for resolution in resolutions {
-            let _ = writeln!(page, "  {}", resolution.said(held, next));
+            let _ = writeln!(page, "  {}", resolution.said(HELD, NEXT));
             let _ = writeln!(page, "  {}", resolution.flags());
         }
+    }
+
+    /// Every phrase a value's standing, its keeping, who set it, its path and its resolution can
+    /// print, on one page.
+    fn catalog() -> String {
+        let mut page = String::new();
+        standings(&mut page);
+        setters(&mut page);
+        resolutions(&mut page);
         page
     }
 
@@ -1276,6 +1326,9 @@ who set it / the default
   set in gens.ncl / none, the project adds it
   set through the package, from values the project sets / 
   from no registry entry / none, no registry entry provides the package
+path
+  rust.format.max_width, kept in sync
+  computed from github.rulesets, kept in sync
 resolution, in a trace / ending a sync line
   to have gens keep it in sync, run gens sync --adopt
   --adopt takes it over
@@ -1285,6 +1338,8 @@ resolution, in a trace / ending a sync line
   --keep keeps it, --replace replaces it
   to keep 120, change gens.ncl:5; to write 100, run gens sync --replace
   change gens.ncl:5 to keep it, --replace replaces it
+  to keep 120, set github.rulesets in gens.ncl so the package computes it; to write 100, run gens sync --replace
+  set github.rulesets to keep it, --replace replaces it
   to keep 120, change the values gens.ncl sets that the package computes it from; to write 100, run gens sync --replace
   --replace replaces it
   gens.ncl cannot keep 120, since no override reaches it; to write 100, run gens sync --replace

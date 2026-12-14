@@ -171,26 +171,10 @@ fn operands(ast: &Ast<'_>, into: &mut BTreeSet<Entry>) {
             args,
         } => args.iter().for_each(|arg| operands(arg, into)),
         _ => {
-            if let Some(names) = accessed(ast) {
+            if let Some(names) = nickel::accessed(ast) {
                 into.insert(Entry(names));
             }
         }
-    }
-}
-
-/// `loqui.rust` as its names.
-fn accessed(ast: &Ast<'_>) -> Option<Vec<String>> {
-    match &ast.node {
-        Node::Var(name) => Some(vec![name.label().to_owned()]),
-        Node::PrimOpApp {
-            op: PrimOp::RecordStatAccess(field),
-            args: [record],
-        } => {
-            let mut names = accessed(record)?;
-            names.push(field.label().to_owned());
-            Some(names)
-        }
-        _ => None,
     }
 }
 
@@ -311,7 +295,9 @@ pub(crate) fn keep<'a>(
     for (file, unit, lineage) in changes.into_iter().filter_map(Change::keepable) {
         let origin = lineage.origin.to_string();
         let at = nickel
-            .parse_text(Path::new("lineage"), origin, |ast| Ok(accessed(ast)))
+            .parse_text(Path::new("lineage"), origin, |ast| {
+                Ok(nickel::accessed(ast))
+            })
             .ok()
             .flatten();
         let Some(at) = at else { continue };

@@ -136,6 +136,10 @@ $ gens sync
 rustfmt.toml#max_width: conflict, edited to 120 since gens wrote it; the next sync would write 100, loqui default; --keep keeps it, --replace replaces it
 ```
 
+A value a package computes from one of its fields, as `gens.freeze (std.record.values
+github.rulesets)`, traces to that field, `computed from github.rulesets`: setting it in `gens.ncl`
+changes the value, which `--keep` cannot write back through the computation.
+
 `gens trace` names the way out for each value:
 
 ```console
