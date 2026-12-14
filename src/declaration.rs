@@ -65,6 +65,8 @@ pub(crate) struct Text {
     pub(crate) defined: Option<Definition>,
     pub(crate) proposal: Option<Proposal>,
     pub(crate) set_in: Option<Definition>,
+    /// Marked `gens.Executable`: the file carries the execute bits.
+    pub(crate) executable: bool,
 }
 
 impl Proposal {

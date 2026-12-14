@@ -665,12 +665,14 @@ fn declare(
 ) -> Result<OutputDeclaration> {
     let mut value = outputs.clone();
     let mut policy = Policy::Enforce;
+    let mut executable = false;
     for key in &binding.keys {
         let record = nickel.shallow(value)?;
-        if nickel::fields(&record)
-            .any(|(name, field)| name == key && nickel::has_contract(field, "Seed"))
-        {
-            policy = Policy::CreateOnly;
+        for (_, field) in nickel::fields(&record).filter(|(name, _)| name == key) {
+            if nickel::has_contract(field, "Seed") {
+                policy = Policy::CreateOnly;
+            }
+            executable |= nickel::has_contract(field, "Executable");
         }
         value = nickel::field(&record, key).ok_or(format!("{package}: no output {key}"))?;
     }
@@ -692,6 +694,7 @@ fn declare(
                 defined,
                 proposal: None,
                 set_in: None,
+                executable,
             }),
             ..FileDeclaration::default()
         };
@@ -704,6 +707,13 @@ fn declare(
             registry: None,
             files: BTreeMap::from([(ProjectFile::parse(file)?, declaration)]),
         });
+    }
+    if executable {
+        return Err(format!(
+            "{package}: {} is marked gens.Executable, which marks only a file written whole as text",
+            binding.keys.first().map_or("", String::as_str)
+        )
+        .into());
     }
     let inner = inner_paths(&evaluated, None);
     let nested = binding
