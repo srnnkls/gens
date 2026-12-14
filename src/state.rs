@@ -1,6 +1,6 @@
 //! What gens last wrote, kept between runs in `.gens/state.ncl`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use meros::Record;
@@ -15,9 +15,10 @@ const HEADER: &str =
     "Written by gens sync: what it wrote into each file, and where each value came from.";
 
 /// What was last written in one file: meros's record, the origin of each unit, the registry
-/// each package came from, who set each unit's value where the registry did not, and the
-/// containers the units lay in, which meros needs again to retire them; or the file's whole
-/// text. A file gens created goes once nothing gens wrote is left in it.
+/// each package came from, who set each unit's value where the registry did not, the containers
+/// the units lay in, which meros needs again to retire them, and the units gens adopted as the
+/// file held them, recorded but not yet written; or the file's whole text. A file gens created
+/// goes once nothing gens wrote is left in it.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct Written {
     #[serde(default, skip_serializing_if = "unrecorded")]
@@ -30,19 +31,23 @@ pub(crate) struct Written {
     pub(crate) sources: BTreeMap<UnitPath, Source>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) containers: BTreeMap<UnitPath, Container>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) adopted: BTreeSet<UnitPath>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) text: Option<WrittenText>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) created: bool,
 }
 
-/// A file written whole: the hash of the text written, whether it was written once only, where
-/// it is defined and who set it.
+/// A file written whole: the hash of the text written, whether it was written once only or
+/// adopted as the file held it, where it is defined and who set it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WrittenText {
     pub(crate) hash: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) seeded: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) adopted: bool,
     pub(crate) origin: Origin,
     #[serde(default)]
     pub(crate) source: Source,

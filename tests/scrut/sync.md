@@ -134,7 +134,7 @@ $ tail -n 7 "$project/gens.ncl"
 ```scrut
 $ gens -C "$project" trace 'rustfmt.toml#max_width' --registry loqui="$registry/loqui"
 rustfmt.toml#max_width = 120
-  as gens wrote it
+  adopted by gens as the file held it
   set in   gens.ncl:7
   default  100, loqui packages/rust/rustfmt.toml:2
   path     rust.format.max_width, kept in sync
@@ -620,6 +620,23 @@ rustfmt.toml#max_width = 100
 
 ```scrut
 $ gens -C agree sync --adopt
+```
+
+```scrut
+$ gens -C agree trace 'rustfmt.toml#max_width' | sed -n 2p
+  adopted by gens as the file held it
+```
+
+The value stays adopted until gens writes it: once the package declares another, the sync replaces
+it, and from then on gens wrote it.
+
+```scrut
+$ echo '{ local = { outputs = { "rustfmt.toml" = { max_width = 110 } } } }' > agree/gens.ncl
+```
+
+```scrut
+$ gens -C agree sync
+rustfmt.toml#max_width: 100 → 110, from no registry entry
 ```
 
 ```scrut

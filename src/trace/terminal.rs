@@ -102,11 +102,10 @@ impl Terminal<'_> {
         let values = if count == 1 { "value" } else { "values" };
         let settled = trace.settled();
         if settled {
-            let them = if count == 1 { "it" } else { "them" };
             writeln!(
                 f,
                 "{address}: {count} {values}, {}",
-                self.paint(Tone::Settled, &format!("as gens wrote {them}"))
+                self.paint(Tone::Settled, &trace.settled_said())
             )?;
         } else {
             writeln!(f, "{address}: {count} {values}")?;

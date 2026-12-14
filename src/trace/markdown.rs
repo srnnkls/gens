@@ -45,7 +45,7 @@ pub(crate) fn markdown(trace: &Trace) -> String {
     let count = trace.parts.len();
     let values = if count == 1 { "value" } else { "values" };
     if trace.settled() {
-        let _ = writeln!(out, "{count} {values}, as gens wrote them");
+        let _ = writeln!(out, "{count} {values}, {}", trace.settled_said());
     } else {
         let _ = writeln!(out, "{count} {values}");
     }

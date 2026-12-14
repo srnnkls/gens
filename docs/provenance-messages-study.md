@@ -6,7 +6,7 @@ Status: Decided 2026-12-14.
 
 `gens explain` (now `gens trace`), sync's report lines and gens lsp's hover answered "where does this value come from?" with one line per unit, `ADDRESS ← ORIGIN @ REGISTRY COMMIT[, set in gens.ncl] (STATUS)`. Of eleven addresses sampled in this repository and the scrut suite, five get a correct answer: tables, lists and files gens writes values into answer "not owned", a `gens.Init` field set in `gens.ncl` loses "set in gens.ncl", and no answer names a value, a file and line, or what the next sync writes.
 
-The design fixes the facts first and then the wording, and persists nothing new:
+The design fixes the facts first and then the wording, and persists one addition, the values gens adopted without writing them:
 
 - A value the registry-only evaluation takes from the project, a `gens.Init` or contract-only input, counts as the project's; every other source stays decided by comparing the registry-only evaluation with the merged one.
 - `explain` and hover answer every unit an address covers, by one rule.
@@ -129,7 +129,7 @@ Its first line serves echo areas and ElDoc alone; the current value comes from t
 | G4 beside the file's value | status | status and next-sync value | status and next-sync value |
 | G8 to see what an update changes | `sync --check`, then `explain` per line | `sync --check` prints old → new | same |
 | L2 answered twice / per-client code | 0 / 0 | 0 / 0 | 0 / 0 |
-| Persisted additions | – | none | none |
+| Persisted additions | – | none | the adopted units (P10) |
 
 ## Costs
 
@@ -155,9 +155,10 @@ Two-layer provenance views exist (nixos-option, Helm, Ansible); per-file hash dr
 | P6 | Locations | G2 | Keep the registry-only position and the winner's own value position apart from the key-name fallback; print them, never the fallback; nothing persisted | A merge hook in the Nickel fork recording every operand: a permanent patch for layers the project's rules exclude, and still blind to computed values |
 | P7 | Editor | L2, G2 | Markdown hover, definition to the winner, declaration to the default in written files, Nickel-file hover over overridden defaults | Inlay hints and code lens: off or stripped in three clients, so they could only repeat hover |
 | P8 | Command name | G7 | `gens trace`: a verb that names following a value to its source | `explain`, which names no provenance; `blame`, git's per-line authorship |
-| P9 | Resolving a conflict | G4, G7 | One rule, two sides, for `init` and `sync`: `--keep` writes the file's value into `gens.ncl` as an override where a registry's package sets it at a field, `--replace` writes the package's, including over a deletion; `--adopt` takes over values the file and the package agree on and writes nothing; each records what it settles as gens's | `--adopt`, named for keeping but writing the package's value, beside an `init`-only `--keep` that left kept values unrecorded and edits unhandled |
+| P9 | Resolving a conflict | G4, G7 | One rule, two sides, for `init` and `sync`: `--keep` writes the file's value into `gens.ncl` as an override where a registry's package sets it at a field, `--replace` writes the package's, including over a deletion; `--adopt` takes over values the file and the package agree on and writes nothing; each records what it settles as gens's |
+| P10 | Adopted values | G2, G4 | `.gens/state.ncl` notes the units gens recorded without writing them, adopted by any of the three flags, until gens first writes them; answers say "adopted by gens as the file held it" where they would say "as gens wrote it" | Nothing persisted, which reads an adopted value as one gens wrote, a value it never checked against a write of its own | `--adopt`, named for keeping but writing the package's value, beside an `init`-only `--keep` that left kept values unrecorded and edits unhandled |
 
-All nine decisions ship together, P1 and P2 with the seeded status fix as their bookkeeping.
+All ten decisions ship together, P1 and P2 with the seeded status fix as their bookkeeping.
 
 ## Open questions
 

@@ -57,6 +57,7 @@ pub(crate) struct Part {
     pub(crate) held: Option<String>,
     pub(crate) next: Option<String>,
     pub(crate) standing: Standing,
+    pub(crate) acquired: Acquired,
     pub(crate) hold: Option<Hold>,
     pub(crate) lineage: Option<Lineage>,
     pub(crate) setter: Option<Setter>,
@@ -345,11 +346,17 @@ impl Reader<'_> {
             };
             (setter, Proposed::Unknown)
         };
+        let acquired = if written.is_some_and(|written| written.adopted.contains(unit)) {
+            Acquired::Adopted
+        } else {
+            Acquired::Wrote
+        };
         Part {
             unit: Some(unit.clone()),
             held,
             next,
             standing,
+            acquired,
             hold: keeping,
             lineage,
             setter,
@@ -401,11 +408,17 @@ impl Reader<'_> {
             });
             (setter, Proposed::Unknown, hold)
         };
+        let acquired = if written.is_some_and(|written| written.adopted) {
+            Acquired::Adopted
+        } else {
+            Acquired::Wrote
+        };
         Part {
             unit: None,
             held: None,
             next: None,
             standing,
+            acquired,
             hold,
             lineage,
             setter,
@@ -704,6 +717,14 @@ fn owned_container(
         .any(|container| container != unit && container.covers(unit))
 }
 
+/// How gens came to hold a value as its own: by writing it, or by adopting it as the file held
+/// it, which lasts until gens writes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Acquired {
+    Wrote,
+    Adopted,
+}
+
 /// Where a value stands, as a color shows it.
 #[derive(Clone, Copy)]
 pub(crate) enum Tone {
@@ -716,10 +737,20 @@ pub(crate) enum Tone {
 impl Standing {
     /// What the standing says, with what the file holds and what gens writes there; the same
     /// words in a trace, a hover and a sync's report line.
-    fn said(&self, held: Option<&str>, next: Option<&str>) -> (Tone, String) {
+    fn said(&self, held: Option<&str>, next: Option<&str>, came: Acquired) -> (Tone, String) {
         let next = next.unwrap_or("the package's version");
+        let wrote = match came {
+            Acquired::Wrote => "wrote",
+            Acquired::Adopted => "adopted",
+        };
         match self {
-            Self::Written => (Tone::Settled, "as gens wrote it".to_owned()),
+            Self::Written => (
+                Tone::Settled,
+                match came {
+                    Acquired::Wrote => "as gens wrote it".to_owned(),
+                    Acquired::Adopted => "adopted by gens as the file held it".to_owned(),
+                },
+            ),
             Self::Seeded => (
                 Tone::Settled,
                 "seeded by gens, the project's since".to_owned(),
@@ -734,11 +765,11 @@ impl Standing {
             ),
             Self::Replaced => (
                 Tone::Pending,
-                format!("as gens wrote it; gens now writes {next}"),
+                format!("as gens {wrote} it; gens now writes {next}"),
             ),
             Self::Dropped => (
                 Tone::Pending,
-                "as gens wrote it; no package writes it any more, so gens removes it".to_owned(),
+                format!("as gens {wrote} it; no package writes it any more, so gens removes it"),
             ),
             Self::Released => (
                 Tone::Pending,
@@ -752,9 +783,9 @@ impl Standing {
                 Tone::Conflict,
                 match held {
                     Some(held) => {
-                        format!("edited to {held} since gens wrote it; gens would write {next}")
+                        format!("edited to {held} since gens {wrote} it; gens would write {next}")
                     }
-                    None => format!("edited since gens wrote it; gens would write {next}"),
+                    None => format!("edited since gens {wrote} it; gens would write {next}"),
                 },
             ),
             Self::Foreign => (
@@ -766,7 +797,7 @@ impl Standing {
             ),
             Self::Deleted => (
                 Tone::Conflict,
-                format!("deleted since gens wrote it; gens would write {next}"),
+                format!("deleted since gens {wrote} it; gens would write {next}"),
             ),
             Self::Blocked(reason) => (Tone::Conflict, reason.clone()),
             Self::Added => (Tone::Quiet, "added in the file, not gens's".to_owned()),
@@ -868,7 +899,7 @@ impl Part {
     /// The standing as words, with its tone.
     fn standing_said(&self) -> (Tone, String) {
         self.standing
-            .said(self.held.as_deref(), self.next.as_deref())
+            .said(self.held.as_deref(), self.next.as_deref(), self.acquired)
     }
 
     /// The standing and the flags that settle it, as a sync's report line says them.
@@ -1043,7 +1074,26 @@ fn plain(place: &Place) -> String {
 }
 
 impl Trace {
-    /// Whether every part stands where gens wrote it.
+    /// How gens came to hold its settled parts, as a header names it.
+    fn settled_said(&self) -> String {
+        let adopted = self
+            .parts
+            .iter()
+            .any(|part| part.acquired == Acquired::Adopted);
+        let wrote = self
+            .parts
+            .iter()
+            .any(|part| part.acquired == Acquired::Wrote);
+        let how = match (wrote, adopted) {
+            (true, true) => "wrote or adopted",
+            (false, true) => "adopted",
+            _ => "wrote",
+        };
+        let them = if self.parts.len() == 1 { "it" } else { "them" };
+        format!("as gens {how} {them}")
+    }
+
+    /// Whether every part stands where gens wrote or adopted it.
     fn settled(&self) -> bool {
         self.parts
             .iter()
@@ -1131,7 +1181,13 @@ mod tests {
         ];
         let mut page = String::from("standing\n");
         for standing in standings {
-            let _ = writeln!(page, "  {:?}: {}", standing, standing.said(held, next).1);
+            let wrote = standing.said(held, next, Acquired::Wrote).1;
+            let adopted = standing.said(held, next, Acquired::Adopted).1;
+            if wrote == adopted {
+                let _ = writeln!(page, "  {standing:?}: {wrote}");
+            } else {
+                let _ = writeln!(page, "  {standing:?}: {wrote} | adopted: {adopted}");
+            }
         }
         page.push_str("keeping\n");
         for hold in [Hold::Kept, Hold::Seeded, Hold::Frozen] {
@@ -1171,6 +1227,7 @@ mod tests {
                 held: held.map(str::to_owned),
                 next: next.map(str::to_owned),
                 standing: Standing::Written,
+                acquired: Acquired::Wrote,
                 hold: Some(Hold::Kept),
                 lineage: Some(lineage.clone()),
                 setter: Some(setter),
@@ -1196,17 +1253,17 @@ mod tests {
     }
 
     const CATALOG: &str = r#"standing
-  Written: as gens wrote it
+  Written: as gens wrote it | adopted: adopted by gens as the file held it
   Seeded: seeded by gens, the project's since
   Declared: holds what gens writes, but gens did not write it
   Absent: not in the file; gens writes 100
-  Replaced: as gens wrote it; gens now writes 100
-  Dropped: as gens wrote it; no package writes it any more, so gens removes it
+  Replaced: as gens wrote it; gens now writes 100 | adopted: as gens adopted it; gens now writes 100
+  Dropped: as gens wrote it; no package writes it any more, so gens removes it | adopted: as gens adopted it; no package writes it any more, so gens removes it
   Released: no package writes it any more; gens leaves it to the project
   Forced("holds a comment"): holds a comment; gens writes 100 over it
-  Edited: edited to 120 since gens wrote it; gens would write 100
+  Edited: edited to 120 since gens wrote it; gens would write 100 | adopted: edited to 120 since gens adopted it; gens would write 100
   Foreign: 120 set outside gens; gens would write 100
-  Deleted: deleted since gens wrote it; gens would write 100
+  Deleted: deleted since gens wrote it; gens would write 100 | adopted: deleted since gens adopted it; gens would write 100
   Blocked("the member sets lints of its own"): the member sets lints of its own
   Added: added in the file, not gens's
 keeping

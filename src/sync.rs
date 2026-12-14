@@ -156,6 +156,16 @@ pub(crate) fn sync(
         .map(|target| (target.file.clone(), (target.format, target.schema.clone())))
         .collect();
     let plan = meros::plan(&meros::read(targets)?, Force::Off)?;
+    let unchanged: BTreeSet<(PathBuf, meros::UnitKey)> = plan
+        .targets()
+        .flat_map(|target| {
+            target
+                .outcomes()
+                .iter()
+                .filter(|(_, outcome)| **outcome == Outcome::Unchanged)
+                .map(|(key, _)| (target.file().to_owned(), key.clone()))
+        })
+        .collect();
     let texts = text::plan(root, &declaration, &state, existing)?;
     let mut reader = Reader {
         declaration: &declaration,
@@ -179,7 +189,7 @@ pub(crate) fn sync(
     if action == Action::Apply && verdict == Verdict::Aligned {
         let applied = meros::apply(plan)?;
         text::apply(root, &texts)?;
-        let mut written = written(root, applied, &declaration, &state, &absent)?;
+        let mut written = written(root, applied, &declaration, &state, &absent, &unchanged)?;
         for planned in texts {
             let Some(text) = planned.written else {
                 continue;
@@ -427,14 +437,16 @@ fn lineage(
 }
 
 /// The state an applied plan leaves: per file still holding owned units, its record, the
-/// lineage of each unit, and the containers they lie in. A file gens created that it no longer
-/// writes into is removed once empty.
+/// lineage of each unit, the containers they lie in, and the units adopted as the file held
+/// them: recorded anew or with another hash while left `unchanged`, or adopted before and left
+/// so since. A file gens created that it no longer writes into is removed once empty.
 fn written(
     root: &Path,
     applied: Applied,
     declaration: &Declaration,
     before: &State,
     absent: &BTreeSet<ProjectFile>,
+    unchanged: &BTreeSet<(PathBuf, meros::UnitKey)>,
 ) -> Result<State> {
     let mut state = State::default();
     for target in applied.targets {
@@ -470,8 +482,25 @@ fn written(
                 Some((lineage.origin.package().to_owned(), registry))
             })
             .collect();
+        let last = before.get(&file);
+        let adopted = target
+            .record
+            .entries
+            .iter()
+            .filter(|(key, entry)| {
+                let unit = UnitPath::recorded(key);
+                matches!(entry, meros::Entry::Owned { .. })
+                    && unchanged.contains(&(target.file.clone(), (*key).clone()))
+                    && last.is_none_or(|last| {
+                        last.adopted.contains(&unit)
+                            || last.record.entries.get(*key) != Some(*entry)
+                    })
+            })
+            .map(|(key, _)| UnitPath::recorded(key))
+            .collect();
         let written = Written {
             record: target.record,
+            adopted,
             registries,
             origins: lineages
                 .into_iter()

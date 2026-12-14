@@ -123,7 +123,8 @@ side:
 A value the file already holds where the package declares the same one is not gens's either: gens
 did not write it, so it neither updates nor removes it. `--adopt` takes over every such value
 and writes nothing, the safe first step in a project that had its setup before gens; `--keep` and
-`--replace` take them over too. `--keep` resolves only what an
+`--replace` take them over too. `.gens/state.ncl` notes each value gens adopted, and `gens trace`
+says "adopted by gens as the file held it" until gens first writes it. `--keep` resolves only what an
 override reaches: a value a registry's package sets at one of its fields. A value `gens.ncl`
 already sets is kept by changing it there, a deleted value has nothing to keep, and a value a
 package computes in its `outputs` or from the project's values, or declares without a registry
