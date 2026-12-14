@@ -7,16 +7,18 @@ let loqui = import loqui in
   },
 }
 & loqui.common
+& {
+  license.terms = 'MitOrApache2 { holder = "Sören Nikolaus", year = "2026" },
+  hk.layers.gens.heavy.scrut = {
+    glob = ["src/**/*.rs", "core/**", "registry/**", "tests/scrut/**", "Cargo.lock"],
+    check = "mise run test:scrut",
+  },
+}
+& loqui.ci
 & loqui.rust
 & {
-  license.terms = 'MitOrApache2 {
-    holder = "Sören Nikolaus",
-    year = "2026",
-  },
   cargo.package.repository = "https://github.com/srnnkls/gens",
-}
-& {
-  deny = {
+  cargo-deny = {
     licenses.allow = [
       "Apache-2.0",
       "Apache-2.0 WITH LLVM-exception",
@@ -31,3 +33,4 @@ let loqui = import loqui in
     sources.allow-org.github = ["srnnkls"],
   },
 }
+& loqui.git
