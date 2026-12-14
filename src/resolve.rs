@@ -12,7 +12,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::defaults;
@@ -38,24 +38,27 @@ pub(crate) struct Resolved {
     evaluate: bool,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 struct Packages {
     top_level: BTreeMap<String, PathBuf>,
     packages: Vec<Dependency>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Dependency {
     parent: PathBuf,
     name: String,
     path: PathBuf,
 }
 
+/// Where gens keeps the packages a project last resolved to, in the project's directory in its cache.
+const LAST: &str = "resolved.json";
+
 /// The resolution of the nearest `gens.ncl` above `file`. A file in gens's store belongs to the
 /// project that imported it, so gens leaves it to the language server, as a file under no
 /// `gens.ncl`. A project gens cannot resolve now, as one whose `gens.ncl` does not parse or whose
-/// registries are not fetched yet, is answered without packages, its error printed, and with the
-/// files whose change may resolve it watched.
+/// registries are not fetched yet, is answered with the packages it last resolved to that remain,
+/// its error printed, and with the files whose change may resolve it watched.
 pub(crate) fn answer(file: &Path) -> Result<Answer> {
     let file = std::path::absolute(file)?;
     let store = fetch::store()?;
@@ -70,9 +73,11 @@ pub(crate) fn answer(file: &Path) -> Result<Answer> {
         root.join(LOCK),
         std::env::current_exe()?,
     ];
+    let last = registry::project_dir(&root)?.join(LAST);
     let packages = match resolve(&root, &store) {
         Ok((packages, inputs)) => {
             watch.extend(inputs);
+            write(&last, &serde_json::to_string_pretty(&packages)?)?;
             packages
         }
         Err(error) => {
@@ -85,7 +90,7 @@ pub(crate) fn answer(file: &Path) -> Result<Answer> {
                     .map(|commit| store.join(commit)),
             );
             watch.extend(path_registries(&root));
-            Packages::default()
+            remaining(&last)
         }
     };
     watch.sort();
@@ -95,6 +100,19 @@ pub(crate) fn answer(file: &Path) -> Result<Answer> {
         watch,
         evaluate: false,
     }))
+}
+
+/// The packages written to `path` whose directories remain.
+fn remaining(path: &Path) -> Packages {
+    let mut packages: Packages = fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    packages.top_level.retain(|_, dir| dir.is_dir());
+    packages
+        .packages
+        .retain(|dependency| dependency.path.is_dir());
+    packages
 }
 
 /// The directories of the path registries `gens.ncl` declares, as far as it parses.

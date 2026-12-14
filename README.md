@@ -244,9 +244,10 @@ for a file under a directory holding a `gens.ncl`. Projects hold no file for it.
 them as JSON with the files whose change makes them stale, which nls watches. What gens generates is
 written to disk first, so a definition into it opens a file: a registry's index into its checkout in
 the store; the `files`, `glob` and `host` packages the core library imports into the project's
-directory in gens's cache. A project gens cannot resolve yet, as one whose registries are not
-fetched, answers without packages until a sync. A file in the store belongs to the project whose
-imports reached it. nls's own evaluation stays off in the project: gens evaluates `gens.ncl`
+directory in gens's cache. A project gens cannot resolve now, as one whose `gens.ncl` does not
+parse or whose registries are not fetched, answers the packages it last resolved to that remain on
+disk, so nls keeps finding its imports while gens reports the error. A file in the store belongs to
+the project whose imports reached it. nls's own evaluation stays off in the project: gens evaluates `gens.ncl`
 otherwise than a plain Nickel evaluation does, and gens lsp reports its errors. This needs nls from
 `srnnkls/nickel`, which runs package drivers.
 
