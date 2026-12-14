@@ -48,6 +48,10 @@
   # repositories other than the submodules `.gitmodules` declares.
   glob = import glob,
 
+  # The paths of the project's files a pattern matches, each to an empty record:
+  # `gens.paths."**/src/main.rs"`, filtered as `gens.glob` is but without reading the files.
+  paths = import paths,
+
   # The oldest gens the project and every registry it uses allow, the newest `gens` among their
   # manifests, as written: `gens.min_version` is "0.2" for a project needing loqui's "0.2" alone.
   min_version = import min_version,

@@ -82,6 +82,7 @@ files
 glob
 host
 min_version
+paths
 ```
 
 ```scrut
@@ -127,6 +128,7 @@ gens
 glob
 host
 min_version
+paths
 not fetched yet
 ```
 
@@ -150,6 +152,7 @@ glob
 host
 loqui
 min_version
+paths
 true
 ```
 
@@ -176,7 +179,7 @@ true
 $ mv gens.keep "$project/gens.ncl"
 ```
 
-`files`, `glob` and `host` name the packages gens writes, so no registry takes those names:
+`files`, `glob`, `paths` and `host` name the packages gens writes, so no registry takes those names:
 
 ```scrut
 $ cp "$project/gens.ncl" gens.keep && printf '& { registries.files.path = "%s" }\n' "$registry/loqui" >> "$project/gens.ncl" && gens -C "$project" sync 2>&1

@@ -2,9 +2,9 @@
 
 gens's core library, which every package imports as `import gens`: `place`, which puts an
 output's files into the project, the layouts of files whose place depends on the project
-(`layouts/`), what packages read of the project (`files`, `glob`, and `facts` parsed from them in
-`facts.ncl` and `facts/`), `host`, what `gens init` reads of the host, `min_version`, the oldest gens
-the project and its registries allow, the markers gens reads
+(`layouts/`), what packages read of the project (`files`, `glob`, `paths`, and `facts` parsed
+from them in `facts.ncl` and `facts/`), `host`, what `gens init` reads of the host, `min_version`,
+the oldest gens the project and its registries allow, the markers gens reads
 (`freeze`, `refuse`, `alone`, `Seed`, `Init`), and `defaults`, which declares a record of data as
 defaults. gens is built with this directory and writes it into its store; every gens reads its
 own. The packages themselves live in registries
