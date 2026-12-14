@@ -194,7 +194,7 @@ channel = "1.101.0"
 The sync is refused, naming both packages.
 
 ```scrut
-$ mkdir extra && echo '{ width = { other = { outputs = { "rustfmt.toml" = { max_width = 80 } } } } }' > extra/main.ncl
+$ mkdir extra && echo '{ width = { other = { width | default = 80, outputs = { "rustfmt.toml" = { max_width = other.width } } } } }' > extra/main.ncl
 ```
 
 ```scrut
@@ -209,7 +209,7 @@ $ cat > "$project/gens.ncl" <<'NCL'
 
 ```scrut
 $ gens -C "$project" sync --registry loqui="$registry/loqui" 2>&1
-error: rustfmt.toml#max_width: written by rust.format.max_width and by other.outputs."rustfmt.toml".max_width as max_width
+error: rustfmt.toml#max_width: written by rust.format.max_width and by other.width as max_width
 [1]
 ```
 
@@ -516,9 +516,13 @@ $ echo '{ common = import "common.ncl" }' > common/main.ncl
 $ cat > common/common.ncl <<'NCL'
 > let gens = import gens in
 > {
+>   common = {
+>     hook | default = import "hk.pkl" as 'Text,
+>     tools | default = { hk = "1.2.0", pkl = "0.28.0" },
+>   },
 >   common.outputs = {
->     ".loqui/hk/common.pkl" = import "hk.pkl" as 'Text,
->     ".config/mise/conf.d/loqui.toml" = { tools = { hk = "1.2.0", pkl = "0.28.0" } },
+>     ".loqui/hk/common.pkl" = common.hook,
+>     ".config/mise/conf.d/loqui.toml" = { tools = common.tools },
 >     "NOTES.md" | gens.Seed = "Notes for this project.\n",
 >   },
 > }
@@ -535,9 +539,9 @@ $ cat > whole/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C whole sync
-.config/mise/conf.d/loqui.toml#tools.hk: created ← common.outputs.".config/mise/conf.d/loqui.toml".tools.hk @ common
-.config/mise/conf.d/loqui.toml#tools.pkl: created ← common.outputs.".config/mise/conf.d/loqui.toml".tools.pkl @ common
-.loqui/hk/common.pkl: created ← common.outputs.".loqui/hk/common.pkl" @ common
+.config/mise/conf.d/loqui.toml#tools.hk: created ← common.tools.hk @ common
+.config/mise/conf.d/loqui.toml#tools.pkl: created ← common.tools.pkl @ common
+.loqui/hk/common.pkl: created ← common.hook @ common
 NOTES.md: created ← common.outputs."NOTES.md" @ common
 ```
 
@@ -555,7 +559,7 @@ $ gens -C whole sync --check
 
 ```scrut
 $ gens -C whole explain .loqui/hk/common.pkl
-.loqui/hk/common.pkl ← common.outputs.".loqui/hk/common.pkl" @ common (as written)
+.loqui/hk/common.pkl ← common.hook @ common (as written)
 ```
 
 An edited file conflicts; an edited seeded file is the project's.
@@ -570,7 +574,7 @@ $ echo 'More notes.' >> whole/NOTES.md
 
 ```scrut
 $ gens -C whole sync
-.loqui/hk/common.pkl: conflict, edited since written ← common.outputs.".loqui/hk/common.pkl" @ common
+.loqui/hk/common.pkl: conflict, edited since written ← common.hook @ common
 [1]
 ```
 
@@ -590,9 +594,9 @@ $ echo '{}' > whole/gens.ncl
 
 ```scrut
 $ gens -C whole sync
-.config/mise/conf.d/loqui.toml#tools.hk: removed ← common.outputs.".config/mise/conf.d/loqui.toml".tools.hk @ common
-.config/mise/conf.d/loqui.toml#tools.pkl: removed ← common.outputs.".config/mise/conf.d/loqui.toml".tools.pkl @ common
-.loqui/hk/common.pkl: removed ← common.outputs.".loqui/hk/common.pkl" @ common
+.config/mise/conf.d/loqui.toml#tools.hk: removed ← common.tools.hk @ common
+.config/mise/conf.d/loqui.toml#tools.pkl: removed ← common.tools.pkl @ common
+.loqui/hk/common.pkl: removed ← common.hook @ common
 NOTES.md: released ← common.outputs."NOTES.md" @ common
 ```
 
@@ -620,12 +624,12 @@ $ mkdir -p whole/.loqui/hk && echo 'amends "old.pkl"' > whole/.loqui/hk/common.p
 
 ```scrut
 $ gens -C whole sync | grep common.pkl
-.loqui/hk/common.pkl: conflict, set outside gens; --adopt takes it over ← common.outputs.".loqui/hk/common.pkl" @ common
+.loqui/hk/common.pkl: conflict, set outside gens; --adopt takes it over ← common.hook @ common
 ```
 
 ```scrut
 $ gens -C whole sync --adopt | grep common.pkl
-.loqui/hk/common.pkl: replaced ← common.outputs.".loqui/hk/common.pkl" @ common
+.loqui/hk/common.pkl: replaced ← common.hook @ common
 ```
 
 A template is a file in its own format with Nickel interpolations, `import "…" as 'Template`: a
@@ -641,7 +645,7 @@ $ cat > common/python.pkl <<'PKL'
 
 ```scrut
 $ cat > common/templated.ncl <<'NCL'
-> { templated = { outputs = { ".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) { python = "3.13" } } } }
+> { templated = { python | default = "3.13", outputs = { ".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) { python = templated.python } } } }
 > NCL
 ```
 
@@ -670,7 +674,7 @@ python = "3.13"
 
 ```scrut
 $ cat > common/templated.ncl <<'NCL'
-> { templated = { outputs = { ".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) {} } } }
+> { templated = { values | default = {}, outputs = { ".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) templated.values } } }
 > NCL
 ```
 
@@ -804,7 +808,7 @@ error: ci.toml#licenses: 'Mit has no form in a data file; match it to plain data
 ## A registry's packages declare defaults
 
 Every value a registry's package declares is a default, so a project overrides it with a plain
-field. A package value at any other priority is refused, naming it; `outputs` only routes values.
+field. A package value at any other priority is refused, naming it.
 
 ```scrut
 $ mkdir strict own && echo '{ strict = import "strict.ncl" }' > strict/main.ncl
@@ -827,6 +831,23 @@ $ cat > own/gens.ncl <<'NCL'
 ```scrut
 $ gens -C own sync 2>&1
 error: registry strict: strict.data.name and 1 more value are not `| default`; a package declares every value a default, data through `gens.defaults`, so a project overrides one with a plain field
+[1]
+```
+
+`outputs` only routes a package's values: a constant it writes itself has no field a project
+overrides, and is refused too. A value computed from the package's values passes, and so does one
+declared `| default` or `gens.Seed`.
+
+```scrut
+$ cat > strict/strict.ncl <<'NCL'
+> let gens = import gens in
+> { strict = gens.defaults { data.name = "x" } & { outputs = { "strict.toml" = { name = "v%{strict.data.name}", tier | default = "free", size = 1 } } } }
+> NCL
+```
+
+```scrut
+$ gens -C own sync 2>&1
+error: registry strict: strict.outputs."strict.toml".size is a constant; declare it as a package field `| default` and route it
 [1]
 ```
 

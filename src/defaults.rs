@@ -1,6 +1,7 @@
 //! A registry's packages declare every value `| default`, so a project overrides any of them with a
-//! plain field; `outputs` only routes those values into files. `gens.defaults` marks a record of data so by rebuilding its fields, which drops
-//! their other annotations: an annotated field inside one is refused before it is lost.
+//! plain field; `outputs` only routes those values into files, and a constant it writes itself is
+//! refused. `gens.defaults` marks a record of data so by rebuilding its fields, which drops their
+//! other annotations: an annotated field inside one is refused before it is lost.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -8,10 +9,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nickel_lang_core::ast::record::FieldPathElem;
-use nickel_lang_core::ast::{Ast, Import, Node, primop::PrimOp};
+use nickel_lang_core::ast::typ::{Type, TypeF};
+use nickel_lang_core::ast::{Ast, Import, MergePriority, Node, primop::PrimOp};
 use nickel_lang_core::cache::InputFormat;
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::identifier::Ident;
+use nickel_lang_core::position::TermPos;
 use nickel_lang_core::pretty::ident_quoted;
 use nickel_lang_core::traverse::{TraverseAlloc, TraverseControl};
 
@@ -34,20 +37,116 @@ pub(crate) fn require(
     value: NickelValue,
 ) -> Result<()> {
     let mut found = Vec::new();
-    undefaulted(nickel, value, &mut vec![package.to_owned()], &mut found)?;
-    let Some(first) = found.first() else {
+    undefaulted(
+        nickel,
+        value.clone(),
+        &mut vec![package.to_owned()],
+        &mut found,
+    )?;
+    if let Some(which) = counted(&found) {
+        return Err(format!(
+            "registry {registry}: {which} not `| default`; a package declares every value a \
+             default, data through `gens.defaults`, so a project overrides one with a plain field"
+        )
+        .into());
+    }
+    let record = nickel.shallow(value)?;
+    let mut keys = vec![package.to_owned(), "outputs".to_owned()];
+    let found = nickel
+        .definition(nickel::name_position(&record, "outputs"), |ast, _| {
+            let mut found = Vec::new();
+            constants(ast, &mut keys, &mut found);
+            found
+        })?
+        .unwrap_or_default();
+    let Some((first, at)) = found.first() else {
         return Ok(());
     };
     let which = match found.len() - 1 {
+        0 => format!("{first} is a constant; declare it"),
+        1 => format!("{first} and 1 more value are constants; declare each"),
+        more => format!("{first} and {more} more values are constants; declare each"),
+    };
+    let message =
+        format!("registry {registry}: {which} as a package field `| default` and route it");
+    Err(match at.into_opt() {
+        Some(span) => nickel.refusal(message, span),
+        None => message.into(),
+    })
+}
+
+/// The first of some values' paths, and how many more there are.
+fn counted(found: &[String]) -> Option<String> {
+    let first = found.first()?;
+    Some(match found.len() - 1 {
         0 => format!("{first} is"),
         1 => format!("{first} and 1 more value are"),
         more => format!("{first} and {more} more values are"),
-    };
-    Err(format!(
-        "registry {registry}: {which} not `| default`; a package declares every value a default, \
-         data through `gens.defaults`, so a project overrides one with a plain field"
+    })
+}
+
+/// The paths of the constants in `outputs`'s record literals, the values that read no variable but
+/// `std`, with where each is written, leaving out those declared `| default` or `gens.Seed`.
+fn constants(ast: &Ast<'_>, keys: &mut Vec<String>, into: &mut Vec<(String, TermPos)>) {
+    match &ast.node {
+        Node::Record(record) => {
+            for def in record.field_defs {
+                let metadata = &def.metadata;
+                let Some(value) = &def.value else { continue };
+                if metadata.priority == MergePriority::Bottom
+                    || seeded(metadata.annotation.contracts)
+                {
+                    continue;
+                }
+                let depth = keys.len();
+                keys.extend(def.path.iter().map(|element| match element {
+                    FieldPathElem::Ident(ident) => ident_quoted(ident.ident()),
+                    FieldPathElem::Expr(_) => "<computed>".to_owned(),
+                }));
+                constants(value, keys, into);
+                keys.truncate(depth);
+            }
+        }
+        Node::PrimOpApp {
+            op: PrimOp::Merge(_),
+            args,
+        } => {
+            for arg in *args {
+                constants(arg, keys, into);
+            }
+        }
+        Node::Let { body, .. } => constants(body, keys, into),
+        Node::Annotated { inner, .. } => constants(inner, keys, into),
+        _ if !references(ast) => into.push((keys.join("."), ast.pos)),
+        _ => {}
+    }
+}
+
+/// Whether contracts include `gens.Seed`, however the contract is reached.
+fn seeded(contracts: &[Type<'_>]) -> bool {
+    contracts.iter().any(|contract| match &contract.typ {
+        TypeF::Contract(ast) => match &ast.node {
+            Node::Var(name) => name.label() == "Seed",
+            Node::PrimOpApp {
+                op: PrimOp::RecordStatAccess(field),
+                ..
+            } => field.label() == "Seed",
+            _ => false,
+        },
+        _ => false,
+    })
+}
+
+/// Whether a value reads a variable but `std`, as a package field or a function's parameter.
+fn references(ast: &Ast<'_>) -> bool {
+    ast.traverse_ref(
+        &mut |node: &Ast<'_>, (): &()| match &node.node {
+            Node::Var(name) if name.label() != "std" => TraverseControl::Return(()),
+            _ => TraverseControl::Continue,
+        },
+        &(),
     )
-    .into())
+    .is_some()
 }
 
 fn undefaulted(

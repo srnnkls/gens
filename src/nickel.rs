@@ -287,6 +287,25 @@ impl Nickel {
         value.closurize(&mut self.context.cache, Environment::new())
     }
 
+    /// An error gens raises about a value Nickel read, at where the value is written.
+    pub(crate) fn refusal(&self, message: String, at: RawSpan) -> Box<dyn std::error::Error> {
+        let label = codespan_reporting::diagnostic::Label::primary(
+            at.src_id,
+            at.start.to_usize()..at.end.to_usize(),
+        );
+        Box::new(Reported {
+            diagnostics: vec![
+                Diagnostic::error()
+                    .with_message(message.clone())
+                    .with_labels(vec![label]),
+            ],
+            text: message,
+            files: self.context.import_resolver.sources.files().clone(),
+            static_: false,
+            declaration: false,
+        })
+    }
+
     /// Renders an error with the sources it points into, without the leading `error: ` gens
     /// prints before every error.
     fn report(&self, error: NickelError) -> Box<dyn std::error::Error> {
