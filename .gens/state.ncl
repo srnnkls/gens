@@ -36,20 +36,20 @@
       },
     },
     origins = {
-      "concurrency.cancel-in-progress" = "ci/ci.outputs.\".github/workflows/ci.yml\".concurrency.cancel-in-progress",
-      "concurrency.group" = "ci/ci.outputs.\".github/workflows/ci.yml\".concurrency.group",
-      "jobs.gate.runs-on" = "ci/ci.outputs.\".github/workflows/ci.yml\".jobs.gate.runs-on",
-      "jobs.gate.steps" = "ci/ci.outputs.\".github/workflows/ci.yml\".jobs.gate.steps",
-      "jobs.gate.strategy" = "ci/ci.outputs.\".github/workflows/ci.yml\".jobs.gate.strategy",
-      "jobs.gate.timeout-minutes" = "ci/ci.outputs.\".github/workflows/ci.yml\".jobs.gate.timeout-minutes",
-      name = "ci/ci.outputs.\".github/workflows/ci.yml\".name",
-      on = "ci/ci.outputs.\".github/workflows/ci.yml\".on",
-      "permissions.contents" = "ci/ci.outputs.\".github/workflows/ci.yml\".permissions.contents",
+      "concurrency.cancel-in-progress" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".concurrency.cancel-in-progress",
+      "concurrency.group" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".concurrency.group",
+      "jobs.gate.runs-on" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.runs-on",
+      "jobs.gate.steps" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.steps",
+      "jobs.gate.strategy" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.strategy",
+      "jobs.gate.timeout-minutes" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.timeout-minutes",
+      name = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".name",
+      on = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".on",
+      "permissions.contents" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".permissions.contents",
     },
     registries = {
-      ci = {
+      github-actions = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
     containers = {
@@ -63,7 +63,7 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
     text = {
@@ -74,175 +74,14 @@
   },
   ".loqui/check-pins.py" = {
     registries = {
-      mise = {
+      check-pins = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
     text = {
       hash = "480a2a784bb96e065e8f2ff06a92c99bc8c84e682a6010aff4eb955d80d99433",
-      origin = "mise/mise.outputs.\".loqui/check-pins.py\"",
-      source = 'registry,
-    },
-  },
-  ".loqui/hk/gate.pkl" = {
-    registries = {
-      hk = {
-        registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
-      },
-    },
-    text = {
-      hash = "89b5abc4026932fe2e1499c1f3daafb3322799309baf262f4b85a0c1816c75df",
-      origin = "hk/hk.gate",
-      source = 'registry,
-    },
-  },
-  ".loqui/hk/languages.pkl" = {
-    registries = {
-      hk = {
-        registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
-      },
-    },
-    text = {
-      hash = "14305b4e7b3bd3813d2e6f976e1134cb8ad808a167e33e0e5c15f0ed66891b15",
-      origin = "hk/hk.outputs.\".loqui/hk/languages.pkl\"",
-      source = 'registry,
-    },
-  },
-  ".loqui/hk/layers/rust.json" = {
-    record = {
-      scheme = 'meros-1,
-      entries = {
-        "fast.rust-clippy.check" = { owned = "5a2267f7c7bdbf89dc067fdbc5591546b9c8a5afecd8d11bde2f273baf7ce3da" },
-        "fast.rust-clippy.glob[=\"**/*.rs\"]" = { owned = "7f8123839e5ecadbe8287feaa527881b1aacea2c056b762f2054bbd8849b1a45" },
-        "fast.rust-clippy.glob[=\"**/Cargo.toml\"]" = { owned = "501e415e0c4f7d2d5ad91a19f73d31f9f844e6f8d4e79fcc4503aab832d5962c" },
-        "fast.rust-clippy.glob[=\"Cargo.lock\"]" = { owned = "3f852b47c19916c2a4a804c343092c940ea9c053474b2bdefc04fa35111d9817" },
-        "fast.rust-dist.check" = { owned = "04562be930107f787e83edfd5a6bb3954272fdc105436fd50c0a21dcf1327941" },
-        "fast.rust-dist.depends" = { owned = "021a70259009df22e392283c07801dbafb8908f9fe364782621c1083dfb1cef0" },
-        "fast.rust-dist.fix" = { owned = "b2bee6d447fd41924bf65c2fbb57c533c806d259e0f9b2491fddf7f595a75607" },
-        "fast.rust-dist.glob[=\"**/Cargo.toml\"]" = { owned = "501e415e0c4f7d2d5ad91a19f73d31f9f844e6f8d4e79fcc4503aab832d5962c" },
-        "fast.rust-dist.glob[=\".github/workflows/release.yml\"]" = { owned = "2894eda25569fd8ffc2e7095335841b9ac2a1eb8ba5cc8b267d5c1c7f12b7297" },
-        "fast.rust-dist.glob[=\"dist-workspace.toml\"]" = { owned = "4b489a3cadcd71897bc68795c12b388a534efde0acaf81afd4947b29f12e2a47" },
-        "fast.rust-dist.glob[=\"mise.toml\"]" = { owned = "fdbfde0ef52a8ac3a3b53ca84835962e142db90de1804026e93cac487b07adbe" },
-        "fast.rust-fmt.check" = { owned = "d5a1734de2245f69bb7e3de6444ecf214d76789651c8df46493a7045e19b06da" },
-        "fast.rust-fmt.fix" = { owned = "3a38f81d395003a05bfdb10a928534b59bde95c2f3b68682f094e2b87b50935f" },
-        "fast.rust-fmt.glob[=\"**/*.rs\"]" = { owned = "7f8123839e5ecadbe8287feaa527881b1aacea2c056b762f2054bbd8849b1a45" },
-        "fast.rust-fmt.glob[=\"**/Cargo.toml\"]" = { owned = "501e415e0c4f7d2d5ad91a19f73d31f9f844e6f8d4e79fcc4503aab832d5962c" },
-        "fast.rust-fmt.glob[=\"Cargo.lock\"]" = { owned = "3f852b47c19916c2a4a804c343092c940ea9c053474b2bdefc04fa35111d9817" },
-        "fixers.rust-dist.depends" = { owned = "021a70259009df22e392283c07801dbafb8908f9fe364782621c1083dfb1cef0" },
-        "fixers.rust-dist.fix" = { owned = "b2bee6d447fd41924bf65c2fbb57c533c806d259e0f9b2491fddf7f595a75607" },
-        "fixers.rust-dist.glob[=\"**/Cargo.toml\"]" = { owned = "501e415e0c4f7d2d5ad91a19f73d31f9f844e6f8d4e79fcc4503aab832d5962c" },
-        "fixers.rust-dist.glob[=\".github/workflows/release.yml\"]" = { owned = "2894eda25569fd8ffc2e7095335841b9ac2a1eb8ba5cc8b267d5c1c7f12b7297" },
-        "fixers.rust-dist.glob[=\"dist-workspace.toml\"]" = { owned = "4b489a3cadcd71897bc68795c12b388a534efde0acaf81afd4947b29f12e2a47" },
-        "fixers.rust-dist.glob[=\"mise.toml\"]" = { owned = "fdbfde0ef52a8ac3a3b53ca84835962e142db90de1804026e93cac487b07adbe" },
-        "fixers.rust-fmt.fix" = { owned = "3a38f81d395003a05bfdb10a928534b59bde95c2f3b68682f094e2b87b50935f" },
-        "fixers.rust-fmt.glob[=\"**/*.rs\"]" = { owned = "7f8123839e5ecadbe8287feaa527881b1aacea2c056b762f2054bbd8849b1a45" },
-        "fixers.rust-fmt.glob[=\"**/Cargo.toml\"]" = { owned = "501e415e0c4f7d2d5ad91a19f73d31f9f844e6f8d4e79fcc4503aab832d5962c" },
-        "fixers.rust-fmt.glob[=\"Cargo.lock\"]" = { owned = "3f852b47c19916c2a4a804c343092c940ea9c053474b2bdefc04fa35111d9817" },
-        "heavy.rust-deny.check" = { owned = "c47e558b3261fa17c6f9ad91cc04c35da9a648f2c0d3e1f1bd2157574ce7c018" },
-        "heavy.rust-deny.glob[=\"**/Cargo.toml\"]" = { owned = "501e415e0c4f7d2d5ad91a19f73d31f9f844e6f8d4e79fcc4503aab832d5962c" },
-        "heavy.rust-deny.glob[=\"Cargo.lock\"]" = { owned = "3f852b47c19916c2a4a804c343092c940ea9c053474b2bdefc04fa35111d9817" },
-        "heavy.rust-deny.glob[=\"deny.toml\"]" = { owned = "07625f8734d3776fd5895b437dfcbeba3cc91b19640b122be533ad483f118a70" },
-        "heavy.rust-test.check" = { owned = "6a93c67bd245ebd55f54c6fd0c05165557dc5d47fb0c09f6aa62739077c40341" },
-        "heavy.rust-test.glob[=\"**/*.rs\"]" = { owned = "7f8123839e5ecadbe8287feaa527881b1aacea2c056b762f2054bbd8849b1a45" },
-        "heavy.rust-test.glob[=\"**/Cargo.toml\"]" = { owned = "501e415e0c4f7d2d5ad91a19f73d31f9f844e6f8d4e79fcc4503aab832d5962c" },
-        "heavy.rust-test.glob[=\"Cargo.lock\"]" = { owned = "3f852b47c19916c2a4a804c343092c940ea9c053474b2bdefc04fa35111d9817" },
-      },
-      containers = [
-        "fast",
-        "fast.rust-clippy",
-        "fast.rust-clippy.glob",
-        "fast.rust-dist",
-        "fast.rust-dist.glob",
-        "fast.rust-fmt",
-        "fast.rust-fmt.glob",
-        "fixers",
-        "fixers.rust-dist",
-        "fixers.rust-dist.glob",
-        "fixers.rust-fmt",
-        "fixers.rust-fmt.glob",
-        "heavy",
-        "heavy.rust-deny",
-        "heavy.rust-deny.glob",
-        "heavy.rust-test",
-        "heavy.rust-test.glob",
-      ],
-    },
-    origins = {
-      "fast.rust-clippy.check" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-clippy.check",
-      "fast.rust-clippy.glob[=\"**/*.rs\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-clippy.glob",
-      "fast.rust-clippy.glob[=\"**/Cargo.toml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-clippy.glob",
-      "fast.rust-clippy.glob[=\"Cargo.lock\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-clippy.glob",
-      "fast.rust-dist.check" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-dist.check",
-      "fast.rust-dist.depends" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-dist.depends",
-      "fast.rust-dist.fix" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-dist.fix",
-      "fast.rust-dist.glob[=\"**/Cargo.toml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-dist.glob",
-      "fast.rust-dist.glob[=\".github/workflows/release.yml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-dist.glob",
-      "fast.rust-dist.glob[=\"dist-workspace.toml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-dist.glob",
-      "fast.rust-dist.glob[=\"mise.toml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-dist.glob",
-      "fast.rust-fmt.check" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-fmt.check",
-      "fast.rust-fmt.fix" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-fmt.fix",
-      "fast.rust-fmt.glob[=\"**/*.rs\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-fmt.glob",
-      "fast.rust-fmt.glob[=\"**/Cargo.toml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-fmt.glob",
-      "fast.rust-fmt.glob[=\"Cargo.lock\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fast.rust-fmt.glob",
-      "fixers.rust-dist.depends" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fixers.rust-dist.depends",
-      "fixers.rust-dist.fix" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fixers.rust-dist.fix",
-      "fixers.rust-dist.glob[=\"**/Cargo.toml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fixers.rust-dist.glob",
-      "fixers.rust-dist.glob[=\".github/workflows/release.yml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fixers.rust-dist.glob",
-      "fixers.rust-dist.glob[=\"dist-workspace.toml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fixers.rust-dist.glob",
-      "fixers.rust-dist.glob[=\"mise.toml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fixers.rust-dist.glob",
-      "fixers.rust-fmt.fix" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fixers.rust-fmt.fix",
-      "fixers.rust-fmt.glob[=\"**/*.rs\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fixers.rust-fmt.glob",
-      "fixers.rust-fmt.glob[=\"**/Cargo.toml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fixers.rust-fmt.glob",
-      "fixers.rust-fmt.glob[=\"Cargo.lock\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".fixers.rust-fmt.glob",
-      "heavy.rust-deny.check" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".heavy.rust-deny.check",
-      "heavy.rust-deny.glob[=\"**/Cargo.toml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".heavy.rust-deny.glob",
-      "heavy.rust-deny.glob[=\"Cargo.lock\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".heavy.rust-deny.glob",
-      "heavy.rust-deny.glob[=\"deny.toml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".heavy.rust-deny.glob",
-      "heavy.rust-test.check" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".heavy.rust-test.check",
-      "heavy.rust-test.glob[=\"**/*.rs\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".heavy.rust-test.glob",
-      "heavy.rust-test.glob[=\"**/Cargo.toml\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".heavy.rust-test.glob",
-      "heavy.rust-test.glob[=\"Cargo.lock\"]" = "hk/hk.outputs.\".loqui/hk/layers/rust.json\".heavy.rust-test.glob",
-    },
-    registries = {
-      hk = {
-        registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
-      },
-    },
-    containers = {
-      fast = 'Members,
-      "fast.rust-clippy" = 'Members,
-      "fast.rust-clippy.glob" = 'Set,
-      "fast.rust-dist" = 'Members,
-      "fast.rust-dist.glob" = 'Set,
-      "fast.rust-fmt" = 'Members,
-      "fast.rust-fmt.glob" = 'Set,
-      fixers = 'Members,
-      "fixers.rust-dist" = 'Members,
-      "fixers.rust-dist.glob" = 'Set,
-      "fixers.rust-fmt" = 'Members,
-      "fixers.rust-fmt.glob" = 'Set,
-      heavy = 'Members,
-      "heavy.rust-deny" = 'Members,
-      "heavy.rust-deny.glob" = 'Set,
-      "heavy.rust-test" = 'Members,
-      "heavy.rust-test.glob" = 'Set,
-    },
-    created = true,
-  },
-  ".loqui/rust/cliff.toml" = {
-    registries = {
-      release-plz = {
-        registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
-      },
-    },
-    text = {
-      hash = "8d60bfa9cbdd63c8b0c8ec91c871835687b8147d234741fe62658100f822e4e0",
-      origin = "release-plz/release-plz.changelog",
+      origin = "check-pins/check-pins.script",
       source = 'registry,
     },
   },
@@ -311,7 +150,7 @@
     registries = {
       cargo = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
     containers = {
@@ -328,7 +167,7 @@
     registries = {
       license = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
     text = {
@@ -342,13 +181,26 @@
     registries = {
       license = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
     text = {
       hash = "131dc8c379491f0c8dfa0dfdab1a11c663f18cd3128a387390411ef82305f529",
       seeded = true,
       origin = "license/license.outputs.LICENSE-MIT",
+      source = 'registry,
+    },
+  },
+  "cliff.toml" = {
+    registries = {
+      release-plz = {
+        registry = "loqui",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+      },
+    },
+    text = {
+      hash = "8d60bfa9cbdd63c8b0c8ec91c871835687b8147d234741fe62658100f822e4e0",
+      origin = "release-plz/release-plz.changelog",
       source = 'registry,
     },
   },
@@ -371,7 +223,7 @@
     registries = {
       clippy = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
   },
@@ -413,31 +265,31 @@
       ],
     },
     origins = {
-      "advisories.unmaintained" = "deny/deny.advisories.unmaintained",
-      "advisories.yanked" = "deny/deny.advisories.yanked",
-      "bans.allow-wildcard-paths" = "deny/deny.bans.allow-wildcard-paths",
-      "bans.multiple-versions" = "deny/deny.bans.multiple-versions",
-      "bans.wildcards" = "deny/deny.bans.wildcards",
-      "graph.all-features" = "deny/deny.graph.all-features",
-      "licenses.allow[=\"Apache-2.0 WITH LLVM-exception\"]" = "deny/deny.licenses.allow",
-      "licenses.allow[=\"Apache-2.0\"]" = "deny/deny.licenses.allow",
-      "licenses.allow[=\"BSD-3-Clause\"]" = "deny/deny.licenses.allow",
-      "licenses.allow[=\"CDLA-Permissive-2.0\"]" = "deny/deny.licenses.allow",
-      "licenses.allow[=\"ISC\"]" = "deny/deny.licenses.allow",
-      "licenses.allow[=\"MIT\"]" = "deny/deny.licenses.allow",
-      "licenses.allow[=\"MPL-2.0\"]" = "deny/deny.licenses.allow",
-      "licenses.allow[=\"Unicode-3.0\"]" = "deny/deny.licenses.allow",
-      "licenses.allow[=\"Zlib\"]" = "deny/deny.licenses.allow",
-      "licenses.confidence-threshold" = "deny/deny.licenses.confidence-threshold",
-      "licenses.private.ignore" = "deny/deny.licenses.private.ignore",
-      "sources.allow-org.github[=\"srnnkls\"]" = "deny/deny.sources.allow-org.github",
-      "sources.unknown-git" = "deny/deny.sources.unknown-git",
-      "sources.unknown-registry" = "deny/deny.sources.unknown-registry",
+      "advisories.unmaintained" = "cargo-deny/cargo-deny.advisories.unmaintained",
+      "advisories.yanked" = "cargo-deny/cargo-deny.advisories.yanked",
+      "bans.allow-wildcard-paths" = "cargo-deny/cargo-deny.bans.allow-wildcard-paths",
+      "bans.multiple-versions" = "cargo-deny/cargo-deny.bans.multiple-versions",
+      "bans.wildcards" = "cargo-deny/cargo-deny.bans.wildcards",
+      "graph.all-features" = "cargo-deny/cargo-deny.graph.all-features",
+      "licenses.allow[=\"Apache-2.0 WITH LLVM-exception\"]" = "cargo-deny/cargo-deny.licenses.allow",
+      "licenses.allow[=\"Apache-2.0\"]" = "cargo-deny/cargo-deny.licenses.allow",
+      "licenses.allow[=\"BSD-3-Clause\"]" = "cargo-deny/cargo-deny.licenses.allow",
+      "licenses.allow[=\"CDLA-Permissive-2.0\"]" = "cargo-deny/cargo-deny.licenses.allow",
+      "licenses.allow[=\"ISC\"]" = "cargo-deny/cargo-deny.licenses.allow",
+      "licenses.allow[=\"MIT\"]" = "cargo-deny/cargo-deny.licenses.allow",
+      "licenses.allow[=\"MPL-2.0\"]" = "cargo-deny/cargo-deny.licenses.allow",
+      "licenses.allow[=\"Unicode-3.0\"]" = "cargo-deny/cargo-deny.licenses.allow",
+      "licenses.allow[=\"Zlib\"]" = "cargo-deny/cargo-deny.licenses.allow",
+      "licenses.confidence-threshold" = "cargo-deny/cargo-deny.licenses.confidence-threshold",
+      "licenses.private.ignore" = "cargo-deny/cargo-deny.licenses.private.ignore",
+      "sources.allow-org.github[=\"srnnkls\"]" = "cargo-deny/cargo-deny.sources.allow-org.github",
+      "sources.unknown-git" = "cargo-deny/cargo-deny.sources.unknown-git",
+      "sources.unknown-registry" = "cargo-deny/cargo-deny.sources.unknown-registry",
     },
     registries = {
-      deny = {
+      cargo-deny = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
     sources = {
@@ -518,7 +370,7 @@
     registries = {
       cargo-dist = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
     containers = {
@@ -530,6 +382,19 @@
       "workspace.members" = 'Set,
     },
     created = true,
+  },
+  "hk.pkl" = {
+    registries = {
+      hk = {
+        registry = "loqui",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+      },
+    },
+    text = {
+      hash = "78473a3493686fd954ec8df8226609146dd82145fc59bd9f8c8cdbcf200bd026",
+      origin = "hk/hk.outputs.\"hk.pkl\"",
+      source = 'project,
+    },
   },
   "mise.toml" = {
     record = {
@@ -587,7 +452,7 @@
     registries = {
       mise = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
     containers = {
@@ -613,7 +478,7 @@
     record = {
       scheme = 'meros-1,
       entries = {
-        "workspace.changelog_config" = { seeded = "fa863a321c7952dcb41e6b3ec5fb03d9e404fe16b15f23880d2d4379d07061af" },
+        "workspace.changelog_config" = { seeded = "918ceba2eb81cc6aba814ddcbe2f8545c3616c4e91345388787823ecc3d69fe1" },
         "workspace.git_only" = { seeded = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "workspace.git_release_enable" = { seeded = "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa" },
         "workspace.git_tag_name" = { seeded = "0b33317cc0436b9dac4c3815f796bbcd10b7c087ade48b77b039d63708725366" },
@@ -633,7 +498,7 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
     containers = {
@@ -658,7 +523,7 @@
     registries = {
       cargo = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
     containers = {
@@ -685,7 +550,7 @@
     registries = {
       rustfmt = {
         registry = "loqui",
-        commit = "613f0bbcd3a9f2598792655d254e027bc9f57b81",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
       },
     },
   },
