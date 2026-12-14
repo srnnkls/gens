@@ -336,6 +336,14 @@ impl Origin {
     }
 }
 
+impl Lineage {
+    /// Whether `gens.ncl` can keep another value for the unit: a registry sets it, at a field of
+    /// its package that an override in `gens.ncl` replaces, not computed in `outputs`.
+    pub(crate) fn keepable(&self) -> bool {
+        self.source == Source::Registry && self.origin.path.split('.').nth(1) != Some("outputs")
+    }
+}
+
 /// A commit's abbreviated hash.
 pub(crate) fn short(commit: &str) -> &str {
     commit.get(..7).unwrap_or(commit)

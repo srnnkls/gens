@@ -7,7 +7,7 @@ use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use meros::{Declared, Policy};
+use meros::{Declared, Policy, Value};
 
 use crate::unit::{Container, Lineage, Origin, ProjectFile, Provenance, Source, UnitPath};
 
@@ -22,11 +22,26 @@ pub(crate) struct FileDeclaration {
     pub(crate) sources: BTreeMap<UnitPath, Source>,
     pub(crate) refused: BTreeMap<UnitPath, Refusal>,
     pub(crate) defined: BTreeMap<UnitPath, Definition>,
+    pub(crate) own: BTreeMap<UnitPath, Definition>,
+    pub(crate) proposals: BTreeMap<UnitPath, Proposal>,
+    pub(crate) set_in: BTreeMap<UnitPath, Definition>,
     pub(crate) text: Option<Text>,
 }
 
+/// What the registries' entries alone declare for a unit: their value, none for a file written
+/// whole, and where they write it; or an input the project sets, which the package reads.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Proposal {
+    Value {
+        value: Option<Value>,
+        defined: Option<Definition>,
+    },
+    Input,
+}
+
 /// Where a value is written in the source that won: a package's data or Nickel, or the
-/// project's `gens.ncl` where it overrides the package; a byte range of that file.
+/// project's `gens.ncl` where it overrides the package; a byte range of that file. Absent a
+/// position of its own, a value is defined where its key is named.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Definition {
     pub(crate) file: PathBuf,
@@ -42,12 +57,24 @@ pub(crate) struct Refusal {
 }
 
 /// A file written whole, as text: kept as written, or written once when absent; and who set it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Text {
     pub(crate) body: String,
     pub(crate) policy: Policy,
     pub(crate) source: Source,
     pub(crate) defined: Option<Definition>,
+    pub(crate) proposal: Option<Proposal>,
+    pub(crate) set_in: Option<Definition>,
+}
+
+impl Proposal {
+    /// Where the registries' entries write the value, when they write one.
+    pub(crate) fn defined(&self) -> Option<&Definition> {
+        match self {
+            Self::Value { defined, .. } => defined.as_ref(),
+            Self::Input => None,
+        }
+    }
 }
 
 /// What one package output declares, per file: one value the package writes, with where it is
@@ -73,31 +100,66 @@ impl OutputDeclaration {
         }
     }
 
-    /// Notes every unit whose value the project set: one the registries' outputs propose with
-    /// another value or not at all. A seeded unit the project set is kept in sync.
-    pub(crate) fn note_project_values(&mut self, proposed: &[Self]) {
+    /// Notes every unit whose value the project set, with what the registries' outputs propose
+    /// for it: a unit they propose with another value or not at all, whose seeded units are kept
+    /// in sync, and one whose proposed value the project gives as an input, which `packaged`
+    /// tells by its position outside every package. A value the project set is set in the file
+    /// holding its own position, when outside every package.
+    pub(crate) fn note_project_values(
+        &mut self,
+        proposed: &[Self],
+        packaged: &dyn Fn(&Path) -> bool,
+    ) {
+        let set_in = |own: Option<&Definition>| own.filter(|own| !packaged(&own.file)).cloned();
         for (file, declaration) in &mut self.files {
+            let proposals = proposed.iter().filter_map(|output| output.files.get(file));
             if let Some(text) = &mut declaration.text {
-                let proposed = proposed
-                    .iter()
-                    .find_map(|output| output.files.get(file)?.text.as_ref());
+                let proposed = proposals
+                    .clone()
+                    .find_map(|proposed| proposed.text.as_ref());
+                text.proposal = proposed.map(|proposed| Proposal::Value {
+                    value: None,
+                    defined: proposed.defined.clone(),
+                });
                 if proposed.is_none_or(|proposed| proposed.body != text.body) {
                     text.source = Source::Project;
+                    text.set_in = set_in(text.defined.as_ref());
                     if text.policy == Policy::CreateOnly {
                         text.policy = Policy::Enforce;
                     }
                 }
             }
             for (unit, declared) in &mut declaration.units {
-                let proposed = proposed
-                    .iter()
-                    .find_map(|output| output.files.get(file)?.units.get(unit));
-                if proposed.is_some_and(|proposed| proposed.value == declared.value) {
-                    continue;
+                let proposed = proposals
+                    .clone()
+                    .find_map(|proposed| Some((proposed.units.get(unit)?, proposed.own.get(unit))));
+                let own = declaration.own.get(unit);
+                match proposed {
+                    Some((_, Some(at))) if !packaged(&at.file) => {
+                        declaration.proposals.insert(unit.clone(), Proposal::Input);
+                    }
+                    Some((proposed, at)) => {
+                        let proposal = Proposal::Value {
+                            value: Some(proposed.value.clone()),
+                            defined: at.cloned(),
+                        };
+                        declaration.proposals.insert(unit.clone(), proposal);
+                        if proposed.value == declared.value {
+                            continue;
+                        }
+                        if declared.policy == Policy::CreateOnly {
+                            declared.policy = Policy::Enforce;
+                        }
+                    }
+                    None => {
+                        if declared.policy == Policy::CreateOnly {
+                            declared.policy = Policy::Enforce;
+                        }
+                    }
                 }
                 declaration.sources.insert(unit.clone(), Source::Project);
-                if declared.policy == Policy::CreateOnly {
-                    declared.policy = Policy::Enforce;
+                if let Some(own) = set_in(own) {
+                    declaration.set_in.insert(unit.clone(), own);
                 }
             }
         }
@@ -111,6 +173,8 @@ pub(crate) struct Claim {
     pub(crate) origin: Origin,
     pub(crate) source: Source,
     pub(crate) defined: Option<Definition>,
+    pub(crate) proposal: Option<Proposal>,
+    pub(crate) set_in: Option<Definition>,
 }
 
 /// What all outputs declare for one file, or its whole text and the output declaring it, and the
@@ -134,9 +198,45 @@ impl ClaimedFile {
     }
 }
 
-/// What all outputs declare, per file; no unit is declared twice or inside another.
+/// What all outputs declare, per file; no unit is declared twice or inside another. `places`
+/// names the directories their positions lie in.
 #[derive(Debug, Default)]
-pub(crate) struct Declaration(BTreeMap<ProjectFile, ClaimedFile>);
+pub(crate) struct Declaration {
+    files: BTreeMap<ProjectFile, ClaimedFile>,
+    pub(crate) places: Places,
+}
+
+/// The directories a project's values are written in: the project's root, and each package
+/// directory, a registry's, gens's core or a package gens generates, by its name.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Places {
+    pub(crate) root: PathBuf,
+    pub(crate) dirs: BTreeMap<String, PathBuf>,
+}
+
+impl Places {
+    /// Whether a file lies in a package directory.
+    pub(crate) fn packaged(&self, file: &Path) -> bool {
+        self.dirs.values().any(|dir| file.starts_with(dir))
+    }
+
+    /// A file as shown: the name of the package directory it lies in, none for the project's
+    /// own, and its path below that directory.
+    pub(crate) fn shown(&self, file: &Path) -> (Option<&str>, String) {
+        let packaged = self
+            .dirs
+            .iter()
+            .filter_map(|(name, dir)| Some((name.as_str(), file.strip_prefix(dir).ok()?)))
+            .min_by_key(|(_, below)| below.components().count());
+        match packaged {
+            Some((name, below)) => (Some(name), below.display().to_string()),
+            None => match file.strip_prefix(&self.root) {
+                Ok(below) => (None, below.display().to_string()),
+                Err(_) => (None, file.display().to_string()),
+            },
+        }
+    }
+}
 
 /// Two outputs declaring the same unit, or one inside the other, or one a file another writes
 /// whole.
@@ -173,6 +273,8 @@ impl Declaration {
                 }
                 claimed.text = declaration.text.map(|text| (text, output.origin.clone()));
                 let mut defined = declaration.defined;
+                let mut proposals = declaration.proposals;
+                let mut set_in = declaration.set_in;
                 for (unit, declared) in declaration.units {
                     let origin = output
                         .origin
@@ -193,6 +295,8 @@ impl Declaration {
                         origin,
                         source: declaration.sources.get(&unit).copied().unwrap_or_default(),
                         defined: defined.remove(&unit),
+                        proposal: proposals.remove(&unit),
+                        set_in: set_in.remove(&unit),
                     };
                     claimed.units.insert(unit, claim);
                 }
@@ -205,20 +309,23 @@ impl Declaration {
                 }
             }
         }
-        Ok(Self(files))
+        Ok(Self {
+            files,
+            places: Places::default(),
+        })
     }
 
     pub(crate) fn file(&self, file: &ProjectFile) -> Option<&ClaimedFile> {
-        self.0.get(file)
+        self.files.get(file)
     }
 
     pub(crate) fn files(&self) -> impl Iterator<Item = &ProjectFile> {
-        self.0.keys()
+        self.files.keys()
     }
 
     /// The units a layout refuses to write, and why.
     pub(crate) fn refused(&self) -> impl Iterator<Item = (&ProjectFile, &UnitPath, &Refusal)> {
-        self.0.iter().flat_map(|(file, claimed)| {
+        self.files.iter().flat_map(|(file, claimed)| {
             claimed
                 .refused
                 .iter()
@@ -228,14 +335,14 @@ impl Declaration {
 
     /// The files written whole, with their text.
     pub(crate) fn texts(&self) -> impl Iterator<Item = (&ProjectFile, &Text)> {
-        self.0
+        self.files
             .iter()
             .filter_map(|(file, claimed)| Some((file, &claimed.text.as_ref()?.0)))
     }
 
     /// Where a file written whole comes from.
     pub(crate) fn text_lineage(&self, file: &ProjectFile) -> Option<Lineage> {
-        let claimed = self.0.get(file)?;
+        let claimed = self.files.get(file)?;
         let (text, origin) = claimed.text.as_ref()?;
         Some(Lineage {
             origin: origin.clone(),
@@ -251,7 +358,7 @@ impl Declaration {
         file: &ProjectFile,
         unit: Option<&UnitPath>,
     ) -> Option<&Definition> {
-        let claimed = self.0.get(file)?;
+        let claimed = self.files.get(file)?;
         let Some(unit) = unit else {
             return claimed.text.as_ref()?.0.defined.as_ref();
         };
@@ -263,8 +370,28 @@ impl Declaration {
             .as_ref()
     }
 
-    /// The units, and files written whole, whose value is defined at `offset` in `file`; or, when
-    /// no definition holds the offset, those defined on its line.
+    /// Where the registries' entries alone write the value of a unit, or of the list it is an
+    /// element of, or of a file written whole.
+    pub(crate) fn proposed_definition(
+        &self,
+        file: &ProjectFile,
+        unit: Option<&UnitPath>,
+    ) -> Option<&Definition> {
+        let claimed = self.files.get(file)?;
+        let proposal = match unit {
+            None => claimed.text.as_ref()?.0.proposal.as_ref(),
+            Some(unit) => claimed
+                .units
+                .get(unit)
+                .or_else(|| claimed.units.get(&unit.declared()))?
+                .proposal
+                .as_ref(),
+        };
+        proposal?.defined()
+    }
+
+    /// The units, and files written whole, whose value, or whose registries' default, is defined
+    /// at `offset` in `file`; or, when no definition holds the offset, those defined on its line.
     pub(crate) fn defined_at(
         &self,
         file: &Path,
@@ -272,23 +399,25 @@ impl Declaration {
         line: Range<usize>,
     ) -> Vec<(ProjectFile, Option<UnitPath>)> {
         let found = |at: &dyn Fn(&Range<usize>) -> bool| -> Vec<(ProjectFile, Option<UnitPath>)> {
-            let holds = |defined: &Option<Definition>| {
-                defined
-                    .as_ref()
-                    .is_some_and(|defined| defined.file == file && at(&defined.span))
+            let holds_one = |defined: Option<&Definition>| {
+                defined.is_some_and(|defined| defined.file == file && at(&defined.span))
             };
-            self.0
+            let holds = |defined: &Option<Definition>, proposal: &Option<Proposal>| {
+                holds_one(defined.as_ref())
+                    || holds_one(proposal.as_ref().and_then(Proposal::defined))
+            };
+            self.files
                 .iter()
                 .flat_map(|(written, claimed)| {
                     let whole = claimed
                         .text
                         .as_ref()
-                        .filter(|(text, _)| holds(&text.defined))
+                        .filter(|(text, _)| holds(&text.defined, &text.proposal))
                         .map(|_| (written.clone(), None));
                     let units = claimed
                         .units
                         .iter()
-                        .filter(|(_, claim)| holds(&claim.defined))
+                        .filter(|(_, claim)| holds(&claim.defined, &claim.proposal))
                         .map(|(unit, _)| (written.clone(), Some(unit.clone())));
                     whole.into_iter().chain(units)
                 })
@@ -304,7 +433,7 @@ impl Declaration {
 
     /// Where a unit, or the list it is an element of, comes from.
     pub(crate) fn lineage(&self, file: &ProjectFile, unit: &UnitPath) -> Option<Lineage> {
-        let claimed = self.0.get(file)?;
+        let claimed = self.files.get(file)?;
         let units = &claimed.units;
         units
             .get(unit)

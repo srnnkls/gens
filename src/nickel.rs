@@ -211,12 +211,14 @@ impl Nickel {
             .map_err(|error| self.report(error))
     }
 
-    /// Stands in Nickel source for a file, read wherever the file is imported or loaded.
+    /// Stands in source for a file, in the format its extension names, Nickel when it names none;
+    /// read wherever the file is imported or loaded.
     pub(crate) fn source(&mut self, path: &Path, text: String) {
+        let format = InputFormat::from_path(path).unwrap_or_default();
         self.context
             .import_resolver
             .sources
-            .add_string(SourcePath::Path(path.to_owned(), InputFormat::Nickel), text);
+            .add_string(SourcePath::Path(path.to_owned(), format), text);
     }
 
     fn add(&mut self, path: &Path) -> Result<FileId> {

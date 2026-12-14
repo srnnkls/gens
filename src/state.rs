@@ -94,10 +94,6 @@ impl State {
         self.0.insert(file, written);
     }
 
-    pub(crate) fn remove(&mut self, file: &ProjectFile) -> Option<Written> {
-        self.0.remove(file)
-    }
-
     /// Where a written unit, or the list it is an element of, came from.
     pub(crate) fn lineage(&self, file: &ProjectFile, unit: &UnitPath) -> Option<Lineage> {
         self.0.get(file)?.lineage(unit)

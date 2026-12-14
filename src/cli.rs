@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::explain::Address;
 use crate::init::Entry;
+use crate::trace::Address;
 
 /// Keeps a project's files aligned with the packages its `gens.ncl` declares.
 #[derive(Debug, Parser)]
@@ -30,13 +30,18 @@ pub(crate) enum Command {
         /// The registries to update; every git registry when none is named.
         registries: Vec<String>,
     },
-    /// Names the package output a written value comes from.
-    Explain {
-        /// The value, as `FILE#UNIT`, or a file written whole, as `FILE`.
+    /// Traces the values at an address to where they come from: who set each, the registries'
+    /// default, and whether the file holds what gens wrote and what the next sync writes.
+    Trace {
+        /// A value, a table or a list, as `FILE#UNIT`, or a file, as `FILE`.
         address: Address,
+        /// A local directory to use for a registry gens.ncl declares.
+        #[arg(long = "registry", value_name = "NAME=DIR", value_parser = named::<PathBuf>)]
+        registries: Vec<(String, PathBuf)>,
     },
-    /// Serves the language server over stdin and stdout: where a written value comes from on
-    /// hover and where it is defined on go to definition, and gens's errors in `gens.ncl`.
+    /// Serves the language server over stdin and stdout: a written value's trace on hover, where
+    /// it is set on go to definition and its default on go to declaration, and gens's errors in
+    /// `gens.ncl`.
     Lsp,
     /// Resolves the imports of `FILE`'s project to package roots, offline, and prints them as
     /// JSON with the files whose change makes them stale: the package driver the Nickel language
@@ -54,11 +59,10 @@ pub(crate) struct SyncArgs {
     #[arg(long = "registry", value_name = "NAME=DIR", value_parser = named::<PathBuf>)]
     pub(crate) registries: Vec<(String, PathBuf)>,
     /// Reports what would change without writing; fails if anything would.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "keep")]
     pub(crate) check: bool,
-    /// Takes over values already present where a package declares them.
-    #[arg(long)]
-    pub(crate) adopt: bool,
+    #[command(flatten)]
+    pub(crate) settle: Settle,
 }
 
 #[derive(Debug, Args)]
@@ -87,12 +91,8 @@ pub(crate) struct InitArgs {
     /// The commit to pin.
     #[arg(long, requires = "git")]
     pub(crate) rev: Option<String>,
-    /// Takes over values already present where a package declares them.
-    #[arg(long, conflicts_with = "keep")]
-    pub(crate) adopt: bool,
-    /// Keeps values already present where a package declares others, as overrides in `gens.ncl`.
-    #[arg(long)]
-    pub(crate) keep: bool,
+    #[command(flatten)]
+    pub(crate) settle: Settle,
     /// Sets a package value in `gens.ncl`, as `go.module=example.com/demo`; the value is a string,
     /// or an environment variable's, as `go.module=@env:MODULE`. `PATH:=TERM` sets a Nickel term,
     /// as `license.terms:='Mit { holder = "Ines Bakker", year = "2024" }`.
@@ -102,6 +102,26 @@ pub(crate) struct InitArgs {
     /// `license.year`.
     #[arg(long, value_name = "PATH")]
     pub(crate) refresh: Vec<String>,
+}
+
+/// How a sync settles the values the files hold that gens did not write, or lack though gens
+/// wrote them; one way at most, none leaving them to conflict.
+#[derive(Debug, Args)]
+#[group(multiple = false)]
+pub(crate) struct Settle {
+    /// Settles each conflict toward the file: writes the file's value into `gens.ncl` as an
+    /// override, and records it as gens's; records values that already agree too.
+    #[arg(long)]
+    pub(crate) keep: bool,
+    /// Settles each conflict toward the package: records the value as gens's and writes the
+    /// package's over the file's, or where the file lacks it; records values that already agree
+    /// too.
+    #[arg(long)]
+    pub(crate) replace: bool,
+    /// Records as gens's the values the files already hold where packages declare the same,
+    /// writing nothing; leaves conflicts as they are.
+    #[arg(long)]
+    pub(crate) adopt: bool,
 }
 
 fn named<T: From<String>>(argument: &str) -> Result<(String, T), String> {

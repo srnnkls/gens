@@ -14,7 +14,7 @@ use nickel_lang_core::pretty::{enum_tag_quoted, ident_quoted};
 use nickel_lang_core::term::record::Field;
 
 use crate::Result;
-use crate::declaration::{FileDeclaration, OutputDeclaration, Refusal, Text};
+use crate::declaration::{Declaration, FileDeclaration, OutputDeclaration, Places, Refusal, Text};
 use crate::defaults;
 use crate::fetch::Pins;
 use crate::files;
@@ -33,24 +33,16 @@ const LAYOUTS_FIELD: &str = "layouts";
 /// The marker of a value `gens init` fills from its default.
 const INIT: &str = "Init";
 
-/// What each package output declares, with every seeded unit the project changed kept in sync.
-/// `overrides` replaces declared registries with local directories; `pins` says which pins
-/// fetching the git registries may move.
-pub(crate) fn outputs(
-    root: &Path,
-    overrides: &BTreeMap<String, PathBuf>,
-    pins: &Pins,
-) -> Result<Vec<OutputDeclaration>> {
-    outputs_of(root, overrides, pins, &Drafts::new())
-}
-
-/// [`outputs`], with `draft` standing in for the text of `gens.ncl`, as an editor holds it.
-pub(crate) fn outputs_of(
+/// What the package outputs declare, combined, with every seeded unit the project changed kept
+/// in sync and the directories their values are written in. `overrides` replaces declared
+/// registries with local directories; `pins` says which pins fetching the git registries may
+/// move; `drafts` stands in for the text of the Nickel files an editor holds.
+pub(crate) fn declaration(
     root: &Path,
     overrides: &BTreeMap<String, PathBuf>,
     pins: &Pins,
     drafts: &Drafts,
-) -> Result<Vec<OutputDeclaration>> {
+) -> Result<Declaration> {
     let (mut nickel, graph, declaration) = load(root, overrides, pins, Access::Denied, drafts)?;
     let unset = unset(&mut nickel, declaration.clone())?;
     if !unset.is_empty() {
@@ -82,13 +74,26 @@ pub(crate) fn outputs_of(
             .into_values()
             .flat_map(|package| package.outputs)
             .collect();
-    Ok(declared
+    let generated = project_dir(root)?;
+    let mut dirs = graph.dirs.clone();
+    if let Some(core) = dirs.remove(CORE) {
+        dirs.insert("core".to_owned(), core);
+    }
+    for name in [files::FILES, files::GLOB, host::HOST] {
+        dirs.insert(name.to_owned(), generated.join(name));
+    }
+    let places = Places {
+        root: root.to_owned(),
+        dirs,
+    };
+    let packaged = |file: &Path| places.packaged(file);
+    let outputs = declared
         .into_values()
         .flat_map(|package| package.outputs)
         .map(|mut output| {
             match providers.get(output.origin.package()) {
                 Some(registry) => {
-                    output.note_project_values(&proposed);
+                    output.note_project_values(&proposed, &packaged);
                     output.registry = Some(Provenance {
                         registry: registry.clone(),
                         commit: graph.commits.get(registry).cloned(),
@@ -98,7 +103,10 @@ pub(crate) fn outputs_of(
             }
             output
         })
-        .collect())
+        .collect();
+    let mut declaration = Declaration::combine(outputs)?;
+    declaration.places = places;
+    Ok(declaration)
 }
 
 /// The unsaved text of files an editor holds, by path.
@@ -612,6 +620,8 @@ fn declare(
                 policy,
                 source: Source::Registry,
                 defined,
+                proposal: None,
+                set_in: None,
             }),
             ..FileDeclaration::default()
         };
@@ -921,11 +931,12 @@ impl Split<'_, '_> {
         policy: &Policy,
     ) {
         let sources = &self.comments.sources;
-        if let Some(defined) = sources
-            .definition(sources.position(expr))
-            .or_else(|| sources.definition(name))
-        {
+        let own = sources.definition(sources.position(expr));
+        if let Some(defined) = own.clone().or_else(|| sources.definition(name)) {
             self.into.defined.insert(path.clone(), defined);
+        }
+        if let Some(own) = own {
+            self.into.own.insert(path.clone(), own);
         }
         let mut comments = Vec::new();
         self.comments.line(name, expr, &[], &mut comments);

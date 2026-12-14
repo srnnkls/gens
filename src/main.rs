@@ -6,7 +6,6 @@ mod cli;
 mod data;
 mod declaration;
 mod defaults;
-mod explain;
 mod fetch;
 mod files;
 mod graph;
@@ -22,6 +21,7 @@ mod state;
 mod sync;
 mod target;
 mod text;
+mod trace;
 mod unit;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,7 +32,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-use crate::cli::{Cli, Command, InitArgs, SyncArgs};
+use crate::cli::{Cli, Command, InitArgs, Settle, SyncArgs};
 use crate::init::Declared;
 use crate::sync::{Action, Existing, Verdict};
 
@@ -40,10 +40,29 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
     match command {
-        Command::Explain { address } => {
-            println!(
+        Command::Trace {
+            address,
+            registries,
+        } => {
+            let root = fs::canonicalize(project)?;
+            let registries = registries
+                .into_iter()
+                .map(|(name, dir)| Ok((name, fs::canonicalize(dir)?)))
+                .collect::<std::io::Result<_>>()?;
+            let drafts = registry::Drafts::new();
+            let evaluated =
+                registry::declaration(&root, &registries, &fetch::Pins::Offline, &drafts);
+            let basis = match &evaluated {
+                Ok(declaration) => trace::Basis::Evaluated(declaration),
+                Err(error) => trace::Basis::Recorded(error.to_string()),
+            };
+            let trace = trace::trace(&root, &basis, address, None, &drafts)?;
+            print!(
                 "{}",
-                explain::explain(&fs::canonicalize(project)?, address)?
+                trace::Terminal {
+                    trace: &trace,
+                    color: colored(),
+                }
             );
             Ok(ExitCode::SUCCESS)
         }
@@ -72,23 +91,35 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
         Command::Sync(SyncArgs {
             registries,
             check,
-            adopt,
+            settle,
         }) => {
             let action = if check { Action::Check } else { Action::Apply };
             if !check {
                 resolve::register();
             }
-            let registries = registries
+            let registries: BTreeMap<String, PathBuf> = registries
                 .into_iter()
                 .map(|(name, dir)| Ok((name, fs::canonicalize(dir)?)))
                 .collect::<std::io::Result<_>>()?;
-            let synced = sync::sync(
-                &fs::canonicalize(project)?,
-                &registries,
-                action,
-                existing(adopt),
-            )?;
-            Ok(report(&synced))
+            let root = fs::canonicalize(project)?;
+            if !settle.keep {
+                let synced = sync::sync(&root, &registries, action, &existing(&settle))?;
+                return Ok(report(&synced));
+            }
+            let declaration = root.join(registry::DECLARATION);
+            let held = fs::read_to_string(&declaration)?;
+            match sync_keeping(&root, &declaration, &registries, &existing(&settle), true) {
+                Ok((synced, kept)) => {
+                    for kept in &kept {
+                        println!("{kept}");
+                    }
+                    Ok(report(&synced))
+                }
+                Err(error) => {
+                    fs::write(&declaration, held)?;
+                    Err(format!("{error}\ngens.ncl is left as it was").into())
+                }
+            }
         }
     }
 }
@@ -126,8 +157,20 @@ pub(crate) fn root_of(start: &std::path::Path) -> Option<PathBuf> {
     None
 }
 
-fn existing(adopt: bool) -> Existing {
-    if adopt {
+/// Whether standard output takes color: a terminal, not `TERM=dumb`, and no `NO_COLOR`.
+fn colored() -> bool {
+    use std::io::IsTerminal as _;
+    std::io::stdout().is_terminal()
+        && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+        && std::env::var_os("TERM").is_none_or(|term| term != "dumb")
+}
+
+/// What a sync does with the values gens did not write: `--keep` adopts those that agree before
+/// keeping the rest.
+fn existing(settle: &Settle) -> Existing {
+    if settle.replace {
+        Existing::Replace
+    } else if settle.adopt || settle.keep {
         Existing::Adopt
     } else {
         Existing::Leave
@@ -144,17 +187,16 @@ fn report(synced: &sync::Synced) -> ExitCode {
     }
 }
 
-/// Writes `gens.ncl` and syncs; a failed sync leaves `gens.ncl` and `gens.lock` as they were.
-/// Syncs; with `keep`, writes the values the project set outside gens into `gens.ncl` and syncs
-/// again, reporting both syncs' changes once.
+/// Syncs; with `keep`, writes the values gens did not write that `gens.ncl` can keep into it as
+/// overrides and syncs again, recording them as gens's, reporting both syncs' changes once.
 fn sync_keeping(
     root: &std::path::Path,
     declaration: &std::path::Path,
-    existing: Existing,
+    registries: &BTreeMap<String, PathBuf>,
+    existing: &Existing,
     keep: bool,
 ) -> Result<(sync::Synced, Vec<init::Kept>)> {
-    let run = || sync::sync(root, &BTreeMap::new(), Action::Apply, existing);
-    let synced = run()?;
+    let synced = sync::sync(root, registries, Action::Apply, existing)?;
     if !keep {
         return Ok((synced, Vec::new()));
     }
@@ -167,7 +209,8 @@ fn sync_keeping(
         declaration,
         format!("{}\n& {overrides}\n", current.trim_end()),
     )?;
-    let mut again = run()?;
+    let taken = Existing::Kept(kept.iter().map(init::Kept::address).collect());
+    let mut again = sync::sync(root, registries, Action::Apply, &taken)?;
     let mut changes: Vec<_> = synced
         .changes
         .into_iter()
@@ -216,8 +259,7 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
         branch,
         tag,
         rev,
-        adopt,
-        keep,
+        settle,
         sets,
         refresh,
     } = arguments;
@@ -268,7 +310,13 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
     let synced = capture(&root, &declaration, &base, sets).and_then(|captured| {
         Ok((
             captured,
-            sync_keeping(&root, &declaration, existing(adopt), keep)?,
+            sync_keeping(
+                &root,
+                &declaration,
+                &BTreeMap::new(),
+                &existing(&settle),
+                settle.keep,
+            )?,
         ))
     });
     match synced {
