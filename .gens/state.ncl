@@ -1,5 +1,35 @@
 # Written by gens sync: what it wrote into each file, and where each value came from.
 {
+  ".github/settings.yml" = {
+    record = {
+      scheme = 'meros-1,
+      entries = {
+        "actions.can_approve_pull_request_reviews" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "actions.default_workflow_permissions" = { owned = "6f3658822a73dc4c1d09ba64a062d0d1ef89fb250f5f5923c3a1755c2f63b1db" },
+        rulesets = { owned = "a63e0b610d2abd3dc31407ac5ea8060981db7d10238b9e550bbe32a5fb27568c" },
+        version = { owned = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
+      },
+      containers = [
+        "actions",
+      ],
+    },
+    origins = {
+      "actions.can_approve_pull_request_reviews" = "gh-settings/gh-settings.outputs.\".github/settings.yml\".actions.can_approve_pull_request_reviews",
+      "actions.default_workflow_permissions" = "gh-settings/gh-settings.outputs.\".github/settings.yml\".actions.default_workflow_permissions",
+      rulesets = "gh-settings/gh-settings.outputs.\".github/settings.yml\".rulesets",
+      version = "gh-settings/gh-settings.outputs.\".github/settings.yml\".version",
+    },
+    registries = {
+      gh-settings = {
+        registry = "loqui",
+        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+      },
+    },
+    containers = {
+      actions = 'Members,
+    },
+    created = true,
+  },
   ".github/workflows/ci.yml" = {
     record = {
       scheme = 'meros-1,
@@ -408,6 +438,7 @@
         "tasks.\"test:cargo\".run" = { owned = "651cdd1f7c1c0c708de2e44d5dbe98ca6938e9e303ae8fe3e2bf704dbbf90a36" },
         "tasks.test.depends[=\"test:*\"]" = { owned = "7f99be9a0fcfe66dd13d5880341407a252bb8192c9b33ffc1434cec9839843c6" },
         "tasks.test.description" = { owned = "b92e650084b966e3007af37522cd4e76db61b293264ce28ddf0feeaf2911f89f" },
+        "tools.\"github:noirbizarre/gh-settings\"" = { owned = "a09e2d94133d00d7d72ce4dcb988afb0adf5e34fc0dd8068f9fd582899d63034" },
         "tools.cargo-deny" = { owned = "a0da544d2b0b1d001c256a38b39250d37a5b8e6e62608c693d51f421a17a8e95" },
         "tools.cargo-dist" = { owned = "41c93615c8bead3eb0ae3269a530796acf4c051ac35e65b90f689a5efd1e5837" },
         "tools.hk" = { owned = "3b269e1ece970ba24802d56fa572af6ef4cd3bc14851156a20bd38ac16b527a0" },
@@ -438,6 +469,7 @@
       "tasks.\"test:cargo\".run" = "mise/mise.tasks.\"test:cargo\".run",
       "tasks.test.depends[=\"test:*\"]" = "mise/mise.tasks.test.depends",
       "tasks.test.description" = "mise/mise.tasks.test.description",
+      "tools.\"github:noirbizarre/gh-settings\"" = "mise/mise.tools.\"github:noirbizarre/gh-settings\"",
       "tools.cargo-deny" = "mise/mise.tools.cargo-deny",
       "tools.cargo-dist" = "mise/mise.tools.cargo-dist",
       "tools.hk" = "mise/mise.tools.hk",
