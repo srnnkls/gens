@@ -22,7 +22,7 @@ use crate::sources::{self, MANIFEST, Registry, Revision};
 /// The name every registry imports gens's core library by.
 pub(crate) const CORE: &str = "gens";
 /// The packages gens writes for each project, which the core imports by these names.
-pub(crate) const GENERATED: [&str; 3] = ["files", "glob", "host"];
+pub(crate) const GENERATED: [&str; 4] = ["files", "glob", "paths", "host"];
 /// The repository gens's core library is fetched from, at the tag of the running gens.
 const CORE_GIT: &str = "https://github.com/srnnkls/gens";
 /// Replaces [`CORE_GIT`], as for a mirror or a local clone.

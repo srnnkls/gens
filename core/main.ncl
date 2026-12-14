@@ -48,6 +48,10 @@
   # repositories other than the submodules `.gitmodules` declares.
   glob = import glob,
 
+  # The paths of the project's files a pattern matches, each to an empty record:
+  # `gens.paths."**/src/main.rs"`, filtered as `gens.glob` is but without reading the files.
+  paths = import paths,
+
   # What packages read about the project, parsed from its files, as `gens.facts.go.module`; a
   # fact the project gives no ground for is absent. A value from a fact is declared `| default`
   # beside `gens.defaults`, which would read the fact even where the project overrides it.
