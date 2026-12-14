@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0](https://github.com/srnnkls/gens/compare/v0.1.20...v0.2.0) - 2026-12-14
+
+### Features
+
+- [**breaking**] Trace values to where they come from with `gens trace` ([#19](https://github.com/srnnkls/gens/pull/19))
+- [**breaking**] Refuse a constant in a package's outputs, which no project can override
+
+### Miscellaneous Tasks
+
+- Take loqui 987a047 ([#18](https://github.com/srnnkls/gens/pull/18))
+- Take gens 0.1.20
+
+
 ## [0.1.20](https://github.com/srnnkls/gens/compare/v0.1.19...v0.1.20) - 2026-12-14
 
 ### Bug Fixes
