@@ -40,7 +40,7 @@ A local registry is declared by its directory, as given, and a bare package is o
 ```scrut
 $ gens -C "$project" init --path "$PWD/tools" format
 gens.ncl: created
-rustfmt.toml#max_width: created ← rustfmt.width @ tools
+rustfmt.toml#max_width: created 90, tools default
 ```
 
 ```scrut
@@ -69,7 +69,7 @@ A package `gens.ncl` does not merge yet is appended; the registry needs no flags
 ```scrut
 $ gens -C "$project" init tools.taplo
 gens.ncl: replaced
-taplo.toml#formatting.indent_string: created ← taplo.indent @ tools
+taplo.toml#formatting.indent_string: created "  ", tools default
 ```
 
 ```scrut
@@ -206,8 +206,9 @@ error: */bare/../nameless: the registry names itself in gens.ncl, as `name = "lo
 
 ## An existing project
 
-`--keep` keeps what a project already holds where a package declares other values: each value,
-or file written whole, becomes an override in `gens.ncl` at the path its package defines it at.
+`--keep` resolves each conflict toward the file, keeping what a project already holds where a
+package declares other values: each value, or file written whole, becomes an override in
+`gens.ncl` at the path its package defines it at, and gens records it as its own.
 
 ```scrut
 $ mkdir -p styled/style && echo '{ name = "styled", packages.style = "style" }' > styled/gens.ncl
@@ -286,7 +287,7 @@ $ cat > own/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C own sync
-rustfmt.toml#max_width: created ← rustfmt.width @ own, set in gens.ncl
+rustfmt.toml#max_width: created 80, set through the package, from values the project sets
 ```
 
 ```scrut
@@ -326,7 +327,7 @@ not an override, so lineage names the package.
 ```scrut
 $ gens -C module init --path ../need go --set go.module=example.com/x
 gens.ncl: created
-golangci.json#prefix: created ← go.module @ need
+golangci.json#prefix: created "example.com/x", set in gens.ncl:12
 ```
 
 ```scrut
@@ -369,7 +370,7 @@ $ cat > legal/license/main.ncl <<'NCL'
 ```scrut
 $ mkdir licensed && gens -C licensed init --path ../legal license --set license.id=MIT --set license.holder="Ada Vos"
 gens.ncl: created
-LICENSE: created ← license.outputs.LICENSE @ legal
+LICENSE: created, legal default
 ```
 
 ```scrut
@@ -414,7 +415,7 @@ $ echo '{ python = {}, hooks.layers.python | default = true }' > layered/python/
 ```scrut
 $ mkdir polyglot && gens -C polyglot init --path ../layered common rust python
 gens.ncl: created
-hooks.txt: created ← hooks.outputs."hooks.txt" @ layered
+hooks.txt: created, layered default
 ```
 
 ```scrut
@@ -456,7 +457,7 @@ $ SOURCE_DATE_EPOCH=1767225600 gens -C owned init --path ../signed license
 gens.ncl: created
 license.holder = "Ada Vos": set in gens.ncl from gens.host.git.user
 license.year = "2026": set in gens.ncl from gens.host.date.year
-LICENSE: created ← license.outputs.LICENSE @ signed
+LICENSE: created, signed default
 ```
 
 ```scrut
@@ -653,7 +654,7 @@ $ SOURCE_DATE_EPOCH=1767225600 gens -C dual init --path ../chosen terms
 gens.ncl: created
 terms.license = 'MitOrApache2 { holder = "Kim Oyelaran", year = "2026" }: set in gens.ncl from 'MitOrApache2 { holder = gens.host.git.user, year = gens.host.date.year }
 terms.notice = 'Short: set in gens.ncl from 'Short
-LICENSE: created ← terms.outputs.LICENSE @ chosen
+LICENSE: created, chosen default
 ```
 
 ```scrut

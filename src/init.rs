@@ -171,26 +171,10 @@ fn operands(ast: &Ast<'_>, into: &mut BTreeSet<Entry>) {
             args,
         } => args.iter().for_each(|arg| operands(arg, into)),
         _ => {
-            if let Some(names) = accessed(ast) {
+            if let Some(names) = nickel::accessed(ast) {
                 into.insert(Entry(names));
             }
         }
-    }
-}
-
-/// `loqui.rust` as its names.
-fn accessed(ast: &Ast<'_>) -> Option<Vec<String>> {
-    match &ast.node {
-        Node::Var(name) => Some(vec![name.label().to_owned()]),
-        Node::PrimOpApp {
-            op: PrimOp::RecordStatAccess(field),
-            args: [record],
-        } => {
-            let mut names = accessed(record)?;
-            names.push(field.label().to_owned());
-            Some(names)
-        }
-        _ => None,
     }
 }
 
@@ -282,6 +266,13 @@ pub(crate) struct Kept {
     at: Entry,
 }
 
+impl Kept {
+    /// The unit kept, or the file written whole.
+    pub(crate) fn address(&self) -> (ProjectFile, Option<UnitPath>) {
+        (self.file.clone(), self.unit.clone())
+    }
+}
+
 impl fmt::Display for Kept {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.file)?;
@@ -292,7 +283,8 @@ impl fmt::Display for Kept {
     }
 }
 
-/// The values set outside gens, as a record overriding each where its package defines it.
+/// The values gens did not write that `gens.ncl` can keep, as a record overriding each where its
+/// package defines it.
 pub(crate) fn keep<'a>(
     root: &Path,
     changes: impl IntoIterator<Item = &'a Change>,
@@ -300,13 +292,14 @@ pub(crate) fn keep<'a>(
     let mut nickel = Nickel::new([]);
     let mut kept = Vec::new();
     let mut overrides = BTreeMap::new();
-    for (file, unit, lineage) in changes.into_iter().filter_map(Change::foreign) {
+    for (file, unit, lineage) in changes.into_iter().filter_map(Change::keepable) {
         let origin = lineage.origin.to_string();
         let at = nickel
-            .parse_text(Path::new("lineage"), origin, |ast| Ok(accessed(ast)))
+            .parse_text(Path::new("lineage"), origin, |ast| {
+                Ok(nickel::accessed(ast))
+            })
             .ok()
-            .flatten()
-            .filter(|names| names.get(1).is_none_or(|name| name != "outputs"));
+            .flatten();
         let Some(at) = at else { continue };
         let value = match unit {
             None => Term::Data(serde_json::Value::String(fs::read_to_string(

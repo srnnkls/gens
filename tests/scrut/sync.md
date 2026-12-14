@@ -58,25 +58,32 @@ $ grep '^max_width' "$project/rustfmt.toml"
 max_width = 100
 ```
 
-A second sync with `--check` finds nothing to do, and `explain` names each value's origin.
+A second sync with `--check` finds nothing to do, and `trace` names each value's default and where the registry writes it.
 
 ```scrut
 $ gens -C "$project" sync --registry loqui="$registry/loqui" --check
 ```
 
 ```scrut
-$ gens -C "$project" explain 'Cargo.toml#lints.clippy.todo'
-Cargo.toml#lints.clippy.todo ← rust.lints.clippy.todo @ loqui (as written)
+$ gens -C "$project" trace 'Cargo.toml#lints.clippy.todo' --registry loqui="$registry/loqui"
+Cargo.toml#lints.clippy.todo = "deny"
+  as gens wrote it
+  default  "deny", loqui packages/rust/lints.toml:14
+  path     rust.lints.clippy.todo, kept in sync
 ```
 
 ```scrut
-$ gens -C "$project" explain 'rustfmt.toml#max_width'
-rustfmt.toml#max_width ← rust.format.max_width @ loqui (as written)
+$ gens -C "$project" trace 'rustfmt.toml#max_width' --registry loqui="$registry/loqui"
+rustfmt.toml#max_width = 100
+  as gens wrote it
+  default  100, loqui packages/rust/rustfmt.toml:2
+  path     rust.format.max_width, kept in sync
 ```
 
 ## The user edits a managed value
 
-`explain` reports the edit and `sync` refuses to overwrite it.
+`trace` reports the edit with the value the next sync would write, and `sync` refuses to overwrite it:
+the file holds a value gens did not write, a conflict, which `--keep` or `--replace` resolves.
 
 ```scrut
 $ cp "$project/rustfmt.toml" rustfmt.keep
@@ -87,14 +94,76 @@ $ perl -pi -e 's/^max_width = 100/max_width = 120/' "$project/rustfmt.toml"
 ```
 
 ```scrut
-$ gens -C "$project" explain 'rustfmt.toml#max_width'
-rustfmt.toml#max_width ← rust.format.max_width @ loqui (edited since written)
+$ gens -C "$project" trace 'rustfmt.toml#max_width' --registry loqui="$registry/loqui"
+rustfmt.toml#max_width = 120
+  edited to 120 since gens wrote it; gens would write 100
+  default  100, loqui packages/rust/rustfmt.toml:2
+  path     rust.format.max_width, kept in sync
+  to keep 120, run gens sync --keep; to write 100, run gens sync --replace
 ```
 
 ```scrut
 $ gens -C "$project" sync --registry loqui="$registry/loqui"
-rustfmt.toml#max_width: conflict, edited since written ← rust.format.max_width @ loqui
+rustfmt.toml#max_width: conflict, edited to 120 since gens wrote it; gens would write 100, loqui default; --keep keeps it, --replace replaces it
 [1]
+```
+
+`--keep` resolves it toward the file: the edit becomes an override in `gens.ncl`, at the path the
+package defines the value at, and gens records the value as its own.
+
+```scrut
+$ cp "$project/gens.ncl" gens.keep && cp "$project/.gens/state.ncl" state.keep
+```
+
+```scrut
+$ gens -C "$project" sync --registry loqui="$registry/loqui" --keep
+rustfmt.toml#max_width: kept in gens.ncl as rust.format.max_width
+```
+
+```scrut
+$ tail -n 7 "$project/gens.ncl"
+& {
+  rust = {
+    format = {
+      max_width = 120,
+    },
+  },
+}
+```
+
+```scrut
+$ gens -C "$project" trace 'rustfmt.toml#max_width' --registry loqui="$registry/loqui"
+rustfmt.toml#max_width = 120
+  adopted by gens as the file held it
+  set in   gens.ncl:7
+  default  100, loqui packages/rust/rustfmt.toml:2
+  path     rust.format.max_width, kept in sync
+```
+
+```scrut
+$ mv gens.keep "$project/gens.ncl" && mv state.keep "$project/.gens/state.ncl"
+```
+
+```scrut
+$ mv rustfmt.keep "$project/rustfmt.toml"
+```
+
+A value deleted since gens wrote it conflicts too; `--replace` resolves it toward the package and
+writes the value again.
+
+```scrut
+$ cp "$project/rustfmt.toml" rustfmt.keep && perl -ni -e 'print unless /^max_width/' "$project/rustfmt.toml"
+```
+
+```scrut
+$ gens -C "$project" sync --registry loqui="$registry/loqui"
+rustfmt.toml#max_width: conflict, deleted since gens wrote it; gens would write 100, loqui default; --replace writes it again
+[1]
+```
+
+```scrut
+$ gens -C "$project" sync --registry loqui="$registry/loqui" --replace
+rustfmt.toml#max_width: created 100, loqui default
 ```
 
 ```scrut
@@ -119,8 +188,8 @@ $ cat > "$project/gens.ncl" <<'NCL'
 
 ```scrut
 $ gens -C "$project" sync --registry loqui="$registry/loqui"
-Cargo.toml#lints.clippy.print_stdout: created ← rust.lints.clippy.print_stdout @ loqui, set in gens.ncl
-Cargo.toml#lints.clippy.todo: replaced ← rust.lints.clippy.todo @ loqui, set in gens.ncl
+Cargo.toml#lints.clippy.print_stdout: created "deny", set in gens.ncl:6
+Cargo.toml#lints.clippy.todo: "deny" → "warn", set in gens.ncl:5
 ```
 
 ```scrut
@@ -129,16 +198,40 @@ todo = "warn"
 print_stdout = "deny"
 ```
 
-`explain` tells the project's values from the registry's.
+`trace` tells the project's values from the registry's, and names the line in `gens.ncl` that sets one.
 
 ```scrut
-$ gens -C "$project" explain 'Cargo.toml#lints.clippy.todo'
-Cargo.toml#lints.clippy.todo ← rust.lints.clippy.todo @ loqui, set in gens.ncl (as written)
+$ gens -C "$project" trace 'Cargo.toml#lints.clippy.todo' --registry loqui="$registry/loqui"
+Cargo.toml#lints.clippy.todo = "warn"
+  as gens wrote it
+  set in   gens.ncl:5
+  default  "deny", loqui packages/rust/lints.toml:14
+  path     rust.lints.clippy.todo, kept in sync
 ```
 
 ```scrut
-$ gens -C "$project" explain 'Cargo.toml#lints.clippy.unwrap_used'
-Cargo.toml#lints.clippy.unwrap_used ← rust.lints.clippy.unwrap_used @ loqui (as written)
+$ gens -C "$project" trace 'Cargo.toml#lints.clippy.unwrap_used' --registry loqui="$registry/loqui"
+Cargo.toml#lints.clippy.unwrap_used = "warn"
+  as gens wrote it
+  default  "warn", loqui packages/rust/lints.toml:20
+  path     rust.lints.clippy.unwrap_used, kept in sync
+```
+
+A table answers for every value gens wrote inside it, one line each.
+
+```scrut
+$ gens -C "$project" trace 'Cargo.toml#lints.clippy' --registry loqui="$registry/loqui" | head -n 3
+Cargo.toml#lints.clippy: 13 values, as gens wrote them
+  allow_attributes                 = "deny"  default, loqui packages/rust/lints.toml:12
+  allow_attributes_without_reason  = "deny"  default, loqui packages/rust/lints.toml:13
+```
+
+Without its registry the project does not evaluate, and `trace` answers from the record of the
+last sync, saying so.
+
+```scrut
+$ gens -C "$project" trace 'Cargo.toml#lints.clippy.todo' 2>&1 | grep -c 'does not evaluate'
+1
 ```
 
 A seeded value is the project's once written: a bump in the file stays.
@@ -181,7 +274,7 @@ $ cat > "$project/gens.ncl" <<'NCL'
 
 ```scrut
 $ gens -C "$project" sync --registry loqui="$registry/loqui"
-rust-toolchain.toml#toolchain.channel: replaced ← rust.toolchain.channel @ loqui, set in gens.ncl
+rust-toolchain.toml#toolchain.channel: "1.100.1" → "1.101.0", set in gens.ncl:7
 ```
 
 ```scrut
@@ -294,7 +387,7 @@ $ cat > "$project/crates/beta/Cargo.toml" <<'TOML'
 ```
 
 ```scrut
-$ gens -C "$project" sync --registry loqui="$registry/loqui" | awk '{ sub(/[#:].*/, "", $1); print $1, $2 }' | sort | uniq -c | sed 's/^ *//'
+$ gens -C "$project" sync --registry loqui="$registry/loqui" | awk '{ sub(/[#:].*/, "", $1); print $1, (/ → / ? "replaced" : $2) }' | sort | uniq -c | sed 's/^ *//'
 24 Cargo.toml created
 20 Cargo.toml removed
 2 Cargo.toml replaced
@@ -373,9 +466,9 @@ $ perl -pi -e 's|^members = \["crates/\*"\]$|$&\nexclude = ["crates/beta"]|' "$p
 
 ```scrut
 $ gens -C "$project" sync --registry loqui="$registry/loqui"
-crates/beta/Cargo.toml#lints.workspace: removed ← rust.lints @ loqui
-crates/beta/Cargo.toml#package.edition: removed ← rust.package.edition @ loqui
-crates/beta/Cargo.toml#package.rust-version: removed ← rust.package.rust-version @ loqui
+crates/beta/Cargo.toml#lints.workspace: removed true, loqui default
+crates/beta/Cargo.toml#package.edition: removed { workspace = true }, loqui default
+crates/beta/Cargo.toml#package.rust-version: removed { workspace = true }, loqui default
 ```
 
 ```scrut
@@ -388,7 +481,7 @@ version = "0.1.0"
 ## A member with lints of its own
 
 Cargo refuses inherited lints beside a member's own, so the sync conflicts until the member's
-lints move out; `--adopt` does not take them over.
+lints move out; `--replace` does not write over a refusal.
 
 ```scrut
 $ cp "$project/crates/alpha/Cargo.toml" alpha.keep
@@ -404,13 +497,13 @@ $ cat >> "$project/crates/alpha/Cargo.toml" <<'TOML'
 
 ```scrut
 $ gens -C "$project" sync --registry loqui="$registry/loqui"
-crates/alpha/Cargo.toml#lints.workspace: conflict, the member sets lints of its own, which Cargo refuses beside inherited ones; move them to gens.ncl or use #[expect] ← rust.lints @ loqui
+crates/alpha/Cargo.toml#lints.workspace: conflict, the member sets lints of its own, which Cargo refuses beside inherited ones; move them to gens.ncl or use #[expect]
 [1]
 ```
 
 ```scrut
-$ gens -C "$project" sync --registry loqui="$registry/loqui" --adopt
-crates/alpha/Cargo.toml#lints.workspace: conflict, the member sets lints of its own, which Cargo refuses beside inherited ones; move them to gens.ncl or use #[expect] ← rust.lints @ loqui
+$ gens -C "$project" sync --registry loqui="$registry/loqui" --replace
+crates/alpha/Cargo.toml#lints.workspace: conflict, the member sets lints of its own, which Cargo refuses beside inherited ones; move them to gens.ncl or use #[expect]
 [1]
 ```
 
@@ -487,12 +580,68 @@ $ cat > loose/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C loose sync --registry loqui="$registry/loqui" | grep hard_tabs
-rustfmt.toml#hard_tabs: created ← local.outputs."rustfmt.toml".hard_tabs, from no registry entry
+rustfmt.toml#hard_tabs: created false, from no registry entry
 ```
 
 ```scrut
-$ gens -C loose explain 'rustfmt.toml#hard_tabs'
-rustfmt.toml#hard_tabs ← local.outputs."rustfmt.toml".hard_tabs, from no registry entry (as written)
+$ gens -C loose trace 'rustfmt.toml#hard_tabs' --registry loqui="$registry/loqui"
+rustfmt.toml#hard_tabs = false
+  as gens wrote it
+  default  none, no registry entry provides the package
+  path     local.outputs."rustfmt.toml".hard_tabs, kept in sync
+```
+
+## A value the file already holds
+
+A value the file holds where a package declares the same one is not gens's: gens did not write
+it, so it neither updates nor removes it. `--adopt` takes over every such value and writes
+nothing; `--keep` and `--replace` take them over too.
+
+```scrut
+$ mkdir agree && echo 'max_width = 100' > agree/rustfmt.toml
+```
+
+```scrut
+$ echo '{ local = { outputs = { "rustfmt.toml" = { max_width = 100 } } } }' > agree/gens.ncl
+```
+
+```scrut
+$ gens -C agree sync
+```
+
+```scrut
+$ gens -C agree trace 'rustfmt.toml#max_width'
+rustfmt.toml#max_width = 100
+  holds what gens writes, but gens did not write it
+  default  none, no registry entry provides the package
+  path     local.outputs."rustfmt.toml".max_width, kept in sync
+  to have gens keep it in sync, run gens sync --adopt
+```
+
+```scrut
+$ gens -C agree sync --adopt
+```
+
+```scrut
+$ gens -C agree trace 'rustfmt.toml#max_width' | sed -n 2p
+  adopted by gens as the file held it
+```
+
+The value stays adopted until gens writes it: once the package declares another, the sync replaces
+it, and from then on gens wrote it.
+
+```scrut
+$ echo '{ local = { outputs = { "rustfmt.toml" = { max_width = 110 } } } }' > agree/gens.ncl
+```
+
+```scrut
+$ gens -C agree sync
+rustfmt.toml#max_width: 100 → 110, from no registry entry
+```
+
+```scrut
+$ gens -C agree trace 'rustfmt.toml#max_width' | sed -n 2p
+  as gens wrote it
 ```
 
 ## Files written whole
@@ -539,10 +688,10 @@ $ cat > whole/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C whole sync
-.config/mise/conf.d/loqui.toml#tools.hk: created ← common.tools.hk @ common
-.config/mise/conf.d/loqui.toml#tools.pkl: created ← common.tools.pkl @ common
-.loqui/hk/common.pkl: created ← common.hook @ common
-NOTES.md: created ← common.outputs."NOTES.md" @ common
+.config/mise/conf.d/loqui.toml#tools.hk: created "1.2.0", common default
+.config/mise/conf.d/loqui.toml#tools.pkl: created "0.28.0", common default
+.loqui/hk/common.pkl: created, common default
+NOTES.md: created, common default
 ```
 
 ```scrut
@@ -558,8 +707,11 @@ $ gens -C whole sync --check
 ```
 
 ```scrut
-$ gens -C whole explain .loqui/hk/common.pkl
-.loqui/hk/common.pkl ← common.hook @ common (as written)
+$ gens -C whole trace .loqui/hk/common.pkl
+.loqui/hk/common.pkl, written whole
+  as gens wrote it
+  default  common hk.pkl:1
+  path     common.hook, kept in sync
 ```
 
 An edited file conflicts; an edited seeded file is the project's.
@@ -574,7 +726,7 @@ $ echo 'More notes.' >> whole/NOTES.md
 
 ```scrut
 $ gens -C whole sync
-.loqui/hk/common.pkl: conflict, edited since written ← common.hook @ common
+.loqui/hk/common.pkl: conflict, edited since gens wrote it; gens would write the package's version, common default; --keep keeps it, --replace replaces it
 [1]
 ```
 
@@ -594,10 +746,10 @@ $ echo '{}' > whole/gens.ncl
 
 ```scrut
 $ gens -C whole sync
-.config/mise/conf.d/loqui.toml#tools.hk: removed ← common.tools.hk @ common
-.config/mise/conf.d/loqui.toml#tools.pkl: removed ← common.tools.pkl @ common
-.loqui/hk/common.pkl: removed ← common.hook @ common
-NOTES.md: released ← common.outputs."NOTES.md" @ common
+.config/mise/conf.d/loqui.toml#tools.hk: removed "1.2.0", common default
+.config/mise/conf.d/loqui.toml#tools.pkl: removed "0.28.0", common default
+.loqui/hk/common.pkl: removed, common default
+NOTES.md: released to the project, common default
 ```
 
 ```scrut
@@ -608,7 +760,7 @@ gens.lock
 gens.ncl
 ```
 
-A file gens did not write conflicts until `--adopt` takes it over.
+A file gens did not write conflicts until `--replace` writes the package's text over it.
 
 ```scrut
 $ cat > whole/gens.ncl <<'NCL'
@@ -624,12 +776,12 @@ $ mkdir -p whole/.loqui/hk && echo 'amends "old.pkl"' > whole/.loqui/hk/common.p
 
 ```scrut
 $ gens -C whole sync | grep common.pkl
-.loqui/hk/common.pkl: conflict, set outside gens; --adopt takes it over ← common.hook @ common
+.loqui/hk/common.pkl: conflict, set outside gens; gens would write the package's version, common default; --keep keeps it, --replace replaces it
 ```
 
 ```scrut
-$ gens -C whole sync --adopt | grep common.pkl
-.loqui/hk/common.pkl: replaced ← common.hook @ common
+$ gens -C whole sync --replace | grep common.pkl
+.loqui/hk/common.pkl: replaced, common default
 ```
 
 A template is a file in its own format with Nickel interpolations, `import "…" as 'Template`: a
@@ -663,13 +815,22 @@ $ cat > whole/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C whole sync | grep python
-.loqui/hk/python.pkl: created ← templated.outputs.".loqui/hk/python.pkl" @ common
+.loqui/hk/python.pkl: created, common default
 ```
 
 ```scrut
 $ cat whole/.loqui/hk/python.pkl
 amends "package://example/hk@1#/Config.pkl"
 python = "3.13"
+```
+
+The text is computed from one package value, which `trace` names as its path: setting
+`templated.python` in `gens.ncl` changes the file, though `--keep` cannot write an edit back
+through the template.
+
+```scrut
+$ gens -C whole trace .loqui/hk/python.pkl | grep path
+  path     computed from templated.python, kept in sync
 ```
 
 ```scrut
@@ -695,14 +856,17 @@ $ cat > whole/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C whole sync | grep seed
-seed.toml#a: created ← seeded.outputs."seed.toml".a, from no registry entry
+seed.toml#a: created 1, from no registry entry
 ```
 
-`gens explain` says so: the value is the project's from then on.
+`gens trace` says so: the value is the project's from then on.
 
 ```scrut
-$ gens -C whole explain 'seed.toml#a'
-seed.toml#a ← seeded.outputs."seed.toml".a, from no registry entry (seeded, the project's since)
+$ gens -C whole trace 'seed.toml#a'
+seed.toml#a = 1
+  seeded by gens, the project's since
+  default  none, no registry entry provides the package
+  path     seeded.outputs."seed.toml".a, seeded once
 ```
 
 ```scrut
@@ -746,7 +910,7 @@ error: notes.txt: written by two.outputs."notes.txt" and by one.outputs."notes.t
 [1]
 ```
 
-A file written whole that an output turns into values is released, and `--adopt` takes over the
+A file written whole that an output turns into values is released, and `--replace` takes over the
 values it already holds.
 
 ```scrut
@@ -758,7 +922,7 @@ $ cat > whole/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C whole sync | grep ci.yml
-ci.yml: created ← ci.outputs."ci.yml", from no registry entry
+ci.yml: created, from no registry entry
 ```
 
 ```scrut
@@ -766,9 +930,9 @@ $ echo '{ ci = { outputs = { "ci.yml" = { name = "ci", permissions.contents = "r
 ```
 
 ```scrut
-$ gens -C whole sync --adopt
-ci.yml#permissions.contents: created ← ci.outputs."ci.yml".permissions.contents, from no registry entry
-ci.yml: released ← ci.outputs."ci.yml", from no registry entry
+$ gens -C whole sync --replace
+ci.yml#permissions.contents: created "read", from no registry entry
+ci.yml: released to the project, from no registry entry
 ```
 
 ```scrut
@@ -862,7 +1026,7 @@ $ cat > strict/strict.ncl <<'NCL'
 
 ```scrut
 $ gens -C own sync
-strict.toml#name: created ← strict.data.name @ strict
+strict.toml#name: created "x", strict default
 ```
 
 ```scrut
@@ -876,7 +1040,7 @@ $ cat > own/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C own sync
-strict.toml#name: replaced ← strict.data.name @ strict, set in gens.ncl
+strict.toml#name: "x" → "y", set in gens.ncl:4
 ```
 
 ```scrut
@@ -1038,7 +1202,7 @@ loqui: [0-9a-f]{7} → [0-9a-f]{7} (regex)
 
 ```scrut
 $ gens -C fetched sync
-Cargo\.toml#profile\.release\.lto: replaced ← rust\.release\.lto @ loqui [0-9a-f]{7} (regex)
+Cargo.toml#profile.release.lto: "thin" → "fat", loqui default
 ```
 
 The core library stays pinned to its tagged commit; loqui moves to its new head.
@@ -1049,15 +1213,18 @@ $ grep -e "$(git -C "$GENS_CORE_GIT" rev-parse HEAD)" -e "$(git -C loqui-git rev
       commit = "[0-9a-f]{40}", (regex)
 ```
 
-`explain` names the commit a value was written from, loqui's head.
+`trace` names the commit a value's default comes from, loqui's head.
 
 ```scrut
-$ gens -C fetched explain 'Cargo.toml#profile.release.lto'
-Cargo\.toml#profile\.release\.lto ← rust\.release\.lto @ loqui [0-9a-f]{7} \(as written\) (regex)
+$ gens -C fetched trace 'Cargo.toml#profile.release.lto'
+Cargo.toml#profile.release.lto = "fat"
+  as gens wrote it
+  default  "fat", loqui [0-9a-f]{7} packages/rust/main\.ncl:11 (regex)
+  path     rust.release.lto, kept in sync
 ```
 
 ```scrut
-$ gens -C fetched explain 'Cargo.toml#profile.release.lto' | grep -c "@ loqui $(git -C loqui-git rev-parse --short=7 HEAD) "
+$ gens -C fetched trace 'Cargo.toml#profile.release.lto' | grep -c "loqui $(git -C loqui-git rev-parse --short=7 HEAD) "
 1
 ```
 
@@ -1112,7 +1279,7 @@ $ cat > nested/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C nested sync
-rustfmt.toml#max_width: created ← base.format.max_width @ extra
+rustfmt.toml#max_width: created 90, extra default
 ```
 
 ```scrut
@@ -1169,9 +1336,9 @@ $ cat > beyond/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C beyond sync
-dist.toml#ci: created ← tool.outputs."dist.toml".ci, from no registry entry
-extra.toml#on: created ← tool.outputs."extra.toml".on, from no registry entry
-rustfmt.toml#max_width: created ← tool.width, from no registry entry
+dist.toml#ci: created "github", from no registry entry
+extra.toml#on: created true, from no registry entry
+rustfmt.toml#max_width: created 90, from no registry entry
 ```
 
 ## A null value
@@ -1195,8 +1362,8 @@ $ cat > nulls/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C nulls sync
-.github/workflows/ci.yml#on.pull_request: created ← ci.outputs.".github/workflows/ci.yml".on.pull_request, from no registry entry
-.github/workflows/ci.yml#on.push.branches[="main"]: created ← ci.outputs.".github/workflows/ci.yml".on.push.branches, from no registry entry
+.github/workflows/ci.yml#on.pull_request: created null, from no registry entry
+.github/workflows/ci.yml#on.push.branches[="main"]: created "main", from no registry entry
 ```
 
 ```scrut
@@ -1245,8 +1412,8 @@ $ cat > commented/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C commented sync
-.github/workflows/ci.yml#jobs.gate.steps: created ← ci.outputs.".github/workflows/ci.yml".jobs.gate.steps, from no registry entry
-.github/workflows/ci.yml#name: created ← ci.outputs.".github/workflows/ci.yml".name, from no registry entry
+.github/workflows/ci.yml#jobs.gate.steps: created [{"uses": "actions/checkout@aaa", "with…, from no registry entry
+.github/workflows/ci.yml#name: created "ci", from no registry entry
 ```
 
 ```scrut
@@ -1278,7 +1445,7 @@ $ sed -i.bak 's|name = data.name|name = "release"|' commented/gens.ncl
 
 ```scrut
 $ gens -C commented sync
-.github/workflows/ci.yml#name: replaced ← ci.outputs.".github/workflows/ci.yml".name, from no registry entry
+.github/workflows/ci.yml#name: "ci" → "release", from no registry entry
 ```
 
 ```scrut
@@ -1305,7 +1472,7 @@ $ cat >> commented/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C commented sync
-lints.toml#rust.unsafe_code: created ← lints.outputs."lints.toml".rust.unsafe_code, from no registry entry
+lints.toml#rust.unsafe_code: created "forbid", from no registry entry
 ```
 
 ```scrut
@@ -1328,8 +1495,8 @@ $ cat >> commented/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C commented sync
-loose.jsonc#name: created ← jsonc.outputs."loose.jsonc".name, from no registry entry
-strict.json#name: created ← json.outputs."strict.json".name, from no registry entry
+loose.jsonc#name: created "ci", from no registry entry
+strict.json#name: created "ci", from no registry entry
 ```
 
 ```scrut
@@ -1378,8 +1545,8 @@ $ cat > pinned/.github/workflows/ci.yml <<'YAML'
 ```
 
 ```scrut
-$ gens -C pinned sync --adopt
-.github/workflows/ci.yml#jobs.gate.steps: replaced ← ci.outputs.".github/workflows/ci.yml".jobs.gate.steps, from no registry entry
+$ gens -C pinned sync --replace
+.github/workflows/ci.yml#jobs.gate.steps: [{"uses": "jdx/mise-action@111"}, {"use… → [{"uses": "jdx/mise-action@222"}, {"use…, from no registry entry
 ```
 
 ```scrut
@@ -1415,7 +1582,7 @@ $ gens -C reshaped sync | grep -c conflict
 ```
 
 ```scrut
-$ gens -C reshaped sync --adopt > /dev/null && cat reshaped/mise.toml
+$ gens -C reshaped sync --replace > /dev/null && cat reshaped/mise.toml
 [tools]
 rust = { components = ["clippy", "rustfmt"], version = "1.100.1" }
 ```

@@ -52,10 +52,10 @@ phora knows: `github`, `gitlab`, `codeberg`, `sr.ht` and `bitbucket`.
 
 `gens init` writes that file, declaring the registry by the name its manifest gives it, and
 syncs; run again with more packages, it appends them to the chain of `&`. A failed sync leaves
-`gens.ncl` and `gens.lock` as they were. In a project that already has its setup, `--keep` writes
-each value it holds where a package declares another into `gens.ncl`, as an override at the path
-the package defines it at, so the project's deviations from the registry are listed there;
-`--adopt` takes the registry's values instead. `--set go.module=example.com/demo` writes a value
+`gens.ncl` and `gens.lock` as they were. In a project that already has its setup, the values it
+holds where packages declare others conflict; `--keep` and `--replace` resolve them, and
+`--adopt` takes over those that already agree, as for a sync ([Conflicts](#conflicts)), so
+`--keep` lists the project's deviations from the registry in `gens.ncl`. `--set go.module=example.com/demo` writes a value
 into `gens.ncl`, as for one a package leaves to the project, `--set go.module=@env:MODULE` takes
 it from the environment, and `--set "license.terms:='Mit { holder = \"Ines Bakker\", year =
 \"2024\" }"` writes a Nickel term; a sync leaving such a value out lists each with its `doc`. Every
@@ -91,26 +91,65 @@ repository at the running gens's tag, pinned in `gens.lock` like any other. Decl
 `gens` in `gens.ncl` replaces it; `GENS_CORE_GIT` names another repository to fetch it from, as
 a mirror or a local clone.
 
-Each line is one value, addressed as `FILE#UNIT`, with what happened to it and where it is
-defined: the path in the package a project overrides it at, and the registry and commit it came
-from. `--check` makes the same comparison without writing and exits 1 if anything would change,
-which is the form for CI; it also needs every git registry pinned. `explain` reads the record:
+Each line is one value, addressed as `FILE#UNIT`, with what happened to it, its value before and
+after, and who set it: a registry's default, or the line of `gens.ncl` that overrides it.
+`--check` makes the same comparison without writing and exits 1 if anything would change, which
+is the form for CI; it also needs every git registry pinned. `trace` follows the values at an
+address, one value, a table, a list or a file, to where they come from: what the file holds,
+whether gens wrote it so and what the next sync writes, who set it, and the registry's default
+with its file and line:
 
 ```console
-$ gens explain 'Cargo.toml#lints.clippy.todo'
-Cargo.toml#lints.clippy.todo ← rust.lints.clippy.todo @ loqui 2d4fa52, set in gens.ncl (as written)
+$ gens trace 'Cargo.toml#package.repository'
+Cargo.toml#package.repository = "https://github.com/srnnkls/gens"
+  as gens wrote it
+  set in   gens.ncl:16
+  default  none, an input the project sets; loqui 613f0bb
+  path     cargo.package.repository, kept in sync
 ```
 
-Edit a managed value by hand and the next sync stops on it:
+### Conflicts
+
+gens writes a value only where the file holds what gens last wrote there, or nothing. Where a
+file holds a value gens did not write, set before gens or edited since, or lacks one gens wrote,
+the value is in conflict, and the sync writes nothing until each conflict is resolved, toward one
+side:
+
+- `--keep`, toward the file: gens writes the file's value into `gens.ncl` as an override at the
+  path the package defines the value at, and records it as its own from then on.
+- `--replace`, toward the package: gens records the value as its own and writes the package's
+  value over the file's, or where the file lacks it.
+
+A value the file already holds where the package declares the same one is not gens's either: gens
+did not write it, so it neither updates nor removes it. `--adopt` takes over every such value
+and writes nothing, the safe first step in a project that had its setup before gens; `--keep` and
+`--replace` take them over too. `.gens/state.ncl` notes each value gens adopted, and `gens trace`
+says "adopted by gens as the file held it" until gens first writes it. `--keep` resolves only what an
+override reaches: a value a registry's package sets at one of its fields. A value `gens.ncl`
+already sets is kept by changing it there, a deleted value has nothing to keep, and a value a
+package computes in its `outputs` or from the project's values, or declares without a registry
+entry providing it, has no default to override; those stay conflicts until changed by hand or replaced. A layout's refusal is no
+conflict over a value and neither flag lifts it.
 
 ```console
 $ gens sync
-rustfmt.toml#max_width: conflict, edited since written ← rust.format.max_width @ loqui 2d4fa52
+rustfmt.toml#max_width: conflict, edited to 120 since gens wrote it; the next sync would write 100, loqui default; --keep keeps it, --replace replaces it
 ```
 
-Resolve it by restoring the value, or by moving the change into `gens.ncl`. `--adopt` takes
-values already present where a package declares them, for a project that had its setup before
-gens.
+A value a package computes from one of its fields, as `gens.freeze (std.record.values
+github.rulesets)`, traces to that field, `computed from github.rulesets`: setting it in `gens.ncl`
+changes the value, which `--keep` cannot write back through the computation.
+
+`gens trace` names the way out for each value:
+
+```console
+$ gens trace 'rustfmt.toml#max_width'
+rustfmt.toml#max_width = 120
+  edited since gens wrote it; the next sync would write 100
+  default  100, loqui 613f0bb gens/rust/rustfmt.toml:2
+  path     rustfmt.max_width, kept in sync
+  to keep 120, run gens sync --keep; to write 100, run gens sync --replace
+```
 
 ## Customizing
 
@@ -187,7 +226,7 @@ created goes once nothing it wrote is left in it. Text writes a file whole, for 
 cannot edit, like Pkl: `".loqui/hk/rust.pkl" = import "hk.pkl" as 'Text`. gens owns the whole
 text and reports and retracts it like a value: it creates the file, replaces it while it holds
 what gens wrote, conflicts once someone edits it, and removes it when no package writes it.
-`gens explain .loqui/hk/rust.pkl` names its source. A template stays a file in its own format,
+`gens trace .loqui/hk/rust.pkl` names its source. A template stays a file in its own format,
 with Nickel interpolations where values go, `python = "%{python}"`, and imports as a function of
 those values: `".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) { python = "3.13" }`.
 Its type comes from the holes: a value interpolated bare is a `String`, one a hole annotates,
@@ -206,10 +245,12 @@ the naming rules packages follow.
 
 ## Editors
 
-`gens lsp` is a language server over stdin and stdout. In a file gens writes, hover names where
-a value comes from, as `gens explain` does, and go to definition opens where the value that won
-is written: the package's data or Nickel, or the override in `gens.ncl`. In a Nickel file of the
-project or of a registry, hover names what gens writes from the value there. Errors evaluating
+`gens lsp` is a language server over stdin and stdout. In a file gens writes, hover shows the
+value's trace, as `gens trace` prints it, in markdown with links to each file and line; go to
+definition opens where the value that won is written, the package's data or Nickel, or the
+override in `gens.ncl`, and go to declaration opens the registry's default. In a Nickel file of
+the project or of a registry, hover traces what gens writes from the value there, or from the
+default the project overrides there. Errors evaluating
 the project show as you type, with the open Nickel files read as the editor holds them: in each
 file they point at, and atop `gens.ncl` when none of those is `gens.ncl` or open. A layout refusal
 shows at the value refused. The parse and type errors of `gens.ncl` and of open files are nls's to

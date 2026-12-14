@@ -40,7 +40,7 @@ pub(crate) fn plan(
     root: &Path,
     declaration: &Declaration,
     state: &State,
-    existing: Existing,
+    existing: &Existing,
 ) -> Result<Vec<Planned>> {
     let declared: BTreeMap<&ProjectFile, &Text> = declaration.texts().collect();
     let recorded: BTreeMap<&ProjectFile, &WrittenText> = state
@@ -63,11 +63,20 @@ pub(crate) fn plan(
                     .text_lineage(file)
                     .map(|lineage| lineage.origin)
                     .ok_or("a declared text has an origin")?;
-                let (changed, write, record) =
-                    declared_text(text, read.as_deref(), recorded, existing);
-                let written = record.map(|(hash, seeded)| WrittenText {
-                    hash,
-                    seeded,
+                let (changed, write, record) = declared_text(
+                    text,
+                    read.as_deref(),
+                    recorded,
+                    existing.takes(
+                        file,
+                        None,
+                        read.as_deref() == Some(hash(text.body.as_bytes()).as_str()),
+                    ),
+                );
+                let written = record.map(|record| WrittenText {
+                    hash: record.hash,
+                    seeded: record.seeded,
+                    adopted: record.adopted,
                     origin,
                     source: text.source,
                 });
@@ -94,37 +103,58 @@ pub(crate) fn plan(
         .collect()
 }
 
-/// What a declared text does to its file: the change, the write, and the hash recorded after,
-/// with whether it is seeded. A seeded file keeps the hash it was written with; a file already
-/// holding the text gens did not write stays unrecorded, unless adopted.
+/// The record a text leaves: the hash, and whether gens seeded it or adopted it as the file held
+/// it without writing it.
+struct Record {
+    hash: String,
+    seeded: bool,
+    adopted: bool,
+}
+
+/// What a declared text does to its file: the change, the write, and the record after. A seeded
+/// file keeps the hash it was written with; a file holding text gens did not write, or lacking
+/// what gens wrote, conflicts, unless `takes` has gens record it and write its text; one already
+/// holding the text is adopted, and stays so until gens writes it.
 fn declared_text(
     text: &Text,
     read: Option<&str>,
     recorded: Option<&WrittenText>,
-    existing: Existing,
-) -> (Option<Changed>, Write, Option<(String, bool)>) {
+    takes: bool,
+) -> (Option<Changed>, Write, Option<Record>) {
     let desired = hash(text.body.as_bytes());
     let put = || Write::Put(text.body.clone());
+    let record = |hash: String, seeded, adopted| Record {
+        hash,
+        seeded,
+        adopted,
+    };
     if text.policy == Policy::CreateOnly {
         return match (read, recorded) {
-            (None, None) => (Some(Changed::Created), put(), Some((desired, true))),
+            (None, None) => (
+                Some(Changed::Created),
+                put(),
+                Some(record(desired, true, false)),
+            ),
             (_, recorded) => (
                 None,
                 Write::Keep,
-                recorded.map(|recorded| (recorded.hash.clone(), true)),
+                recorded.map(|recorded| record(recorded.hash.clone(), true, false)),
             ),
         };
     }
     let mine = recorded.is_some_and(|recorded| read == Some(recorded.hash.as_str()));
-    let adopted = existing == Existing::Adopt && recorded.is_none() && read.is_some();
-    let owned = Some((desired.clone(), false));
+    let claimed = takes && read.is_some();
+    let owned = Some(record(desired.clone(), false, false));
     match (read, recorded) {
         (Some(read), _) if read == desired => {
-            let kept = mine || adopted;
-            (None, Write::Keep, if kept { owned } else { None })
+            let adopted = !mine || recorded.is_some_and(|recorded| recorded.adopted);
+            let kept = mine || claimed;
+            let kept = kept.then(|| record(desired.clone(), false, adopted));
+            (None, Write::Keep, kept)
         }
-        _ if mine || adopted => (Some(Changed::Replaced), put(), owned),
+        _ if mine || claimed => (Some(Changed::Replaced), put(), owned),
         (None, None) => (Some(Changed::Created), put(), owned),
+        (None, Some(_)) if takes => (Some(Changed::Created), put(), owned),
         (None, Some(_)) => (
             Some(Changed::Conflict(
                 Cause::Value(ValueCause::ForeignDeletion),

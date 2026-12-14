@@ -6,16 +6,19 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use meros::{Applied, Cause, Force, Outcome, Plan, Policy, Target, ValueCause};
+use meros::{
+    Applied, Cause, Force, Format, Outcome, Plan, Policy, Schema, Target, Value, ValueCause,
+};
 
 use crate::Result;
 use crate::declaration::Declaration;
 use crate::fetch::Pins;
 use crate::nickel::Nickel;
-use crate::registry;
+use crate::registry::{self, Drafts};
 use crate::state::{self, State, Written};
 use crate::target;
 use crate::text;
+use crate::trace::{Held, Part, Reader, Texts};
 use crate::unit::{Lineage, ProjectFile, Source, UnitPath};
 
 /// What a sync does with its plan: write it, or only report it.
@@ -25,31 +28,48 @@ pub(crate) enum Action {
     Check,
 }
 
-/// What a sync does with values the project already holds where packages declare units:
-/// take them over first, or leave them to conflict.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a sync does with a unit, or a file written whole, where the file holds a value gens did
+/// not write, or lacks one gens wrote: leave it; adopt it where the file agrees with the
+/// package, recording it as gens's; replace it, recording it and writing the package's value; or
+/// adopt and also record the units `--keep` set in `gens.ncl`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Existing {
-    Adopt,
     Leave,
+    Adopt,
+    Replace,
+    Kept(BTreeSet<(ProjectFile, Option<UnitPath>)>),
 }
 
-/// A unit, or a file written whole, that the sync changes or cannot change, with the output its
-/// value comes from.
+impl Existing {
+    /// Whether the sync records a unit, or a file written whole, as gens's, given whether the
+    /// file holds the value the package declares there.
+    pub(crate) fn takes(&self, file: &ProjectFile, unit: Option<&UnitPath>, agrees: bool) -> bool {
+        match self {
+            Self::Leave => false,
+            Self::Adopt => agrees,
+            Self::Replace => true,
+            Self::Kept(kept) => agrees || kept.contains(&(file.clone(), unit.cloned())),
+        }
+    }
+}
+
+/// A unit, or a file written whole, that the sync changes or cannot change, with its values and
+/// where they come from.
 #[derive(Debug)]
 pub(crate) struct Change {
     file: ProjectFile,
     unit: Option<UnitPath>,
     changed: Changed,
-    lineage: Option<Lineage>,
+    part: Part,
 }
 
 impl Change {
-    /// A unit, or a file written whole, the project set outside gens where a package's entry
-    /// declares another value, with where that value is defined.
-    pub(crate) fn foreign(&self) -> Option<(&ProjectFile, Option<&UnitPath>, &Lineage)> {
-        match (&self.changed, &self.lineage) {
-            (Changed::Conflict(Cause::Value(ValueCause::ForeignEdit), false), Some(lineage))
-                if lineage.source == Source::Registry =>
+    /// A unit, or a file written whole, holding a value gens did not write, set before gens or
+    /// edited since, that `gens.ncl` can keep, with where the package defines it.
+    pub(crate) fn keepable(&self) -> Option<(&ProjectFile, Option<&UnitPath>, &Lineage)> {
+        match (&self.changed, &self.part.lineage) {
+            (Changed::Conflict(Cause::Value(ValueCause::ForeignEdit), _), Some(lineage))
+                if lineage.keepable() =>
             {
                 Some((&self.file, self.unit.as_ref(), lineage))
             }
@@ -113,55 +133,63 @@ pub(crate) fn sync(
     root: &Path,
     registries: &BTreeMap<String, PathBuf>,
     action: Action,
-    existing: Existing,
+    existing: &Existing,
 ) -> Result<Synced> {
     let pins = match action {
         Action::Check => Pins::Locked,
         Action::Apply => Pins::Keep,
     };
-    let declaration = Declaration::combine(registry::outputs(root, registries, &pins)?)?;
+    let declaration = registry::declaration(root, registries, &pins, &Drafts::new())?;
     let state = state::load(root)?;
     switched(&declaration, &state)?;
     let mut targets = target::targets(root, &declaration, &state)?;
-    if existing == Existing::Adopt {
-        adopt(root, &mut targets, &declaration)?;
+    if *existing != Existing::Leave {
+        take(root, &mut targets, &declaration, existing)?;
     }
     let absent = targets
         .iter()
         .filter(|target| fs::symlink_metadata(&target.file).is_err())
         .map(|target| ProjectFile::within(root, &target.file))
         .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+    let schemas: BTreeMap<PathBuf, (Format, Schema)> = targets
+        .iter()
+        .map(|target| (target.file.clone(), (target.format, target.schema.clone())))
+        .collect();
     let plan = meros::plan(&meros::read(targets)?, Force::Off)?;
+    let unchanged: BTreeSet<(PathBuf, meros::UnitKey)> = plan
+        .targets()
+        .flat_map(|target| {
+            target
+                .outcomes()
+                .iter()
+                .filter(|(_, outcome)| **outcome == Outcome::Unchanged)
+                .map(|(key, _)| (target.file().to_owned(), key.clone()))
+        })
+        .collect();
     let texts = text::plan(root, &declaration, &state, existing)?;
-    let mut changes = changes(root, &plan, &declaration, &state)?;
+    let mut reader = Reader {
+        declaration: &declaration,
+        state: &state,
+        texts: Texts::new(&Drafts::new()),
+        evaluated: true,
+    };
+    let refused = refused(root, &declaration, &state)?;
+    let mut changes = changes(root, &plan, &schemas, &refused, &mut reader)?;
     changes.extend(texts.iter().filter_map(|planned| {
+        let kind = planned.changed.clone()?;
         Some(Change {
             file: planned.file.clone(),
             unit: None,
-            changed: planned.changed.clone()?,
-            lineage: declaration
-                .text_lineage(&planned.file)
-                .or_else(|| state.get(&planned.file)?.text_lineage()),
+            part: reader.text_part(&planned.file, Some(&kind)),
+            changed: kind,
         })
-    }));
-    let refused = refused(root, &declaration, &state)?;
-    changes.retain(|change| {
-        !refused
-            .iter()
-            .any(|(file, unit, _)| change.file == **file && change.unit.as_ref() == Some(*unit))
-    });
-    changes.extend(refused.into_iter().map(|(file, unit, reason)| Change {
-        file: file.clone(),
-        unit: Some(unit.clone()),
-        changed: Changed::Refused(reason.to_owned()),
-        lineage: declaration.lineage(file, unit),
     }));
     changes.sort_by(|change, other| change.file.cmp(&other.file));
     let verdict = verdict(&changes, action);
     if action == Action::Apply && verdict == Verdict::Aligned {
         let applied = meros::apply(plan)?;
         text::apply(root, &texts)?;
-        let mut written = written(root, applied, &declaration, &state, &absent)?;
+        let mut written = written(root, applied, &declaration, &state, &absent, &unchanged)?;
         for planned in texts {
             let Some(text) = planned.written else {
                 continue;
@@ -200,16 +228,51 @@ fn switched(declaration: &Declaration, state: &State) -> Result<()> {
     Ok(())
 }
 
-/// Takes over, as enforced, every value the files already hold where an output declares a unit.
-fn adopt(root: &Path, targets: &mut [Target], declaration: &Declaration) -> Result<()> {
+/// Records as gens's every declared unit `existing` takes, and forgets those taken that the file
+/// lacks, so the plan writes the package's value into each.
+fn take(
+    root: &Path,
+    targets: &mut [Target],
+    declaration: &Declaration,
+    existing: &Existing,
+) -> Result<()> {
     let snapshot = meros::read(targets.to_vec())?;
+    let deleted: BTreeSet<(PathBuf, meros::UnitKey)> = meros::plan(&snapshot, Force::Off)?
+        .targets()
+        .flat_map(|target| {
+            target
+                .outcomes()
+                .iter()
+                .filter(|(_, outcome)| {
+                    matches!(outcome, Outcome::Conflict(conflict)
+                        if conflict.cause == Cause::Value(ValueCause::ForeignDeletion))
+                })
+                .map(|(key, _)| (target.file().to_owned(), key.clone()))
+        })
+        .collect();
     for target in targets {
         let file = ProjectFile::within(root, &target.file)?;
-        target.record = meros::adopt(&snapshot, &target.file, |unit, _| {
-            declaration
-                .lineage(&file, &UnitPath::recorded(unit))
-                .map(|_| Policy::Enforce)
+        let claimed = declaration.file(&file);
+        let declared = |unit: &UnitPath, value: Option<&Value>| {
+            let units = &claimed?.units;
+            if let Some(claim) = units.get(unit) {
+                return Some(value == Some(&claim.declared.value));
+            }
+            let list = &units.get(&unit.declared())?.declared.value;
+            Some(
+                matches!((list, value), (Value::List(items), Some(value)) if items.contains(value)),
+            )
+        };
+        let takes = |key: &meros::UnitKey, value: Option<&Value>| {
+            let unit = UnitPath::recorded(key);
+            declared(&unit, value).is_some_and(|agrees| existing.takes(&file, Some(&unit), agrees))
+        };
+        target.record = meros::adopt(&snapshot, &target.file, |key, value| {
+            takes(key, Some(value)).then_some(Policy::Enforce)
         })?;
+        target.record.entries.retain(|key, _| {
+            !(deleted.contains(&(target.file.clone(), key.clone())) && takes(key, None))
+        });
     }
     Ok(())
 }
@@ -280,28 +343,68 @@ fn leaves_of(path: UnitPath, value: &serde_json::Value, into: &mut Vec<UnitPath>
     }
 }
 
-/// Every unit the plan does not leave unchanged.
+/// Every unit the plan does not leave unchanged, and every unit a layout refuses, with what its
+/// file holds before the sync.
 fn changes(
     root: &Path,
     plan: &Plan,
-    declaration: &Declaration,
-    state: &State,
+    schemas: &BTreeMap<PathBuf, (Format, Schema)>,
+    refused: &[(&ProjectFile, &UnitPath, &str)],
+    reader: &mut Reader<'_>,
 ) -> Result<Vec<Change>> {
     let mut reported = Vec::new();
     for target in plan.targets() {
         let file = ProjectFile::within(root, target.file())?;
-        let entries = state.get(&file).map(|written| &written.record.entries);
-        for (key, outcome) in target.outcomes() {
-            let recorded = entries.is_some_and(|entries| entries.contains_key(key));
-            let Some(changed) = Changed::of(outcome, recorded) else {
-                continue;
+        let entries = reader
+            .state
+            .get(&file)
+            .map(|written| &written.record.entries);
+        let refusals: BTreeMap<&UnitPath, &str> = refused
+            .iter()
+            .filter(|(refused, _, _)| **refused == file)
+            .map(|(_, unit, reason)| (*unit, *reason))
+            .collect();
+        let changed: Vec<(UnitPath, Changed, &Outcome)> = target
+            .outcomes()
+            .iter()
+            .filter_map(|(key, outcome)| {
+                let unit = UnitPath::recorded(key);
+                if let Some(reason) = refusals.get(&unit) {
+                    return Some((unit, Changed::Refused((*reason).to_owned()), outcome));
+                }
+                let recorded = entries.is_some_and(|entries| entries.contains_key(key));
+                Some((unit, Changed::of(outcome, recorded)?, outcome))
+            })
+            .collect();
+        if changed.is_empty() {
+            continue;
+        }
+        let bytes = fs::read(target.file()).ok();
+        let (format, schema) = &schemas[target.file()];
+        let mut current = Held::read(target.file(), *format, schema, bytes.as_deref(), None)?;
+        for (unit, changed, outcome) in changed {
+            let refusal = match &changed {
+                Changed::Refused(reason) => Some(reason.as_str()),
+                _ => None,
             };
-            let unit = UnitPath::recorded(key);
             reported.push(Change {
-                lineage: lineage(&file, &unit, declaration, state),
+                part: reader.part(&file, &unit, outcome, current.at(&unit), refusal),
                 file: file.clone(),
                 unit: Some(unit),
                 changed,
+            });
+        }
+    }
+    for (file, unit, reason) in refused {
+        let reported_already = reported
+            .iter()
+            .any(|change| change.file == **file && change.unit.as_ref() == Some(*unit));
+        if !reported_already {
+            reported.push(Change {
+                part: reader.part(file, unit, &Outcome::Unchanged, None, Some(reason)),
+                file: (*file).clone(),
+                unit: Some((*unit).clone()),
+                changed: Changed::Refused((*reason).to_owned()),
             });
         }
     }
@@ -334,14 +437,16 @@ fn lineage(
 }
 
 /// The state an applied plan leaves: per file still holding owned units, its record, the
-/// lineage of each unit, and the containers they lie in. A file gens created that it no longer
-/// writes into is removed once empty.
+/// lineage of each unit, the containers they lie in, and the units adopted as the file held
+/// them: recorded anew or with another hash while left `unchanged`, or adopted before and left
+/// so since. A file gens created that it no longer writes into is removed once empty.
 fn written(
     root: &Path,
     applied: Applied,
     declaration: &Declaration,
     before: &State,
     absent: &BTreeSet<ProjectFile>,
+    unchanged: &BTreeSet<(PathBuf, meros::UnitKey)>,
 ) -> Result<State> {
     let mut state = State::default();
     for target in applied.targets {
@@ -377,8 +482,25 @@ fn written(
                 Some((lineage.origin.package().to_owned(), registry))
             })
             .collect();
+        let last = before.get(&file);
+        let adopted = target
+            .record
+            .entries
+            .iter()
+            .filter(|(key, entry)| {
+                let unit = UnitPath::recorded(key);
+                matches!(entry, meros::Entry::Owned { .. })
+                    && unchanged.contains(&(target.file.clone(), (*key).clone()))
+                    && last.is_none_or(|last| {
+                        last.adopted.contains(&unit)
+                            || last.record.entries.get(*key) != Some(*entry)
+                    })
+            })
+            .map(|(key, _)| UnitPath::recorded(key))
+            .collect();
         let written = Written {
             record: target.record,
+            adopted,
             registries,
             origins: lineages
                 .into_iter()
@@ -406,34 +528,42 @@ fn remove_empty(root: &Path, path: &Path) -> Result<()> {
 
 impl fmt::Display for Change {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let origin = self
-            .lineage
-            .as_ref()
-            .map_or_else(|| "unknown".to_owned(), Lineage::to_string);
         write!(f, "{}", self.file)?;
         if let Some(unit) = &self.unit {
             write!(f, "#{unit}")?;
         }
-        write!(f, ": {} ← {origin}", described(&self.changed))
-    }
-}
-
-fn described(changed: &Changed) -> String {
-    match changed {
-        Changed::Created => "created".to_owned(),
-        Changed::Replaced => "replaced".to_owned(),
-        Changed::Removed => "removed".to_owned(),
-        Changed::Released => "released".to_owned(),
-        Changed::Forced(cause) => format!("forced, {}", value_cause(*cause)),
-        Changed::Conflict(Cause::Value(ValueCause::ForeignEdit), false) => {
-            "conflict, set outside gens; --adopt takes it over".to_owned()
+        let Part { held, next, .. } = &self.part;
+        let (held, next) = (held.as_deref(), next.as_deref());
+        let said = self.part.said_briefly();
+        let by = said
+            .as_deref()
+            .map_or_else(String::new, |said| format!(", {said}"));
+        match (&self.changed, held, next) {
+            (Changed::Created, _, Some(next)) => write!(f, ": created {next}{by}"),
+            (Changed::Created, _, None) => write!(f, ": created{by}"),
+            (Changed::Replaced, Some(held), Some(next)) => write!(f, ": {held} → {next}{by}"),
+            (Changed::Replaced, _, _) => write!(f, ": replaced{by}"),
+            (Changed::Removed, Some(held), _) => write!(f, ": removed {held}{by}"),
+            (Changed::Removed, None, _) => write!(f, ": removed{by}"),
+            (Changed::Released, _, _) => write!(f, ": released to the project{by}"),
+            (Changed::Forced(cause), _, _) => write!(f, ": forced, {}{by}", value_cause(*cause)),
+            (Changed::Conflict(..) | Changed::Refused(_), _, _) => {
+                let (said, flags) = self.part.conflict_said();
+                let by = match self.changed {
+                    Changed::Conflict(Cause::Value(_), _) => by.as_str(),
+                    _ => "",
+                };
+                write!(f, ": conflict, {said}{by}")?;
+                match flags {
+                    Some(flags) => write!(f, "; {flags}"),
+                    None => Ok(()),
+                }
+            }
         }
-        Changed::Conflict(conflict, _) => format!("conflict, {}", cause(*conflict)),
-        Changed::Refused(reason) => format!("conflict, {reason}"),
     }
 }
 
-fn cause(cause: Cause) -> &'static str {
+pub(crate) fn cause(cause: Cause) -> &'static str {
     match cause {
         Cause::Value(cause) => value_cause(cause),
         Cause::Duplicate => "several entries share its key",
@@ -443,7 +573,7 @@ fn cause(cause: Cause) -> &'static str {
     }
 }
 
-fn value_cause(cause: ValueCause) -> &'static str {
+pub(crate) fn value_cause(cause: ValueCause) -> &'static str {
     match cause {
         ValueCause::ForeignEdit => "edited since written",
         ValueCause::ForeignDeletion => "deleted since written",

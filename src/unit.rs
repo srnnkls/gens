@@ -272,12 +272,16 @@ impl Container {
 }
 
 /// Where a unit's value is defined: the package declaring it, and the Nickel path a project
-/// overrides it at, such as `rust.lints.clippy.todo`. Stored as `package/path`.
+/// overrides it at, such as `rust.lints.clippy.todo`, or for a value the package computes from one
+/// of its paths, that path, `derived`: overriding it changes the value without setting it. Stored
+/// as `package/path`, without the mark.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub(crate) struct Origin {
     package: String,
     path: String,
+    #[serde(skip)]
+    derived: bool,
 }
 
 /// Where a unit's value comes from: where it is defined, the registry providing its package, and
@@ -320,7 +324,21 @@ impl Origin {
         Self {
             package: package.to_owned(),
             path: path.to_owned(),
+            derived: false,
         }
+    }
+
+    /// The origin of a value the package computes from the one at `path`.
+    pub(crate) fn derived(package: &str, path: &str) -> Self {
+        Self {
+            derived: true,
+            ..Self::new(package, path)
+        }
+    }
+
+    /// Whether the package computes the value from the one at the path.
+    pub(crate) fn is_derived(&self) -> bool {
+        self.derived
     }
 
     pub(crate) fn package(&self) -> &str {
@@ -330,9 +348,23 @@ impl Origin {
     /// The origin of a value inside this one, `inner` its path there.
     pub(crate) fn within(&self, inner: Option<&str>) -> Self {
         match inner {
-            Some(inner) => Self::new(&self.package, &format!("{}.{inner}", self.path)),
+            Some(inner) => Self {
+                path: format!("{}.{inner}", self.path),
+                ..self.clone()
+            },
             None => self.clone(),
         }
+    }
+}
+
+impl Lineage {
+    /// Whether `gens.ncl` can keep another value for the unit: a registry sets it, at a field of
+    /// its package that an override in `gens.ncl` replaces, not computed in `outputs`, from that
+    /// field or any other.
+    pub(crate) fn keepable(&self) -> bool {
+        self.source == Source::Registry
+            && !self.origin.derived
+            && self.origin.path.split('.').nth(1) != Some("outputs")
     }
 }
 

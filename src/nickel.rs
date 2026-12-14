@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use codespan_reporting::diagnostic::Diagnostic;
 use codespan_reporting::term::termcolor::NoColor;
+use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, AstAlloc, Node};
 use nickel_lang_core::cache::{CacheHub, InputFormat, SourcePath};
@@ -211,12 +212,14 @@ impl Nickel {
             .map_err(|error| self.report(error))
     }
 
-    /// Stands in Nickel source for a file, read wherever the file is imported or loaded.
+    /// Stands in source for a file, in the format its extension names, Nickel when it names none;
+    /// read wherever the file is imported or loaded.
     pub(crate) fn source(&mut self, path: &Path, text: String) {
+        let format = InputFormat::from_path(path).unwrap_or_default();
         self.context
             .import_resolver
             .sources
-            .add_string(SourcePath::Path(path.to_owned(), InputFormat::Nickel), text);
+            .add_string(SourcePath::Path(path.to_owned(), format), text);
     }
 
     fn add(&mut self, path: &Path) -> Result<FileId> {
@@ -531,4 +534,20 @@ pub(crate) fn is_hidden(field: &Field) -> bool {
         .0
         .as_ref()
         .is_some_and(|metadata| metadata.not_exported)
+}
+
+/// `loqui.rust` as its names.
+pub(crate) fn accessed(ast: &Ast<'_>) -> Option<Vec<String>> {
+    match &ast.node {
+        Node::Var(name) => Some(vec![name.label().to_owned()]),
+        Node::PrimOpApp {
+            op: PrimOp::RecordStatAccess(field),
+            args: [record],
+        } => {
+            let mut names = accessed(record)?;
+            names.push(field.label().to_owned());
+            Some(names)
+        }
+        _ => None,
+    }
 }

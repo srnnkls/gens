@@ -1,5 +1,6 @@
-//! The language server: in every file gens writes, where a value comes from on hover and where
-//! it is defined on go to definition; in `gens.ncl`, the errors evaluating the project.
+//! The language server: in every file gens writes, a value's trace on hover, where it is set on
+//! go to definition and its registries' default on go to declaration; in a Nickel file, what gens
+//! writes from the value there; in `gens.ncl`, the errors evaluating the project.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -13,14 +14,14 @@ use lsp_types::notification::{
     DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
     Notification as _, PublishDiagnostics,
 };
-use lsp_types::request::{GotoDefinition, HoverRequest, Request as _};
+use lsp_types::request::{GotoDeclaration, GotoDefinition, HoverRequest, Request as _};
 use lsp_types::{
-    Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, GotoDefinitionParams,
-    GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability,
-    InitializeParams, Location, MarkupContent, MarkupKind, OneOf, Position, PositionEncodingKind,
-    PublishDiagnosticsParams, SaveOptions, ServerCapabilities, TextDocumentPositionParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
-    TextDocumentSyncSaveOptions, Url,
+    DeclarationCapability, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity,
+    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
+    HoverProviderCapability, InitializeParams, Location, MarkupContent, MarkupKind, OneOf,
+    Position, PositionEncodingKind, PublishDiagnosticsParams, SaveOptions, ServerCapabilities,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Url,
 };
 use nickel_lang_core::files::{FileId, Files};
 use nickel_lang_lsp_diagnostics::diagnostic::{DiagnosticCompat as _, LocationCompat as _};
@@ -28,12 +29,12 @@ use serde::de::DeserializeOwned;
 
 use crate::Result;
 use crate::declaration::{Declaration, Definition};
-use crate::explain::{self, Address};
 use crate::fetch::Pins;
 use crate::locate::{self, Step};
 use crate::nickel::Reported;
 use crate::registry;
 use crate::state;
+use crate::trace::{self, Address, Basis};
 use crate::unit::{ProjectFile, UnitPath};
 
 /// Serves the language server over stdin and stdout until the client shuts it down.
@@ -56,6 +57,7 @@ pub(crate) fn serve() -> Result<()> {
         )),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
         definition_provider: Some(OneOf::Left(true)),
+        declaration_provider: Some(DeclarationCapability::Simple(true)),
         ..ServerCapabilities::default()
     };
     connection.initialize_finish(
@@ -105,6 +107,13 @@ struct Project {
     published: BTreeSet<Url>,
 }
 
+/// What a location request opens: the definition that won, or the registries' default.
+#[derive(Clone, Copy)]
+enum Target {
+    Winner,
+    Default,
+}
+
 /// Diagnostics by the file they are published for.
 type Placed = BTreeMap<PathBuf, Vec<Diagnostic>>;
 
@@ -112,11 +121,12 @@ type Placed = BTreeMap<PathBuf, Vec<Diagnostic>>;
 /// server's.
 const SOURCE: &str = "gens";
 
-/// A position in a file gens writes: the project, the file, and the unit there, or the units
-/// inside the table or list there, none in a file written whole; with the bytes naming them.
+/// A position in a file gens writes: the project, the file, the unit or table or list there, none
+/// in a file written whole, and the units it covers; with the bytes naming them.
 struct Located {
     root: PathBuf,
     file: ProjectFile,
+    unit: Option<UnitPath>,
     units: Vec<UnitPath>,
     span: Option<Range<usize>>,
     text: String,
@@ -167,7 +177,9 @@ impl Server<'_> {
                 params::<HoverParams>(request).and_then(|params| to_json(&self.hover(&params)?))
             }
             GotoDefinition::METHOD => params::<GotoDefinitionParams>(request)
-                .and_then(|params| to_json(&self.definition(&params)?)),
+                .and_then(|params| to_json(&self.definition(&params, Target::Winner)?)),
+            GotoDeclaration::METHOD => params::<GotoDefinitionParams>(request)
+                .and_then(|params| to_json(&self.definition(&params, Target::Default)?)),
             method => {
                 return Response::new_err(
                     id,
@@ -243,36 +255,41 @@ impl Server<'_> {
         let Some(located) = self.locate(&params.text_document_position_params)? else {
             return self.written(&params.text_document_position_params);
         };
-        let units = located.units.iter().map(Some);
-        let units: Vec<Option<&UnitPath>> = if located.units.is_empty() {
-            vec![None]
-        } else {
-            units.collect()
-        };
-        let explained: Vec<String> = units
-            .into_iter()
-            .filter_map(|unit| {
-                let address = Address::new(located.file.clone(), unit.cloned());
-                explain::explain(&located.root, address)
-                    .ok()
-                    .map(|explanation| explanation.to_string())
-            })
-            .collect();
-        if explained.is_empty() {
+        let address = Address::new(located.file.clone(), located.unit.clone());
+        let Some(traced) = self.traced(&located.root, address, Some(&located.text)) else {
             return Ok(None);
-        }
+        };
         let lines = Lines::new(&located.text);
         Ok(Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
-                kind: MarkupKind::PlainText,
-                value: explained.join("\n"),
+                kind: MarkupKind::Markdown,
+                value: traced,
             }),
             range: located.span.map(|span| lines.range(span, self.encoding)),
         }))
     }
 
-    /// What gens writes from the value defined at a position in a Nickel file, as the hover
-    /// there: each unit, or file written whole, with where it stands.
+    /// The trace of an address as markdown, against the project as the editor holds it; `held`
+    /// stands in for the file's text.
+    fn traced(&mut self, root: &Path, address: Address, held: Option<&str>) -> Option<String> {
+        let drafts = self.drafts();
+        let unsaved = drafts
+            .iter()
+            .any(|(path, text)| fs::read_to_string(path).ok().as_deref() != Some(text));
+        let basis = match self.evaluated(root) {
+            Ok(declaration) => Basis::Evaluated(declaration),
+            Err(error) => Basis::Recorded(error),
+        };
+        let traced = trace::trace(root, &basis, address, held, &drafts).ok()?;
+        let mut markdown = trace::markdown(&traced);
+        if unsaved && matches!(basis, Basis::Evaluated(_)) {
+            markdown.push_str("\n_From the Nickel files as the editor holds them, unsaved._\n");
+        }
+        Some(markdown)
+    }
+
+    /// What gens writes from the value defined at a position in a Nickel file, or from the
+    /// registries' default overridden there, as the hover there: each value's trace.
     fn written(&mut self, position: &TextDocumentPositionParams) -> Result<Option<Hover>> {
         let uri = &position.text_document.uri;
         let Some(path) = local(uri).filter(|path| path.extension() == Some("ncl".as_ref())) else {
@@ -294,49 +311,55 @@ impl Server<'_> {
         roots.extend(declaration_root(uri));
         roots.sort();
         roots.dedup();
-        let mut explained = Vec::new();
+        let mut traced = Vec::new();
         for root in roots {
             let Ok(declaration) = self.evaluated(&root) else {
                 continue;
             };
             let defined = declaration.defined_at(&path, offset, line_start..line_end);
             for (file, unit) in defined {
-                if let Ok(explanation) = explain::explain(&root, Address::new(file, unit)) {
-                    explained.push(explanation.to_string());
+                let heading = match &unit {
+                    Some(unit) => format!("`{file}#{unit}`"),
+                    None => format!("`{file}`"),
+                };
+                if let Some(markdown) = self.traced(&root, Address::new(file, unit), None) {
+                    traced.push(format!("{heading}\n\n{markdown}"));
                 }
             }
         }
-        if explained.is_empty() {
+        if traced.is_empty() {
             return Ok(None);
         }
         Ok(Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
-                kind: MarkupKind::PlainText,
-                value: explained.join("\n"),
+                kind: MarkupKind::Markdown,
+                value: traced.join("\n---\n\n"),
             }),
             range: None,
         }))
     }
 
+    /// Where the value at a position is set, or where the registries' entries alone write it.
     fn definition(
         &mut self,
         params: &GotoDefinitionParams,
+        target: Target,
     ) -> Result<Option<GotoDefinitionResponse>> {
         let Some(located) = self.locate(&params.text_document_position_params)? else {
             return Ok(None);
         };
         let declaration = self.evaluated(&located.root)?;
+        let find = |unit: Option<&UnitPath>| match target {
+            Target::Winner => declaration.definition(&located.file, unit),
+            Target::Default => declaration.proposed_definition(&located.file, unit),
+        };
         let mut defined: Vec<Definition> = if located.units.is_empty() {
-            declaration
-                .definition(&located.file, None)
-                .into_iter()
-                .cloned()
-                .collect()
+            find(None).into_iter().cloned().collect()
         } else {
             located
                 .units
                 .iter()
-                .filter_map(|unit| declaration.definition(&located.file, Some(unit)))
+                .filter_map(|unit| find(Some(unit)))
                 .cloned()
                 .collect()
         };
@@ -384,6 +407,7 @@ impl Server<'_> {
             return Ok(Some(Located {
                 root,
                 file,
+                unit: None,
                 units: Vec::new(),
                 span: None,
                 text,
@@ -412,18 +436,19 @@ impl Server<'_> {
             .zip(&keys)
             .rev()
             .find(|(unit, _)| written.lineage(unit).is_some());
-        let (units, span) = match (found, units.last().zip(keys.last())) {
-            (Some((unit, key)), _) => (vec![unit.clone()], span(key)),
+        let (unit, units, span) = match (found, units.last().zip(keys.last())) {
+            (Some((unit, key)), _) => (unit.clone(), vec![unit.clone()], span(key)),
             (None, Some((container, key))) => {
                 let inside = written.origins.keys();
                 let inside = inside.filter(|unit| container.covers(unit)).cloned();
-                (inside.collect(), span(key))
+                (container.clone(), inside.collect(), span(key))
             }
             (None, None) => return Ok(None),
         };
         Ok((!units.is_empty()).then_some(Located {
             root,
             file,
+            unit: Some(unit),
             units,
             span,
             text,
@@ -468,8 +493,7 @@ impl Server<'_> {
         let encoding = self.encoding;
         let project = self.projects.entry(root.to_owned()).or_default();
         if project.evaluated.is_none() {
-            let evaluated = registry::outputs_of(root, &BTreeMap::new(), &Pins::Offline, &drafts)
-                .and_then(|outputs| Ok(Declaration::combine(outputs)?));
+            let evaluated = registry::declaration(root, &BTreeMap::new(), &Pins::Offline, &drafts);
             let errors = Errors {
                 declaration: root.join(registry::DECLARATION),
                 drafts: &drafts,

@@ -44,8 +44,8 @@ $ mkdir app && cat > app/go.mod <<'MOD'
 ```scrut
 $ gens -C app init --path ../golang go
 gens.ncl: created
-golangci.json#prefix: created ← go.module @ golang
-golangci.json#timeout: created ← go.lint.timeout @ golang
+golangci.json#prefix: created "example.com/app", golang default
+golangci.json#timeout: created "5m", golang default
 ```
 
 ```scrut
@@ -61,7 +61,7 @@ $ echo '& { go.module = "example.com/other" }' >> app/gens.ncl
 
 ```scrut
 $ gens -C app sync
-golangci.json#prefix: replaced ← go.module @ golang, set in gens.ncl
+golangci.json#prefix: "example.com/app" → "example.com/other", set in gens.ncl:10
 ```
 
 A project without `go.mod` fails, saying where the module comes from.
@@ -77,8 +77,8 @@ error: contract broken by a value
 ```scrut
 $ gens -C bare init --path ../golang go --set go.module=example.com/bare
 gens.ncl: created
-golangci.json#prefix: created ← go.module @ golang, set in gens.ncl
-golangci.json#timeout: created ← go.lint.timeout @ golang
+golangci.json#prefix: created "example.com/bare", set in gens.ncl:12
+golangci.json#timeout: created "5m", golang default
 ```
 
 ## Facts inside `gens.defaults`
@@ -129,7 +129,7 @@ $ mkdir tool && echo 1.4.2 > tool/VERSION
 ```scrut
 $ gens -C tool init --path ../versioned release
 gens.ncl: created
-release.json#version: created ← release.version @ versioned
+release.json#version: created "1.4.2", versioned default
 ```
 
 ```scrut
