@@ -253,3 +253,28 @@ tools/kept/Cargo.toml
 $ jq -r '.binaries[]' ws/members.json
 tools/kept/Cargo.toml
 ```
+
+The walk stays out of nested repositories, as git does: a clone under `crates/` is not the
+project's, though `crates/*` matches it.
+
+```scrut
+$ mkdir -p ws/crates/clone && git -C ws/crates/clone init -q && cp ws/crates/alpha/Cargo.toml ws/crates/clone/
+```
+
+A submodule the project's `.gitmodules` declares is the project's, and its manifests count.
+
+```scrut
+$ git -C ws init -q && mkdir sub && git -C sub init -q && cp ws/libs/shared/Cargo.toml sub/ && git -C sub add Cargo.toml && git -C sub commit -qm sub
+```
+
+```scrut
+$ git -C ws -c protocol.file.allow=always submodule add -q "$PWD/sub" crates/sub
+```
+
+```scrut
+$ gens -C ws sync > /dev/null && jq -r '.members[]' ws/members.json
+crates/alpha/Cargo.toml
+libs/shared/Cargo.toml
+tools/kept/Cargo.toml
+crates/sub/Cargo.toml
+```

@@ -1,8 +1,8 @@
 //! The project's files packages read, served to Nickel as packages of the core: `gens.files."go.mod"`,
 //! a file's text by its path, and `gens.glob."**/Cargo.toml"`, the texts of the files a pattern
-//! matches by their paths. gens reads only what a Nickel source names literally, before
-//! evaluating; a file the project lacks is absent, so a package that never reads it never fails
-//! on it.
+//! matches by their paths, outside nested repositories other than submodules. gens reads only what
+//! a Nickel source names literally, before evaluating; a file the project lacks is absent, so a
+//! package that never reads it never fails on it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -10,7 +10,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use glob::{MatchOptions, Pattern};
-use ignore::WalkBuilder;
+use ignore::{DirEntry, WalkBuilder};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::{Ast, Node, StringChunk};
 use nickel_lang_core::traverse::{TraverseAlloc, TraverseControl};
@@ -89,7 +89,7 @@ fn text(path: &Path) -> Result<Option<String>> {
 }
 
 /// Per pattern, the texts of the project's files it matches, by path. The walk honours the
-/// project's ignore files.
+/// project's ignore files and stays out of nested repositories other than declared submodules.
 fn globbed(
     root: &Path,
     patterns: &BTreeSet<String>,
@@ -119,10 +119,13 @@ fn globbed(
         require_literal_separator: true,
         ..MatchOptions::new()
     };
+    let top = root.to_owned();
     let walk = WalkBuilder::new(root)
         .hidden(false)
         .require_git(false)
-        .filter_entry(|entry| !UNWALKED.iter().any(|name| entry.file_name() == *name))
+        .filter_entry(move |entry| {
+            !UNWALKED.iter().any(|name| entry.file_name() == *name) && !nested(&top, entry)
+        })
         .build();
     for entry in walk {
         let entry = entry?;
@@ -153,6 +156,37 @@ fn globbed(
         found.entry(pattern.clone()).or_default();
     }
     Ok(found)
+}
+
+/// Whether `entry` is a repository below `root` other than a submodule.
+fn nested(root: &Path, entry: &DirEntry) -> bool {
+    entry.depth() > 0
+        && entry.file_type().is_some_and(|kind| kind.is_dir())
+        && entry.path().join(".git").exists()
+        && !submodule(root, entry.path())
+}
+
+/// Whether `.gitmodules` of the repository holding `dir` declares it a submodule: the nearest
+/// directory above it holding `.git`, or the project's root.
+fn submodule(root: &Path, dir: &Path) -> bool {
+    let Some(repository) = dir
+        .ancestors()
+        .skip(1)
+        .find(|parent| *parent == root || parent.join(".git").exists())
+    else {
+        return false;
+    };
+    let (Ok(declared), Ok(relative)) = (
+        fs::read_to_string(repository.join(".gitmodules")),
+        dir.strip_prefix(repository),
+    ) else {
+        return false;
+    };
+    declared.lines().any(|line| {
+        line.split_once('=').is_some_and(|(key, value)| {
+            key.trim() == "path" && Path::new(value.trim().trim_matches('"')) == relative
+        })
+    })
 }
 
 /// The paths and patterns read from `files` and `glob`: by access, `files."go.mod"` or

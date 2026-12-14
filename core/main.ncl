@@ -44,7 +44,8 @@
   files = import files,
 
   # The project's files a pattern matches, as text by path: `gens.glob."**/Cargo.toml"`. The
-  # pattern is literal, and the walk skips what the project's ignore files ignore.
+  # pattern is literal, and the walk skips what the project's ignore files ignore and nested
+  # repositories other than the submodules `.gitmodules` declares.
   glob = import glob,
 
   # What packages read about the project, parsed from its files, as `gens.facts.go.module`; a

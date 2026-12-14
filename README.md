@@ -237,7 +237,8 @@ Where a file's place depends on the project, a layout in [`core/layouts`](core/l
 places what every package writes there by the project's facts, read in Nickel: in a Cargo
 workspace, whose members, and the members building a binary, `gens.facts.cargo` finds as Cargo
 does from `gens.glob."**/Cargo.toml"`
-(the project's files a literal pattern matches, skipping what its ignore files ignore), `[lints]` and
+(the project's files a literal pattern matches, skipping what its ignore files ignore and nested
+repositories other than its submodules), `[lints]` and
 `[package]` move into the root's `[workspace]` and every member inherits them; a project using
 `.rustfmt.toml` keeps that name. A member with lints of its own conflicts instead, since Cargo
 refuses them beside inherited ones. [`core/README.md`](core/README.md) covers the library and
