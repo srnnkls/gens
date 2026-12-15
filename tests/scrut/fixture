@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+for variable in $(git rev-parse --local-env-vars) GIT_CEILING_DIRECTORIES GIT_NAMESPACE; do
+  unset "${variable}"
+done
+export GENS_CORE_GIT="$PWD/gens-git"
+export GIT_AUTHOR_EMAIL="gens@example.com"
+export GIT_AUTHOR_NAME="gens"
+export GIT_COMMITTER_EMAIL="gens@example.com"
+export GIT_COMMITTER_NAME="gens"
+export GIT_CONFIG_GLOBAL="/dev/null"
+export GIT_CONFIG_NOSYSTEM="1"
+export HOME="$PWD/home"
+export XDG_CACHE_HOME="$PWD/.cache"
+export XDG_DATA_HOME="$PWD/.local/share"
+export project="$PWD/project"
+export registry="$(cd "$TESTDIR/../../registry" && pwd -P)"
+export version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$TESTDIR/../../Cargo.toml" | head -n 1)"
+[ -d "$GENS_CORE_GIT/.git" ] || { mkdir -p "$GENS_CORE_GIT" && cp -R "$TESTDIR/../../core" "$GENS_CORE_GIT/core" && git -C "$GENS_CORE_GIT" init -q -b main && git -C "$GENS_CORE_GIT" add core && git -C "$GENS_CORE_GIT" commit -qm core && git -C "$GENS_CORE_GIT" tag "v$version"; }
+mkdir -p "$project" "$HOME" "$XDG_DATA_HOME"
+exec "${SCRUT_DEFAULT_SHELL:-/bin/bash}" "$@"

@@ -1,14 +1,13 @@
+---
+shell: tests/scrut/fixture
+---
+
 # gens resolve
 
 The Nickel language server resolves a `gens.ncl`'s imports through a package driver: `gens resolve
 FILE` resolves the imports of the file's project to package roots, offline, and prints them with
 the files whose change makes them stale. What gens generates is written to disk, so the server, and
 a definition into it, reads a file.
-
-```scrut
-$ source "$TESTDIR"/_setup.sh && echo ready
-ready
-```
 
 A project merging a git registry, synced once, which pins and fetches it:
 

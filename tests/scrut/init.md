@@ -1,12 +1,11 @@
+---
+shell: tests/scrut/fixture
+---
+
 # gens init
 
 `gens init` writes a project's `gens.ncl`, declaring one registry by the name its manifest gives
 it and merging packages from it, then syncs. Run again, it appends more packages.
-
-```scrut
-$ source "$TESTDIR"/_setup.sh && echo ready
-ready
-```
 
 The `tools` registry names itself in its `gens.ncl` and holds two entries in its `main.ncl`.
 

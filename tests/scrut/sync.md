@@ -1,13 +1,12 @@
+---
+shell: tests/scrut/fixture
+---
+
 # gens sync
 
 One project walks from a single crate to a workspace. Its `gens.ncl` merges the loqui
 registry's rust package and customizes it; each sync keeps the declared files aligned and
 leaves the user's own content alone.
-
-```scrut
-$ source "$TESTDIR"/_setup.sh && echo ready
-ready
-```
 
 ## A single crate
 

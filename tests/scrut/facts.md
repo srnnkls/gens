@@ -1,13 +1,12 @@
+---
+shell: tests/scrut/fixture
+---
+
 # Facts
 
 A package reads the project through gens's core library: `gens.files` holds the text of each file
 a registry's Nickel names literally, `gens.glob` the files a literal pattern matches, and
 `gens.facts` what the core library parses from them, as `gens.facts.go.module` from `go.mod`.
-
-```scrut
-$ source "$TESTDIR"/_setup.sh && echo ready
-ready
-```
 
 The `golang` registry's go package defaults its module to the fact.
 

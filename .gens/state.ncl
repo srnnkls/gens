@@ -22,7 +22,7 @@
     registries = {
       gh-settings = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     containers = {
@@ -79,7 +79,7 @@
     registries = {
       github-actions = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     containers = {
@@ -93,7 +93,7 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     text = {
@@ -106,7 +106,7 @@
     registries = {
       check-pins = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     text = {
@@ -180,8 +180,11 @@
     registries = {
       cargo = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
+    },
+    sources = {
+      "package.repository" = 'project,
     },
     containers = {
       lints = 'Members,
@@ -197,7 +200,7 @@
     registries = {
       license = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     text = {
@@ -211,7 +214,7 @@
     registries = {
       license = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     text = {
@@ -225,7 +228,7 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     text = {
@@ -253,7 +256,7 @@
     registries = {
       clippy = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
   },
@@ -319,7 +322,7 @@
     registries = {
       cargo-deny = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     sources = {
@@ -400,7 +403,7 @@
     registries = {
       cargo-dist = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     containers = {
@@ -417,7 +420,7 @@
     registries = {
       hk = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     text = {
@@ -484,7 +487,7 @@
     registries = {
       mise = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     containers = {
@@ -530,7 +533,7 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     containers = {
@@ -555,7 +558,7 @@
     registries = {
       cargo = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
     },
     containers = {
@@ -582,8 +585,35 @@
     registries = {
       rustfmt = {
         registry = "loqui",
-        commit = "987a047bd51accac270fcb69d7e9d070600a5b40",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
       },
+    },
+  },
+  "tests/scrut/fixture" = {
+    registries = {
+      scrut = {
+        registry = "loqui",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+      },
+    },
+    text = {
+      hash = "61fba822cff08c02d3ec85319783db8bde1f2ad60a6c5e762aa2347acd452e5c",
+      origin = "scrut/scrut.outputs.\"tests/scrut/fixture\"",
+      source = 'project,
+    },
+  },
+  "tests/scrut/fixture.md" = {
+    registries = {
+      scrut = {
+        registry = "loqui",
+        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+      },
+    },
+    text = {
+      hash = "539e9a2d46dcfc3c0a7b97c649c69db8aedb1b3503373f3d909f291c2f1d00fe",
+      seeded = true,
+      origin = "scrut/scrut.outputs.\"tests/scrut/fixture.md\"",
+      source = 'registry,
     },
   },
 }
