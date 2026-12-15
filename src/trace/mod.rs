@@ -74,6 +74,7 @@ pub(crate) enum Standing {
     Replaced,
     Dropped,
     Released,
+    Unexecutable,
     Forced(&'static str),
     Edited,
     Foreign,
@@ -518,6 +519,7 @@ fn changed_standing(changed: &Changed) -> Standing {
         Changed::Replaced => Standing::Replaced,
         Changed::Removed => Standing::Dropped,
         Changed::Released => Standing::Released,
+        Changed::Executable => Standing::Unexecutable,
         Changed::Forced(cause) => Standing::Forced(sync::value_cause(*cause)),
         Changed::Conflict(cause, recorded) => conflict_standing(*cause, *recorded),
         Changed::Refused(reason) => Standing::Blocked(reason.clone()),
@@ -774,6 +776,10 @@ impl Standing {
             Self::Released => (
                 Tone::Pending,
                 "no package writes it any more; gens leaves it to the project".to_owned(),
+            ),
+            Self::Unexecutable => (
+                Tone::Pending,
+                format!("as gens {wrote} it, but not executable; gens sets its execute bits"),
             ),
             Self::Forced(cause) => (
                 Tone::Pending,
@@ -1207,6 +1213,7 @@ mod tests {
             Standing::Replaced,
             Standing::Dropped,
             Standing::Released,
+            Standing::Unexecutable,
             Standing::Forced("holds a comment"),
             Standing::Edited,
             Standing::Foreign,
@@ -1310,6 +1317,7 @@ mod tests {
   Replaced: as gens wrote it; gens now writes 100 | adopted: as gens adopted it; gens now writes 100
   Dropped: as gens wrote it; no package writes it any more, so gens removes it | adopted: as gens adopted it; no package writes it any more, so gens removes it
   Released: no package writes it any more; gens leaves it to the project
+  Unexecutable: as gens wrote it, but not executable; gens sets its execute bits | adopted: as gens adopted it, but not executable; gens sets its execute bits
   Forced("holds a comment"): holds a comment; gens writes 100 over it
   Edited: edited to 120 since gens wrote it; gens would write 100 | adopted: edited to 120 since gens adopted it; gens would write 100
   Foreign: 120 set outside gens; gens would write 100

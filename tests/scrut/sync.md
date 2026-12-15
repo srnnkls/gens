@@ -969,6 +969,67 @@ error: ci.toml#licenses: 'Mit has no form in a data file; match it to plain data
 [1]
 ```
 
+A file written whole marked `gens.Executable` on its key in `outputs` carries the execute bits.
+gens sets them again while the file is its own.
+
+```scrut
+$ cat > whole/gens.ncl <<'NCL'
+> let gens = import gens in
+> { tools = { check | default = "#!/bin/sh\necho ok\n", outputs = { "bin/check" | gens.Executable = tools.check } } }
+> NCL
+```
+
+```scrut
+$ gens -C whole sync | grep bin
+bin/check: created, from no registry entry
+```
+
+```scrut
+$ whole/bin/check
+ok
+```
+
+```scrut
+$ chmod -x whole/bin/check
+```
+
+```scrut
+$ gens -C whole trace bin/check | head -n 2
+bin/check, written whole
+  as gens wrote it, but not executable; gens sets its execute bits
+```
+
+```scrut
+$ gens -C whole sync --check
+bin/check: made executable, from no registry entry
+[1]
+```
+
+```scrut
+$ gens -C whole sync
+bin/check: made executable, from no registry entry
+```
+
+```scrut
+$ whole/bin/check
+ok
+```
+
+The mark is for a file written whole; a record's values share their file with the project.
+
+```scrut
+$ cat > whole/gens.ncl <<'NCL'
+> let gens = import gens in
+> { tools = { outputs = { "tools.toml" | gens.Executable = { a = 1 } } } }
+> NCL
+```
+
+```scrut
+$ gens -C whole sync 2>&1
+error: tools: tools.toml is marked gens.Executable, which marks only a file written whole as text
+[1]
+```
+
 ## A registry's packages declare defaults
 
 Every value a registry's package declares is a default, so a project overrides it with a plain

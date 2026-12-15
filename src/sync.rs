@@ -90,6 +90,8 @@ pub(crate) enum Changed {
     Replaced,
     Removed,
     Released,
+    /// Given the execute bits its text is marked with.
+    Executable,
     Forced(ValueCause),
     /// Left as it is, and why; whether gens had written it.
     Conflict(Cause, bool),
@@ -546,6 +548,7 @@ impl fmt::Display for Change {
             (Changed::Removed, Some(held), _) => write!(f, ": removed {held}{by}"),
             (Changed::Removed, None, _) => write!(f, ": removed{by}"),
             (Changed::Released, _, _) => write!(f, ": released to the project{by}"),
+            (Changed::Executable, _, _) => write!(f, ": made executable{by}"),
             (Changed::Forced(cause), _, _) => write!(f, ": forced, {}{by}", value_cause(*cause)),
             (Changed::Conflict(..) | Changed::Refused(_), _, _) => {
                 let (said, flags) = self.part.conflict_said();

@@ -69,6 +69,11 @@
   # override of the field keeps the mark.
   Seed = std.contract.custom (fun _label value => 'Ok value),
 
+  # Marks a file written whole as executable, on the file's key in `outputs`:
+  # `"bin/check" | gens.Executable = tools.check`. gens sets the execute bits wherever
+  # the file is readable, and sets them again on a sync while the file is gens's.
+  Executable = std.contract.custom (fun _label value => 'Ok value),
+
   # What `gens init` reads of the host, for values marked `Init` only: git's `user`, `email` and
   # `remote` (origin's URL), the `repository` it names as an https URL, and `date.today` and
   # `date.year`, in UTC.

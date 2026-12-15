@@ -232,6 +232,9 @@ those values: `".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) { pyt
 Its type comes from the holes: a value interpolated bare is a `String`, one a hole annotates,
 `%{(port | Number)}`, takes that type, and a value the caller leaves out breaks the contract.
 `| gens.Seed` on a file's output writes the file once, as a scaffold the project then owns.
+`| gens.Executable` on it makes the file executable: gens sets the execute bits wherever the file
+is readable, and sets them again on a sync while the file is its own. Only a file written whole
+takes the mark.
 
 Where a file's place depends on the project, a layout in [`core/layouts`](core/layouts) owns it and
 places what every package writes there by the project's facts, read in Nickel: in a Cargo

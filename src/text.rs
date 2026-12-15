@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use meros::{Cause, Policy, ValueCause};
@@ -26,12 +27,15 @@ pub(crate) struct Planned {
     path: PathBuf,
     read: Option<String>,
     write: Write,
+    executable: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Write {
     Keep,
     Put(String),
+    /// Sets the execute bits on a file that already holds its text.
+    Execute,
     Delete,
 }
 
@@ -58,6 +62,8 @@ pub(crate) fn plan(
                 Err(error) => return Err(format!("{file}: {error}").into()),
             };
             let recorded = recorded.get(file).copied();
+            let executable = declared.get(file).is_some_and(|text| text.executable);
+            let bare = executable && read.is_some() && !executes(&path)?;
             let (changed, write, written) = if let Some(text) = declared.get(file) {
                 let origin = declaration
                     .text_lineage(file)
@@ -66,6 +72,7 @@ pub(crate) fn plan(
                 let (changed, write, record) = declared_text(
                     text,
                     read.as_deref(),
+                    bare,
                     recorded,
                     existing.takes(
                         file,
@@ -98,6 +105,7 @@ pub(crate) fn plan(
                 path,
                 read,
                 write,
+                executable,
             })
         })
         .collect()
@@ -114,10 +122,12 @@ struct Record {
 /// What a declared text does to its file: the change, the write, and the record after. A seeded
 /// file keeps the hash it was written with; a file holding text gens did not write, or lacking
 /// what gens wrote, conflicts, unless `takes` has gens record it and write its text; one already
-/// holding the text is adopted, and stays so until gens writes it.
+/// holding the text is adopted, and stays so until gens writes it. A file gens keeps that lacks
+/// the execute bits its text is marked with gets them.
 fn declared_text(
     text: &Text,
     read: Option<&str>,
+    bare: bool,
     recorded: Option<&WrittenText>,
     takes: bool,
 ) -> (Option<Changed>, Write, Option<Record>) {
@@ -150,7 +160,11 @@ fn declared_text(
             let adopted = !mine || recorded.is_some_and(|recorded| recorded.adopted);
             let kept = mine || claimed;
             let kept = kept.then(|| record(desired.clone(), false, adopted));
-            (None, Write::Keep, kept)
+            if bare && kept.is_some() {
+                (Some(Changed::Executable), Write::Execute, kept)
+            } else {
+                (None, Write::Keep, kept)
+            }
         }
         _ if mine || claimed => (Some(Changed::Replaced), put(), owned),
         (None, None) => (Some(Changed::Created), put(), owned),
@@ -189,9 +203,12 @@ pub(crate) fn apply(root: &Path, planned: &[Planned]) -> Result<()> {
             return Err(format!("{}: changed while gens was syncing", planned.file).into());
         }
         match &planned.write {
-            Write::Keep => {}
+            Write::Keep | Write::Execute => {}
             Write::Delete => remove(root, &planned.path)?,
             Write::Put(text) => put(&planned.path, text)?,
+        }
+        if planned.executable && planned.write != Write::Delete {
+            execute(&planned.path)?;
         }
     }
     Ok(())
@@ -225,6 +242,20 @@ fn put(path: &Path, text: &str) -> Result<()> {
         fs::set_permissions(&aside, metadata.permissions())?;
     }
     fs::rename(&aside, &real)?;
+    Ok(())
+}
+
+/// Whether a file carries an execute bit.
+fn executes(path: &Path) -> Result<bool> {
+    Ok(fs::metadata(path)?.permissions().mode() & 0o111 != 0)
+}
+
+/// Sets the execute bits wherever the file is readable, as git checks out an executable.
+fn execute(path: &Path) -> Result<()> {
+    let mut permissions = fs::metadata(path)?.permissions();
+    let mode = permissions.mode();
+    permissions.set_mode(mode | (mode & 0o444) >> 2);
+    fs::set_permissions(path, permissions)?;
     Ok(())
 }
 
