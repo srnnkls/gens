@@ -32,6 +32,11 @@ use crate::unit::{ProjectFile, UnitPath};
 pub(crate) struct Entry(Vec<String>);
 
 impl Entry {
+    /// The entry `key` of the registry `registry`.
+    pub(crate) fn of(registry: &str, key: &str) -> Self {
+        Self(vec![registry.to_owned(), key.to_owned()])
+    }
+
     fn registry(&self) -> &str {
         &self.0[0]
     }
@@ -136,12 +141,10 @@ fn top(nickel: &mut Nickel, path: &Path, text: String) -> Result<Top> {
     nickel.parse_text(path, text, |ast| {
         let mut imported = BTreeSet::new();
         imports(ast, &mut imported);
-        let mut merged = BTreeSet::new();
-        operands(ast, &mut merged);
         Ok(Top {
             declared: sources::project(ast)?,
             imported,
-            merged,
+            merged: merged(ast),
         })
     })
 }
@@ -163,6 +166,12 @@ fn imports(ast: &Ast<'_>, into: &mut BTreeSet<String>) {
 }
 
 /// The values a file's top level merges by name, through `let` bodies and both sides of `&`.
+pub(crate) fn merged(ast: &Ast<'_>) -> BTreeSet<Entry> {
+    let mut merged = BTreeSet::new();
+    operands(ast, &mut merged);
+    merged
+}
+
 fn operands(ast: &Ast<'_>, into: &mut BTreeSet<Entry>) {
     match &ast.node {
         Node::Let { body, .. } => operands(body, into),

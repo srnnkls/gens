@@ -21,7 +21,7 @@ use crate::fetch::Pins;
 use crate::files;
 use crate::graph::{self, CORE};
 use crate::host::{self, Access};
-use crate::init::Term;
+use crate::init::{self, Entry, Term};
 use crate::nickel::{self, Line, Nickel, Sources};
 use crate::sources::{self, Registry};
 use crate::unit::{Container, Origin, ProjectFile, Provenance, Source, UnitPath};
@@ -69,7 +69,8 @@ pub(crate) fn declaration(
         .filter(|(key, _)| graph.declared.contains(*key))
         .map(|(key, dir)| (key.clone(), dir.clone()))
         .collect();
-    let (proposed, providers) = proposals(&mut nickel, &registries, &declared, &declaration)?;
+    let merged = merged(root, drafts)?;
+    let (proposed, providers) = proposals(&mut nickel, &registries, &merged, &declaration)?;
     let proposed: Vec<OutputDeclaration> =
         packages(&mut nickel, proposed, &place, Evaluation::Partial)?
             .into_values()
@@ -355,6 +356,19 @@ fn declared(root: &Path, drafts: &Drafts) -> Result<BTreeMap<String, Registry>> 
     match drafts.get(&path) {
         Some(text) => nickel.parse_text(&path, text.clone(), sources::project),
         None => nickel.parse(&path, sources::project),
+    }
+    .map_err(nickel::of_declaration)
+}
+
+/// The registry entries `gens.ncl` merges at its top level, read from its unsaved text when
+/// `drafts` holds it.
+fn merged(root: &Path, drafts: &Drafts) -> Result<BTreeSet<Entry>> {
+    let path = root.join(DECLARATION);
+    let mut nickel = Nickel::new([]);
+    let read = |ast: &Ast<'_>| Ok(init::merged(ast));
+    match drafts.get(&path) {
+        Some(text) => nickel.parse_text(&path, text.clone(), read),
+        None => nickel.parse(&path, read),
     }
     .map_err(nickel::of_declaration)
 }
@@ -796,11 +810,12 @@ fn package_fields(record: &NickelValue) -> Result<Vec<(String, NickelValue)>> {
 }
 
 /// The registry entries the declaration merges, as the registries write them, and the registry
-/// providing each package they hold: an entry is taken when gens.ncl merges all its packages.
+/// providing each package they hold: an entry is taken when gens.ncl merges it at its top level,
+/// as `& loqui.rust`.
 fn proposals(
     nickel: &mut Nickel,
     registries: &BTreeMap<String, PathBuf>,
-    declared: &BTreeMap<String, Package>,
+    merged: &BTreeSet<Entry>,
     declaration: &NickelValue,
 ) -> Result<(NickelValue, BTreeMap<String, String>)> {
     let project = nickel.shallow(declaration.clone())?;
@@ -809,16 +824,16 @@ fn proposals(
     for (name, dir) in registries {
         let index = nickel.load_package(dir)?;
         let index = nickel.shallow(index)?;
-        for (_, entry) in nickel::fields(&index) {
+        for (key, entry) in nickel::fields(&index) {
+            if !merged.contains(&Entry::of(name, key)) {
+                continue;
+            }
             let Some(entry) = entry.value_with_pending_contracts() else {
                 continue;
             };
             let entry = nickel.shallow(entry)?;
             let packages: Vec<&str> = nickel::fields(&entry).map(|(name, _)| name).collect();
-            let merged = packages
-                .iter()
-                .all(|package| declared.contains_key(*package));
-            if !packages.is_empty() && merged {
+            if !packages.is_empty() {
                 for (package, value) in fields(&entry)? {
                     defaults::require(nickel, name, &package, value)?;
                 }

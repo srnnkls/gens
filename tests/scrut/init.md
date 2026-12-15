@@ -294,6 +294,28 @@ $ cat own/rustfmt.toml
 max_width = 80
 ```
 
+An entry the project does not merge stays out of what the registry writes, even when the project
+declares every package it adds to.
+
+```scrut
+$ mkdir -p apart/format apart/tabs
+```
+
+```scrut
+$ cat > apart/format/main.ncl <<'NCL'
+> { fmt = { options = { width | default = 90 }, outputs = { "fmt.json" = std.serialize 'Json fmt.options } } }
+> NCL
+```
+
+```scrut
+$ echo '{ fmt.options.tabs | default = true }' > apart/tabs/main.ncl
+```
+
+```scrut
+$ printf 'let apart = import apart in\n{ name = "apart", gens = "0.1", packages = { format = "format", tabs = "tabs" } }\n& apart.format\n' > apart/gens.ncl && gens -C apart sync
+fmt.json: created, apart default
+```
+
 ## A value the project must set
 
 A package declares a value without a default by its contract alone, and describes it with
