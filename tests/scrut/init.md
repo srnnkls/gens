@@ -527,7 +527,7 @@ license.year = "2026": set in gens.ncl from gens.host.date.year
 Without a `user.name`, init fails, naming the value.
 
 ```scrut
-$ mkdir anonymous && gens -C anonymous init --path ../signed license 2>&1 | head -n 3
+$ mkdir anonymous && GIT_CONFIG_GLOBAL=/dev/null gens -C anonymous init --path ../signed license 2>&1 | head -n 3
 error: license.holder: gens init cannot fill it; set it with --set license.holder=…
 contract broken by a value
        git has no user.name
