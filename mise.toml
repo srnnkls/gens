@@ -27,7 +27,7 @@ description = "Install gens globally at the release gens.lock pins for the gens 
 run = '''
 version=$(sed -n '/^ *gens = {$/,/^ *},$/s/^ *tag = "v\([^"]*\)".*/\1/p' gens.lock)
 test -n "$version" || { echo 'loqui:gens: gens.lock pins no tag for the gens registry' >&2; exit 1; }
-mise use -g "github:srnnkls/gens@$version"
+MISE_LOCKED=0 mise use -g "github:srnnkls/gens@$version"
 '''
 
 [hooks]
@@ -35,3 +35,5 @@ postinstall = "hk install --mise"
 
 [settings]
 experimental = true
+lockfile = true
+lockfile_platforms = ["linux-x64", "macos-arm64"]

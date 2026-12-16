@@ -22,7 +22,7 @@
     registries = {
       gh-settings = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     containers = {
@@ -36,6 +36,8 @@
       entries = {
         "concurrency.cancel-in-progress" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "concurrency.group" = { owned = "a54c088b6b140772bcd5d81f895caaa34f82a99be678dcf350ac4fd07ff47d69" },
+        "jobs.gate.env.MISE_LOCKED" = { owned = "391552c099c101b131feaf24c5795a6a15bc8ec82015424e0d2b4274a369a0bf" },
+        "jobs.gate.env.MISE_LOCKED_SCOPES" = { owned = "471cacee86a419f75111098ba664eeb1e7db51b9436a9821c23851df5ed52c15" },
         "jobs.gate.runs-on" = { owned = "143aa7b7add26b5b9dac6a97b3c390d5c93105c52bf6bb961bd28bc38176114a" },
         "jobs.gate.steps" = { owned = "64d2e3dc798eedad929294578bf57fa7c45f646f04bc76f7fde12ac7c07ac06d" },
         "jobs.gate.strategy" = { owned = "d1f762664e38c7550a50c49a164e7693608568e9be0acc7e4652134fe00a3243" },
@@ -44,6 +46,9 @@
         on = { owned = "8a324c0626f6d862860cca96e075031faea73ddbc51d230f2c6ea2d54088c164" },
         "permissions.contents" = { owned = "6f3658822a73dc4c1d09ba64a062d0d1ef89fb250f5f5923c3a1755c2f63b1db" },
       },
+      containers = [
+        "jobs.gate.env",
+      ],
       comments = {
         "jobs.gate.steps" = [
           {
@@ -68,6 +73,8 @@
     origins = {
       "concurrency.cancel-in-progress" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".concurrency.cancel-in-progress",
       "concurrency.group" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".concurrency.group",
+      "jobs.gate.env.MISE_LOCKED" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.env.MISE_LOCKED",
+      "jobs.gate.env.MISE_LOCKED_SCOPES" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.env.MISE_LOCKED_SCOPES",
       "jobs.gate.runs-on" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.runs-on",
       "jobs.gate.steps" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.steps",
       "jobs.gate.strategy" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.strategy",
@@ -79,13 +86,14 @@
     registries = {
       github-actions = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     containers = {
       concurrency = 'Members,
       jobs = 'Members,
       "jobs.gate" = 'Members,
+      "jobs.gate.env" = 'Members,
       permissions = 'Members,
     },
   },
@@ -93,25 +101,12 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     text = {
       hash = "d94a8b30e98b032fcf9ba490724497eb63333cc448b2aa3271d7c08e2d5b3336",
       origin = "release-plz/release-plz.workflow",
-      source = 'registry,
-    },
-  },
-  ".loqui/check-pins.py" = {
-    registries = {
-      check-pins = {
-        registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
-      },
-    },
-    text = {
-      hash = "480a2a784bb96e065e8f2ff06a92c99bc8c84e682a6010aff4eb955d80d99433",
-      origin = "check-pins/check-pins.script",
       source = 'registry,
     },
   },
@@ -180,7 +175,7 @@
     registries = {
       cargo = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     sources = {
@@ -200,7 +195,7 @@
     registries = {
       license = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     text = {
@@ -214,7 +209,7 @@
     registries = {
       license = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     text = {
@@ -228,7 +223,7 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     text = {
@@ -256,7 +251,7 @@
     registries = {
       clippy = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
   },
@@ -322,7 +317,7 @@
     registries = {
       cargo-deny = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     sources = {
@@ -403,7 +398,7 @@
     registries = {
       cargo-dist = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     containers = {
@@ -420,11 +415,11 @@
     registries = {
       hk = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     text = {
-      hash = "78473a3493686fd954ec8df8226609146dd82145fc59bd9f8c8cdbcf200bd026",
+      hash = "fd590efade44f5820ca5a6a243e1d5fe68eb41b35f48fe3dfd6e7cf3b201c95e",
       origin = "hk/hk.outputs.\"hk.pkl\"",
       source = 'project,
     },
@@ -435,8 +430,11 @@
       entries = {
         "hooks.postinstall" = { owned = "b6bf428965e777136c1b0aa4e4ff9d9a6c4c1b50ae743403b7ab6022f6a25249" },
         "settings.experimental" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "settings.lockfile" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "settings.lockfile_platforms[=\"linux-x64\"]" = { owned = "8def0d7e4a8dd04bd853afa8d981a0fad00544bc8fcf500a450912f130bab394" },
+        "settings.lockfile_platforms[=\"macos-arm64\"]" = { owned = "b995fbcf0f43e0f868d64448ce086ce9b2be4840e5444a415c01ab493302c60f" },
         "tasks.\"loqui:gens\".description" = { owned = "7059cf147eff6945a7f409fd0a03792e95ede77113e512e09d3876ac0d6f8fbb" },
-        "tasks.\"loqui:gens\".run" = { owned = "c5d4f1f34f4108d244d18595266d51354d039aeafdb028924fe9000f67065514" },
+        "tasks.\"loqui:gens\".run" = { owned = "09daaea06747141de099faeca2408547df274a61ad3d15ea40d38a497046f69f" },
         "tasks.\"test:cargo\".description" = { owned = "f5afa3640c9254067f7e1e65f39c1b167968f3a8c90c9b63e998e0b9339f6e32" },
         "tasks.\"test:cargo\".run" = { owned = "651cdd1f7c1c0c708de2e44d5dbe98ca6938e9e303ae8fe3e2bf704dbbf90a36" },
         "tasks.test.depends[=\"test:*\"]" = { owned = "7f99be9a0fcfe66dd13d5880341407a252bb8192c9b33ffc1434cec9839843c6" },
@@ -456,6 +454,7 @@
       containers = [
         "hooks",
         "settings",
+        "settings.lockfile_platforms",
         "tasks.\"loqui:gens\"",
         "tasks.\"test:cargo\"",
         "tasks.test",
@@ -466,6 +465,9 @@
     origins = {
       "hooks.postinstall" = "mise/mise.hooks.postinstall",
       "settings.experimental" = "mise/mise.settings.experimental",
+      "settings.lockfile" = "mise/mise.settings.lockfile",
+      "settings.lockfile_platforms[=\"linux-x64\"]" = "mise/mise.settings.lockfile_platforms",
+      "settings.lockfile_platforms[=\"macos-arm64\"]" = "mise/mise.settings.lockfile_platforms",
       "tasks.\"loqui:gens\".description" = "mise/mise.tasks.\"loqui:gens\".description",
       "tasks.\"loqui:gens\".run" = "mise/mise.tasks.\"loqui:gens\".run",
       "tasks.\"test:cargo\".description" = "mise/mise.tasks.\"test:cargo\".description",
@@ -487,12 +489,13 @@
     registries = {
       mise = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     containers = {
       hooks = 'Members,
       settings = 'Members,
+      "settings.lockfile_platforms" = 'Set,
       tasks = 'Members,
       "tasks.\"loqui:check\"" = 'Members,
       "tasks.\"loqui:check-pins\"" = 'Members,
@@ -533,7 +536,7 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     containers = {
@@ -558,7 +561,7 @@
     registries = {
       cargo = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     containers = {
@@ -585,7 +588,7 @@
     registries = {
       rustfmt = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
   },
@@ -593,7 +596,7 @@
     registries = {
       scrut = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     text = {
@@ -606,7 +609,7 @@
     registries = {
       scrut = {
         registry = "loqui",
-        commit = "ee096ebf64d9d203dabc298becfed9143ec5910b",
+        commit = "d4da3b867438552313df27379f8b6e93542ef928",
       },
     },
     text = {
