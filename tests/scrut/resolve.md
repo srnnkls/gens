@@ -37,7 +37,7 @@ directory: the language server runs gens, as `PATH` finds it, for every director
 `gens.ncl`.
 
 ```scrut
-$ driver=$(find "$HOME" "$XDG_DATA_HOME" -path '*nls/drivers/gens.json') && jq -r --arg gens "$(command -v gens)" '.marker, .command[1], (.command[0] == $gens)' "$driver"
+$ driver=$(find "$HOME" -path '*nls/drivers/gens.json') && jq -r --arg gens "$(command -v gens)" '.marker, .command[1], (.command[0] == $gens)' "$driver"
 gens.ncl
 resolve
 true
