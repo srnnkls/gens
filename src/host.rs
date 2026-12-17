@@ -37,7 +37,7 @@ pub(crate) fn serve(root: &Path, access: Access) -> Result<String> {
     Ok(text)
 }
 
-/// A git setting for the project as Nickel: its value, or a failure naming it.
+/// A git setting for the project as Nickel: its value, or a failure naming it and how to set it.
 fn git(root: &Path, key: &str) -> Result<String> {
     let output = Command::new("git")
         .args(["config", "--get", key])
@@ -47,7 +47,12 @@ fn git(root: &Path, key: &str) -> Result<String> {
     if output.status.success() && !value.is_empty() {
         Ok(data::print(&value)?)
     } else {
-        Ok(format!("std.fail_with \"git has no {key}\""))
+        let remedy = match key {
+            "remote.origin.url" => "git remote add origin <url>".to_owned(),
+            _ => format!("git config {key} <value>"),
+        };
+        let reason = format!("git has no {key}; add it with `{remedy}`");
+        Ok(format!("std.fail_with {}", data::print(&reason)?))
     }
 }
 

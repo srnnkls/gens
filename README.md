@@ -217,7 +217,9 @@ as a license's holder and year, is marked `gens.Init` and defaults to an express
 `gens.host`, git's user, email and repository and the date: `holder | String | gens.Init |
 default = gens.host.git.user`. `gens init` writes what it evaluates to into `gens.ncl` as
 Nickel, an enum variant with its tag and data, as `--set` would; a sync never reads the host,
-and fails on a marked value `gens.ncl` leaves out.
+and fails on a marked value `gens.ncl` leaves out. A value the host cannot fill, as a repository
+without a remote, fails `gens init`, saying how to set it; one also marked `| optional` stays
+absent instead: init warns, and every output and sync leaves it out.
 `gens init --refresh license.year` fills one again; a file written once keeps its text.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =

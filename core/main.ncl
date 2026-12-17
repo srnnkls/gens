@@ -81,5 +81,6 @@
 
   # Marks a value `gens init` fills when the project leaves it out, writing what its default
   # evaluates to into `gens.ncl`: `holder | String | gens.Init | default = gens.host.git.user`.
+  # One also `| optional` that the host cannot fill stays absent from every output.
   Init = std.contract.custom (fun _label value => 'Ok value),
 }
