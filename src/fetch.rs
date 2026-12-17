@@ -36,6 +36,24 @@ pub(crate) enum Pins {
     Refresh(Option<BTreeSet<String>>),
 }
 
+impl Pins {
+    /// Whether this fetch moves a registry's pin: a refresh names it, the registry importing it,
+    /// or every registry.
+    pub(crate) fn moves(&self, key: &str) -> bool {
+        match self {
+            Self::Refresh(names) => names.as_ref().is_none_or(|names| {
+                names.iter().any(|name| {
+                    key == name
+                        || key
+                            .strip_prefix(name.as_str())
+                            .is_some_and(|rest| rest.starts_with('/'))
+                })
+            }),
+            Self::Keep | Self::Locked | Self::Offline => false,
+        }
+    }
+}
+
 /// A git registry as fetched: its directory in the store and the commit it is pinned to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Fetched {
@@ -88,11 +106,18 @@ impl Pin {
     }
 }
 
-/// A git registry as declared.
+/// A git registry as declared, and the repository it is fetched from when another than `url`.
 pub(crate) struct Source<'a> {
     pub(crate) url: &'a str,
     pub(crate) revision: &'a Revision,
     pub(crate) dir: Option<&'a str>,
+    pub(crate) mirror: Option<&'a str>,
+}
+
+impl Source<'_> {
+    fn fetched_from(&self) -> &str {
+        self.mirror.unwrap_or(self.url)
+    }
 }
 
 /// Fetches git registries one by one, keeping or moving each one's pin, and writes the pins when
@@ -122,17 +147,7 @@ impl Fetcher {
     /// the commit its revision names now.
     pub(crate) fn fetch(&mut self, key: &str, source: &Source<'_>) -> Result<Fetched> {
         let pinned = self.pinned(key).filter(|pin| pin.pins(source)).cloned();
-        let refresh = match &self.pins {
-            Pins::Refresh(names) => names.as_ref().is_none_or(|names| {
-                names.iter().any(|name| {
-                    key == name
-                        || key
-                            .strip_prefix(name.as_str())
-                            .is_some_and(|rest| rest.starts_with('/'))
-                })
-            }),
-            Pins::Keep | Pins::Locked | Pins::Offline => false,
-        };
+        let refresh = self.pins.moves(key);
         let store = match &mut self.store {
             Some(store) => store,
             None => self.store.insert(Store::open()?),
@@ -144,7 +159,7 @@ impl Fetcher {
                     format!("registry {key} is not pinned in {LOCK}; a sync pins it").into(),
                 );
             }
-            _ => store.resolve(key, source.url, source.revision)?,
+            _ => store.resolve(key, source.fetched_from(), source.revision)?,
         };
         if self.pins == Pins::Offline && !store.holds(&commit) {
             return Err(format!(
@@ -153,7 +168,7 @@ impl Fetcher {
             )
             .into());
         }
-        let dir = store.checkout(key, source.url, &commit)?;
+        let dir = store.checkout(key, source.fetched_from(), &commit)?;
         self.lock
             .registries
             .insert(key.to_owned(), Pin::new(source, commit.clone()));

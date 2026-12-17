@@ -186,6 +186,11 @@ pub(crate) fn imports(
     let core = graph.dirs[CORE].clone();
     for package in &generated {
         nickel.source(&package.dir.join(graph::INDEX), package.text.clone());
+        // Cores before v0.1.18 import the packages gens writes as virtual files.
+        nickel.virtual_file(
+            &format!("nickelfs://gens/{}.ncl", package.name),
+            package.text.clone(),
+        );
         top_level.insert(package.name.to_owned(), package.dir.clone());
         packages.insert((core.clone(), package.name.to_owned()), package.dir.clone());
     }
@@ -465,16 +470,25 @@ struct Package {
 }
 
 /// How outputs are placed into the project's files: `gens.place` given the core library's layouts,
-/// with the options `gens.ncl` sets for them; and the files the layouts own.
+/// with the options `gens.ncl` sets for them; and the files the layouts own. A core from before
+/// layouts has no `place`, and each output's files stay as the output writes them.
 struct Placement {
-    place: NickelValue,
+    place: Option<NickelValue>,
     owned: BTreeSet<String>,
 }
 
 fn placement(nickel: &mut Nickel, declaration: &NickelValue, core: &Path) -> Result<Placement> {
     let core = nickel.load_package(core)?;
     let core = nickel.shallow(core)?;
-    let layouts = nickel::field(&core, LAYOUTS_FIELD).ok_or("core has no `layouts`")?;
+    let (Some(layouts), Some(place)) = (
+        nickel::field(&core, LAYOUTS_FIELD),
+        nickel::field(&core, "place"),
+    ) else {
+        return Ok(Placement {
+            place: None,
+            owned: BTreeSet::new(),
+        });
+    };
     let declaration = nickel.shallow(declaration.clone())?;
     let layouts = match nickel::field(&declaration, LAYOUTS_FIELD) {
         Some(options) => nickel.merge(layouts, options),
@@ -484,9 +498,8 @@ fn placement(nickel: &mut Nickel, declaration: &NickelValue, core: &Path) -> Res
     let owned = nickel::fields(&layouts)
         .map(|(file, _)| file.to_owned())
         .collect();
-    let place = nickel::field(&core, "place").ok_or("core has no `place`")?;
     Ok(Placement {
-        place: nickel.apply(place, [layouts]),
+        place: Some(nickel.apply(place, [layouts])),
         owned,
     })
 }
@@ -820,7 +833,10 @@ fn declare(
         .iter()
         .rev()
         .fold(value, |value, key| nickel.record([(key.as_str(), value)]));
-    let placed = nickel.apply(place.place.clone(), [nested]);
+    let placed = match &place.place {
+        Some(place) => nickel.apply(place.clone(), [nested]),
+        None => nested,
+    };
     let placed = nickel.deep(placed)?;
     let mut files = files_declared(&placed, &policy, nickel.sources())?;
     for declaration in files.values_mut() {

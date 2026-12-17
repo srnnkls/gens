@@ -23,12 +23,15 @@ use crate::sources::{self, MANIFEST, Registry, Revision};
 pub(crate) const CORE: &str = "gens";
 /// The packages gens writes for each project, which the core imports by these names.
 pub(crate) const GENERATED: [&str; 3] = ["files", "glob", "host"];
-/// The repository gens's core library is fetched from, at the tag of the running gens.
+/// The repository gens's core library is pinned from, at the tag `gens.lock` pins or, unpinned,
+/// at the tag of the running gens.
 const CORE_GIT: &str = "https://github.com/srnnkls/gens";
-/// Replaces [`CORE_GIT`], as for a mirror or a local clone.
+/// A mirror of [`CORE_GIT`] to fetch from, as a local clone; `gens.lock` still names [`CORE_GIT`].
 const CORE_GIT_VARIABLE: &str = "GENS_CORE_GIT";
 /// The directory of [`CORE_GIT`] holding gens's core library.
 const CORE_DIR: &str = "core";
+/// The oldest core library this gens reads; an older one imports itself as `core`.
+const CORE_MIN: semver::Version = semver::Version::new(0, 1, 1);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The file a registry is imported by.
 pub(crate) const INDEX: &str = "main.ncl";
@@ -81,11 +84,11 @@ impl Graph {
     }
 }
 
-/// gens's core library, as fetched unless `gens.ncl` declares a registry `gens` itself.
-fn core() -> Registry {
+/// gens's core library at a tag, as fetched unless `gens.ncl` declares a registry `gens` itself.
+fn core(tag: String) -> Registry {
     Registry::Git {
-        url: std::env::var(CORE_GIT_VARIABLE).unwrap_or_else(|_| CORE_GIT.to_owned()),
-        revision: Revision::Tag(format!("v{VERSION}")),
+        url: CORE_GIT.to_owned(),
+        revision: Revision::Tag(tag),
         dir: Some(CORE_DIR.to_owned()),
     }
 }
@@ -106,6 +109,7 @@ pub(crate) fn name(root: &Path, registry: &Registry) -> Result<String> {
                     url,
                     revision,
                     dir: dir.as_deref(),
+                    mirror: None,
                 },
             )?;
             dir.as_ref()
@@ -143,21 +147,40 @@ pub(crate) fn resolve(
     overrides: &BTreeMap<String, PathBuf>,
     pins: Pins,
 ) -> Result<Graph> {
-    let locked = matches!(pins, Pins::Locked | Pins::Offline);
     if let Some(name) = declared
         .keys()
         .find(|key| GENERATED.contains(&key.as_str()))
     {
         return Err(generated_name(&format!("gens.ncl's registry {name}"), name));
     }
+    let keeps_core = !declared.contains_key(CORE) && !pins.moves(CORE);
+    let fetcher = Fetcher::open(root, pins)?;
     let mut roots = declared.clone();
-    roots.entry(CORE.to_owned()).or_insert_with(core);
+    let core_pin = keeps_core
+        .then(|| fetcher.tag(CORE).map(str::to_owned))
+        .flatten();
+    roots
+        .entry(CORE.to_owned())
+        .or_insert_with(|| core(core_pin.clone().unwrap_or_else(|| format!("v{VERSION}"))));
     if let Some(name) = overrides.keys().find(|name| !roots.contains_key(*name)) {
         return Err(format!("--registry {name}: gens.ncl declares no registry {name}").into());
     }
+    let core = match &roots[CORE] {
+        _ if overrides.contains_key(CORE) => Core::default(),
+        Registry::Git {
+            revision: Revision::Tag(tag),
+            ..
+        } => Core {
+            tag: Some(tag.clone()),
+            pinned: core_pin,
+        },
+        _ => Core::default(),
+    };
     let mut resolver = Resolver {
         root,
-        fetcher: Fetcher::open(root, pins)?,
+        fetcher,
+        core,
+        mirror: std::env::var(CORE_GIT_VARIABLE).ok(),
         graph: Graph {
             declared: declared.keys().cloned().collect(),
             ..Graph::default()
@@ -173,9 +196,6 @@ pub(crate) fn resolve(
             .collect(),
         queue: VecDeque::new(),
     };
-    if !declared.contains_key(CORE) {
-        check_core_pin(resolver.fetcher.tag(CORE), locked)?;
-    }
     for (key, registry) in &roots {
         let located = match overrides.get(key) {
             Some(dir) => {
@@ -196,10 +216,22 @@ pub(crate) fn resolve(
     Ok(resolver.graph)
 }
 
+/// gens's core library as the walk finds it.
+#[derive(Debug, Default)]
+struct Core {
+    /// The tag it is fetched at, unless a local directory replaces it.
+    tag: Option<String>,
+    /// The tag `gens.lock` pins it at, when this walk keeps that pin.
+    pinned: Option<String>,
+}
+
 /// The walk over the registries, from those `gens.ncl` declares to those they import.
 struct Resolver<'a> {
     root: &'a Path,
     fetcher: Fetcher,
+    core: Core,
+    /// The repository [`CORE_GIT`] is fetched from instead.
+    mirror: Option<String>,
     graph: Graph,
     /// The registry fetched for each source, a repository and a directory in it, and the
     /// revision it was asked for.
@@ -232,8 +264,10 @@ impl Resolver<'_> {
             self.graph.commits.insert(key.clone(), commit.clone());
         }
         self.graph.dirs.insert(key.clone(), dir.clone());
-        if let Some(needed) = &manifest.gens {
-            check_version(&key, needed)?;
+        if key == CORE {
+            check_core(&self.core, manifest.gens.as_deref())?;
+        } else if let Some(needed) = &manifest.gens {
+            check_version(&key, needed, None)?;
         }
         let mut imports = BTreeMap::new();
         if key != CORE {
@@ -305,6 +339,7 @@ impl Resolver<'_> {
                         url,
                         revision,
                         dir: dir.as_deref(),
+                        mirror: self.mirror.as_deref().filter(|_| url == CORE_GIT),
                     },
                 )?;
                 Ok(Located {
@@ -414,22 +449,6 @@ fn describe(revision: &Revision) -> String {
     }
 }
 
-/// Fails unless the running gens is at least the version a registry needs.
-fn check_version(key: &str, needed: &str) -> Result<()> {
-    let wanted = numeric(needed).ok_or_else(|| {
-        format!("registry {key}: `gens = \"{needed}\"` is not a version, as in \"0.1\"")
-    })?;
-    let running = numeric(VERSION).ok_or("gens has no numeric version")?;
-    if running < wanted {
-        return Err(
-            format!("registry {key} needs gens {needed} or newer; this is gens {VERSION}").into(),
-        );
-    }
-    Ok(())
-}
-
-/// Refuses a lock pinning gens's core at a newer gens than this one, which a sync would move
-/// back, and, when the pins may not move, at an older one.
 fn generated_name(owner: &str, name: &str) -> Box<dyn std::error::Error> {
     format!(
         "{owner}: `{name}` is a package gens writes for each project; name the registry otherwise"
@@ -437,57 +456,147 @@ fn generated_name(owner: &str, name: &str) -> Box<dyn std::error::Error> {
     .into()
 }
 
-fn check_core_pin(tag: Option<&str>, locked: bool) -> Result<()> {
-    let Some(pinned) = tag.map(|tag| tag.strip_prefix('v').unwrap_or(tag)) else {
-        return Ok(());
+/// Fails unless the running gens reads gens's core library: the core's manifest admits it, or
+/// for a tagged core without one, the running gens is at least the core's release; and the core
+/// is at least [`CORE_MIN`].
+fn check_core(core: &Core, needed: Option<&str>) -> Result<()> {
+    let version = core
+        .tag
+        .as_deref()
+        .and_then(|tag| semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok());
+    let needed = match (needed, &version) {
+        (Some(needed), _) => Some(needed.to_owned()),
+        (None, Some(version)) => Some(version.to_string()),
+        (None, None) => None,
     };
-    let (Some(wanted), Some(running)) = (numeric(pinned), numeric(VERSION)) else {
-        return Ok(());
-    };
-    if wanted > running {
-        return Err(format!(
-            "{LOCK} pins gens {pinned}, newer than this gens {VERSION}; install gens {pinned}"
-        )
-        .into());
+    if let Some(needed) = needed {
+        check_version(CORE, &needed, core.pinned.as_deref())?;
     }
-    if locked && wanted < running {
-        return Err(format!(
-            "{LOCK} pins gens {pinned}, older than this gens {VERSION}; a sync moves the pin"
+    match (version, core.pinned.as_deref()) {
+        (Some(version), Some(tag)) if version < CORE_MIN => Err(format!(
+            "registry {CORE} ({LOCK}: {tag}) is older than {CORE_MIN}, the oldest core this gens {VERSION} reads; install a gens that reads it, or run `gens update gens` to pin this gens's core"
         )
-        .into());
+        .into()),
+        (Some(version), None) if version < CORE_MIN => Err(format!(
+            "registry {CORE} is core {version}, older than {CORE_MIN}, the oldest core this gens {VERSION} reads"
+        )
+        .into()),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
-fn numeric(version: &str) -> Option<Vec<u64>> {
-    version.split('.').map(|part| part.parse().ok()).collect()
+/// Fails unless the running gens is in the range a registry needs: a bare version, as `0.1`, is
+/// the oldest gens, and one with an operator a range, as `>=0.3, <0.4`. `pinned` is the tag
+/// `gens.lock` pins gens's core library at.
+fn check_version(key: &str, needed: &str, pinned: Option<&str>) -> Result<()> {
+    let bare = needed.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let requirement = if bare {
+        format!(">={needed}")
+    } else {
+        needed.to_owned()
+    };
+    let range = semver::VersionReq::parse(&requirement).map_err(|_| {
+        format!(
+            "registry {key}: `gens = \"{needed}\"` is not a version, as in \"0.1\", or a range, as in \">=0.3, <0.4\""
+        )
+    })?;
+    let running = semver::Version::parse(VERSION)?;
+    if range.matches(&running) {
+        return Ok(());
+    }
+    let needs = if bare {
+        format!("{needed} or newer")
+    } else {
+        needed.to_owned()
+    };
+    let install = if bare {
+        "a newer gens"
+    } else {
+        "a gens in that range"
+    };
+    Err(match pinned {
+        Some(tag) => format!(
+            "registry {key} ({LOCK}: {tag}) needs gens {needs}, and this is gens {VERSION}; install {install}"
+        ),
+        None => format!("registry {key} needs gens {needs}; this is gens {VERSION}"),
+    }
+    .into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn core(tag: Option<&str>, pinned: bool) -> Core {
+        Core {
+            tag: tag.map(str::to_owned),
+            pinned: tag.filter(|_| pinned).map(str::to_owned),
+        }
+    }
+
     #[test]
-    fn a_core_pin_from_another_gens_is_refused() {
-        assert!(check_core_pin(None, true).is_ok());
-        assert!(check_core_pin(Some(&format!("v{VERSION}")), true).is_ok());
+    fn a_bare_version_is_the_oldest_gens() {
+        assert!(check_version("loqui", "0.1", None).is_ok());
+        assert!(check_version("loqui", VERSION, None).is_ok());
+        assert!(check_version("loqui", "99.0", None).is_err_and(|error| {
+            error
+                .to_string()
+                .starts_with("registry loqui needs gens 99.0 or newer; this is gens ")
+        }));
+    }
+
+    #[test]
+    fn a_range_admits_the_gens_inside_it() {
+        assert!(check_version("loqui", &format!(">={VERSION}, <99"), None).is_ok());
+        assert!(check_version("loqui", ">=99.0", None).is_err_and(|error| {
+            error
+                .to_string()
+                .starts_with("registry loqui needs gens >=99.0; this is gens ")
+        }));
         assert!(
-            check_core_pin(Some("v99.0.0"), false)
-                .is_err_and(|error| error.to_string().contains("install gens 99.0.0"))
+            check_version("loqui", "<0.1", None)
+                .is_err_and(|error| error.to_string().contains("needs gens <0.1;"))
         );
-        assert!(check_core_pin(Some("v0.0.1"), false).is_ok());
         assert!(
-            check_core_pin(Some("v0.0.1"), true)
-                .is_err_and(|error| error.to_string().contains("a sync moves the pin"))
+            check_version("loqui", "newest", None)
+                .is_err_and(|error| error.to_string().contains("is not a version"))
         );
     }
 
     #[test]
-    fn an_older_gens_is_refused() {
-        assert!(check_version("loqui", "0.1").is_ok());
+    fn a_pinned_core_needing_a_newer_gens_names_the_install() {
         assert!(
-            check_version("loqui", "99.0")
-                .is_err_and(|error| error.to_string().contains("needs gens 99.0"))
+            check_version(CORE, "99.0", Some("v99.0.0")).is_err_and(|error| error
+                .to_string()
+                .starts_with(
+                    "registry gens (gens.lock: v99.0.0) needs gens 99.0 or newer, and this is gens "
+                )
+                && error.to_string().ends_with("; install a newer gens"))
+        );
+    }
+
+    #[test]
+    fn a_core_without_a_manifest_needs_its_own_release_or_newer() {
+        assert!(check_core(&core(Some(&format!("v{VERSION}")), true), None).is_ok());
+        assert!(check_core(&core(Some(&format!("v{CORE_MIN}")), true), None).is_ok());
+        assert!(
+            check_core(&core(Some("v99.0.0"), true), None)
+                .is_err_and(|error| error.to_string().contains("needs gens 99.0.0 or newer,"))
+        );
+        assert!(check_core(&core(None, false), None).is_ok());
+    }
+
+    #[test]
+    fn a_core_older_than_the_oldest_read_is_refused() {
+        assert!(
+            check_core(&core(Some("v0.1.0"), true), None).is_err_and(|error| error
+                .to_string()
+                .starts_with("registry gens (gens.lock: v0.1.0) is older than 0.1.1"))
+        );
+        assert!(
+            check_core(&core(Some("v0.1.0"), false), None).is_err_and(|error| error
+                .to_string()
+                .contains("is core 0.1.0, older than 0.1.1"))
         );
     }
 
