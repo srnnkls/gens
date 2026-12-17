@@ -5,8 +5,9 @@ shell: tests/scrut/fixture
 # Facts
 
 A package reads the project through gens's core library: `gens.files` holds the text of each file
-a registry's Nickel names literally, `gens.glob` the files a literal pattern matches, and
-`gens.facts` what the core library parses from them, as `gens.facts.go.module` from `go.mod`.
+a registry's Nickel names literally, `gens.glob` the files a literal pattern matches, `gens.paths`
+their paths alone, and `gens.facts` what the core library parses from them, as
+`gens.facts.go.module` from `go.mod`.
 
 The `golang` registry's go package defaults its module to the fact.
 
@@ -138,7 +139,8 @@ $ grep version tool/release.json
 
 ## Cargo's members
 
-`gens.facts.cargo` reads a workspace's members as Cargo does, from `gens.glob."**/Cargo.toml"`:
+`gens.facts.cargo` reads a workspace's members as Cargo does, from `gens.glob."**/Cargo.toml"`
+and the paths of their binaries' sources in `gens.paths`:
 `members` globs, `exclude` by path prefix unless a member is named literally, the root package,
 and path dependencies. Its `binaries` are the members building a binary. The `probe` registry
 writes both.
@@ -276,4 +278,13 @@ crates/alpha/Cargo.toml
 libs/shared/Cargo.toml
 tools/kept/Cargo.toml
 crates/sub/Cargo.toml
+```
+
+`gens.paths` lists a binary's sources without reading them, so a `src/main.rs` that is not text
+still makes `crates/alpha` build a binary.
+
+```scrut
+$ printf '\377' > ws/crates/alpha/src/main.rs && gens -C ws sync > /dev/null && jq -r '.binaries[]' ws/members.json
+tools/kept/Cargo.toml
+crates/alpha/Cargo.toml
 ```

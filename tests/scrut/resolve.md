@@ -81,6 +81,7 @@ $ core=$(jq -r '.packages.top_level.gens' answer.json) && jq -r --arg core "$cor
 files
 glob
 host
+paths
 ```
 
 ```scrut
@@ -123,6 +124,7 @@ $ mv "$XDG_CACHE_HOME/gens/sources" sources.keep && gens resolve "$project/gens.
 files
 glob
 host
+paths
 not fetched yet
 ```
 
@@ -145,6 +147,7 @@ gens
 glob
 host
 loqui
+paths
 true
 ```
 
@@ -171,7 +174,7 @@ true
 $ mv gens.keep "$project/gens.ncl"
 ```
 
-`files`, `glob` and `host` name the packages gens writes, so no registry takes those names:
+`files`, `glob`, `paths` and `host` name the packages gens writes, so no registry takes those names:
 
 ```scrut
 $ cp "$project/gens.ncl" gens.keep && printf '& { registries.files.path = "%s" }\n' "$registry/loqui" >> "$project/gens.ncl" && gens -C "$project" sync 2>&1

@@ -1,8 +1,9 @@
 //! The project's files packages read, served to Nickel as packages of the core: `gens.files."go.mod"`,
-//! a file's text by its path, and `gens.glob."**/Cargo.toml"`, the texts of the files a pattern
-//! matches by their paths, outside nested repositories other than submodules. gens reads only what
-//! a Nickel source names literally, before evaluating; a file the project lacks is absent, so a
-//! package that never reads it never fails on it.
+//! a file's text by its path, `gens.glob."**/Cargo.toml"`, the texts of the files a pattern
+//! matches by their paths, and `gens.paths."**/src/main.rs"`, those paths alone, outside nested
+//! repositories other than submodules. gens reads only what a Nickel source names literally,
+//! before evaluating; a file the project lacks is absent, so a package that never reads it never
+//! fails on it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -14,6 +15,7 @@ use ignore::{DirEntry, WalkBuilder};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::{Ast, Node, StringChunk};
 use nickel_lang_core::traverse::{TraverseAlloc, TraverseControl};
+use serde::Serialize;
 
 use crate::Result;
 use crate::data;
@@ -23,24 +25,27 @@ use crate::sources::inside;
 /// The packages serving the fields of gens's core library that read the project.
 pub(crate) const FILES: &str = "files";
 pub(crate) const GLOB: &str = "glob";
+pub(crate) const PATHS: &str = "paths";
 /// Directories no pattern reaches: git's, and gens's own.
 const UNWALKED: [&str; 2] = [".git", ".gens"];
 
-/// What Nickel sources read of the project: files by path, and files by pattern.
+/// What Nickel sources read of the project: files by path, files by pattern, and paths by pattern.
 #[derive(Default)]
 struct Reads {
     files: BTreeSet<String>,
     patterns: BTreeSet<String>,
+    paths: BTreeSet<String>,
 }
 
 /// What gens serves: the packages' texts by name, and the project's files they hold.
 pub(crate) struct Served {
     pub(crate) packages: Vec<(&'static str, String)>,
-    /// The files read by path, present or not, and the files the patterns matched.
+    /// The files read by path, present or not, and the files the text patterns matched.
     pub(crate) files: BTreeSet<String>,
 }
 
-/// The texts of `gens.files` and `gens.glob`, with what the Nickel files at `sources` read.
+/// The texts of `gens.files`, `gens.glob` and `gens.paths`, with what the Nickel files at
+/// `sources` read.
 pub(crate) fn serve(
     nickel: &mut Nickel,
     root: &Path,
@@ -64,10 +69,11 @@ pub(crate) fn serve(
             files.insert(name.clone(), text);
         }
     }
-    let globbed = globbed(root, &reads.patterns)?;
+    let (globbed, paths) = globbed(root, &reads.patterns, &reads.paths)?;
     let packages = vec![
         (FILES, data::print(&files)?),
         (GLOB, data::print(&globbed)?),
+        (PATHS, data::print(&paths)?),
     ];
     let mut read = reads.files;
     read.extend(globbed.into_values().flat_map(BTreeMap::into_keys));
@@ -88,36 +94,43 @@ fn text(path: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Per pattern, the texts of the project's files it matches, by path. The walk honours the
-/// project's ignore files and stays out of nested repositories other than declared submodules.
+/// Per text pattern, the texts of the project's files it matches, by path, and per path
+/// pattern, the paths it matches, each to an empty record. One walk serves both and reads only
+/// the files a text pattern matches; it honours the project's ignore files and stays out of
+/// nested repositories other than declared submodules.
 fn globbed(
     root: &Path,
     patterns: &BTreeSet<String>,
-) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
-    let mut found: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-    if patterns.is_empty() {
-        return Ok(found);
+    paths: &BTreeSet<String>,
+) -> Result<(Globbed<String>, Globbed<Empty>)> {
+    let mut texts: Globbed<String> = BTreeMap::new();
+    let mut listed: Globbed<Empty> = BTreeMap::new();
+    for pattern in patterns {
+        texts.entry(pattern.clone()).or_default();
     }
-    let compiled = patterns
-        .iter()
-        .map(|pattern| {
-            if pattern.starts_with('/')
-                || Path::new(pattern)
-                    .components()
-                    .any(|part| part.as_os_str() == "..")
-            {
-                return Err(format!(
-                    "`glob.\"{pattern}\"`: gens reads files inside the project only"
-                ));
-            }
-            Pattern::new(pattern)
-                .map(|compiled| (pattern.clone(), compiled))
-                .map_err(|error| format!("`glob.\"{pattern}\"`: {error}"))
-        })
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for pattern in paths {
+        listed.entry(pattern.clone()).or_default();
+    }
+    if patterns.is_empty() && paths.is_empty() {
+        return Ok((texts, listed));
+    }
+    let compile = |patterns: &BTreeSet<String>, package: &str| {
+        patterns
+            .iter()
+            .map(|pattern| compiled(pattern, package))
+            .collect::<Result<Vec<_>>>()
+    };
+    let (text_patterns, path_patterns) = (compile(patterns, GLOB)?, compile(paths, PATHS)?);
     let options = MatchOptions {
         require_literal_separator: true,
         ..MatchOptions::new()
+    };
+    let matching = |compiled: &'_ [(String, Pattern)], relative: &Path| -> Vec<String> {
+        compiled
+            .iter()
+            .filter(|(_, compiled)| compiled.matches_path_with(relative, options))
+            .map(|(pattern, _)| pattern.clone())
+            .collect()
     };
     let top = root.to_owned();
     let walk = WalkBuilder::new(root)
@@ -133,29 +146,28 @@ fn globbed(
             continue;
         }
         let relative = entry.path().strip_prefix(root)?;
-        let matching: Vec<&String> = compiled
-            .iter()
-            .filter(|(_, compiled)| compiled.matches_path_with(relative, options))
-            .map(|(pattern, _)| pattern)
-            .collect();
-        if matching.is_empty() {
+        let path = relative.to_string_lossy().into_owned();
+        for pattern in matching(&path_patterns, relative) {
+            listed
+                .entry(pattern)
+                .or_default()
+                .insert(path.clone(), Empty {});
+        }
+        let matched = matching(&text_patterns, relative);
+        if matched.is_empty() {
             continue;
         }
         let Some(text) = text(entry.path())? else {
             continue;
         };
-        let path = relative.to_string_lossy().into_owned();
-        for pattern in matching {
-            found
-                .entry(pattern.clone())
+        for pattern in matched {
+            texts
+                .entry(pattern)
                 .or_default()
                 .insert(path.clone(), text.clone());
         }
     }
-    for pattern in patterns {
-        found.entry(pattern.clone()).or_default();
-    }
-    Ok(found)
+    Ok((texts, listed))
 }
 
 /// Whether `entry` is a repository below `root` other than a submodule.
@@ -189,7 +201,30 @@ fn submodule(root: &Path, dir: &Path) -> bool {
     })
 }
 
-/// The paths and patterns read from `files` and `glob`: by access, `files."go.mod"` or
+/// Per pattern, what each path it matches holds.
+type Globbed<T> = BTreeMap<String, BTreeMap<String, T>>;
+
+/// What `gens.paths` holds per path: nothing beyond the path.
+#[derive(Serialize)]
+struct Empty {}
+
+/// A literal pattern of `package`, refused when it reaches outside the project.
+fn compiled(pattern: &str, package: &str) -> Result<(String, Pattern)> {
+    if pattern.starts_with('/')
+        || Path::new(pattern)
+            .components()
+            .any(|part| part.as_os_str() == "..")
+    {
+        return Err(
+            format!("`{package}.\"{pattern}\"`: gens reads files inside the project only").into(),
+        );
+    }
+    Pattern::new(pattern)
+        .map(|compiled| (pattern.to_owned(), compiled))
+        .map_err(|error| format!("`{package}.\"{pattern}\"`: {error}").into())
+}
+
+/// The paths and patterns read from `files`, `glob` and `paths`: by access, `files."go.mod"` or
 /// `gens.glob."**/Cargo.toml"`, and by the literal names `std.record.has_field` and
 /// `std.record.get_or` look up.
 fn scan(ast: &Ast<'_>, into: &mut Reads) {
@@ -225,7 +260,7 @@ fn scan(ast: &Ast<'_>, into: &mut Reads) {
     );
 }
 
-/// The reads a value called `files` or `glob` collects into.
+/// The reads a value called `files`, `glob` or `paths` collects into.
 fn reader<'a>(ast: &Ast<'_>, reads: &'a mut Reads) -> Option<&'a mut BTreeSet<String>> {
     let name = match &ast.node {
         Node::Var(name)
@@ -239,6 +274,8 @@ fn reader<'a>(ast: &Ast<'_>, reads: &'a mut Reads) -> Option<&'a mut BTreeSet<St
         Some(&mut reads.files)
     } else if name == GLOB {
         Some(&mut reads.patterns)
+    } else if name == PATHS {
+        Some(&mut reads.paths)
     } else {
         None
     }

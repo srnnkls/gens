@@ -242,8 +242,9 @@ Where a file's place depends on the project, a layout in [`core/layouts`](core/l
 places what every package writes there by the project's facts, read in Nickel: in a Cargo
 workspace, whose members, and the members building a binary, `gens.facts.cargo` finds as Cargo
 does from `gens.glob."**/Cargo.toml"`
-(the project's files a literal pattern matches, skipping what its ignore files ignore and nested
-repositories other than its submodules), `[lints]` and
+(the texts of the project's files a literal pattern matches, skipping what its ignore files ignore
+and nested repositories other than its submodules) and `gens.paths."**/src/main.rs"` (the same
+walk's paths, without reading the files), `[lints]` and
 `[package]` move into the root's `[workspace]` and every member inherits them; a project using
 `.rustfmt.toml` keeps that name. A member with lints of its own conflicts instead, since Cargo
 refuses them beside inherited ones. [`core/README.md`](core/README.md) covers the library and
@@ -290,7 +291,7 @@ for a file under a directory holding a `gens.ncl`. Projects hold no file for it.
 `gens resolve` resolves the imports of the file's project to package roots, offline, and prints
 them as JSON with the files whose change makes them stale, which nls watches. What gens generates is
 written to disk first, so a definition into it opens a file: a registry's index into its checkout in
-the store; the `files`, `glob` and `host` packages the core library imports into the project's
+the store; the `files`, `glob`, `paths` and `host` packages the core library imports into the project's
 directory in gens's cache. A project gens cannot resolve now, as one whose `gens.ncl` does not
 parse or whose registries are not fetched, answers the packages it last resolved to that remain on
 disk, so nls keeps finding its imports while gens reports the error. A file in the store belongs to
