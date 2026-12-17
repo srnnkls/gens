@@ -496,10 +496,13 @@ $ cat owned/LICENSE
 Copyright 2026 Ada Vos
 ```
 
-Edited in `gens.ncl`, the value is still the package's input; the seeded file stays as written.
+Edited in `gens.ncl`, the value is still the package's input, and the seeded file, still as gens
+wrote it, follows.
 
 ```scrut
 $ sed -i.orig 's/"Ada Vos"/"Ada Vos and others"/' owned/gens.ncl && gens -C owned sync --check
+LICENSE: replaced, signed default
+[1]
 ```
 
 A `gens.ncl` leaving the value out fails the sync, which never reads the host; `gens init` with
@@ -668,13 +671,14 @@ error: contract broken by a value
        kit.package.repository is absent: gens.ncl leaves it out, and only gens init reads gens.host.git.repository; set it in gens.ncl, or with `gens init --set kit.package.repository=…`
 ```
 
-`--refresh` fills a value again from the host, replacing what `gens.ncl` holds; a file written
-once keeps its text.
+`--refresh` fills a value again from the host, replacing what `gens.ncl` holds, and a seeded file
+still as gens wrote it follows.
 
 ```scrut
 $ SOURCE_DATE_EPOCH=1798761600 gens -C named init --refresh license.year
 gens.ncl: replaced
 license.year = "2027": set in gens.ncl from gens.host.date.year
+LICENSE: replaced, signed default
 ```
 
 ```scrut
@@ -684,7 +688,7 @@ $ grep year named/gens.ncl
 
 ```scrut
 $ cat named/LICENSE
-Copyright 2026 Bo Lin
+Copyright 2027 Bo Lin
 ```
 
 ```scrut

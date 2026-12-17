@@ -1,6 +1,7 @@
 //! Files gens writes whole, as text, under meros's rules for one unit: a file is gens's while it
 //! holds exactly what gens last wrote; gens creates it where nothing is, replaces it while it is
 //! gens's, and removes it once no output writes it. Any other file is left alone and reported.
+//! A seeded file is gens's on the same terms until its first edit, which leaves it to the project.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -25,7 +26,8 @@ pub(crate) struct Planned {
     pub(crate) changed: Option<Changed>,
     pub(crate) written: Option<WrittenText>,
     path: PathBuf,
-    read: Option<String>,
+    /// The hash of what the file held when planned.
+    pub(crate) read: Option<String>,
     write: Write,
     executable: bool,
 }
@@ -90,7 +92,7 @@ pub(crate) fn plan(
                 (changed, write, written)
             } else {
                 let recorded = recorded.ok_or("an undeclared text was recorded")?;
-                let mine = !recorded.seeded && read.as_deref() == Some(recorded.hash.as_str());
+                let mine = read.as_deref() == Some(recorded.hash.as_str());
                 let takes_values = declaration.file(file).is_some();
                 if mine && !takes_values {
                     (Some(Changed::Removed), Write::Delete, None)
@@ -120,10 +122,10 @@ struct Record {
 }
 
 /// What a declared text does to its file: the change, the write, and the record after. A seeded
-/// file keeps the hash it was written with; a file holding text gens did not write, or lacking
-/// what gens wrote, conflicts, unless `takes` has gens record it and write its text; one already
-/// holding the text is adopted, and stays so until gens writes it. A file gens keeps that lacks
-/// the execute bits its text is marked with gets them.
+/// file the project edited or deleted keeps the hash it was written with; a file holding text
+/// gens did not write, or lacking what gens wrote, conflicts, unless `takes` has gens record it
+/// and write its text; one already holding the text is adopted, and stays so until gens writes
+/// it. A file gens keeps that lacks the execute bits its text is marked with gets them.
 fn declared_text(
     text: &Text,
     read: Option<&str>,
@@ -138,10 +140,19 @@ fn declared_text(
         seeded,
         adopted,
     };
+    let mine = recorded.is_some_and(|recorded| read == Some(recorded.hash.as_str()));
     if text.policy == Policy::CreateOnly {
         return match (read, recorded) {
             (None, None) => (
                 Some(Changed::Created),
+                put(),
+                Some(record(desired, true, false)),
+            ),
+            (Some(read), Some(_)) if read == desired => {
+                (None, Write::Keep, Some(record(desired, true, false)))
+            }
+            _ if mine => (
+                Some(Changed::Replaced),
                 put(),
                 Some(record(desired, true, false)),
             ),
@@ -152,7 +163,6 @@ fn declared_text(
             ),
         };
     }
-    let mine = recorded.is_some_and(|recorded| read == Some(recorded.hash.as_str()));
     let claimed = takes && read.is_some();
     let owned = Some(record(desired.clone(), false, false));
     match (read, recorded) {

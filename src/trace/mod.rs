@@ -16,7 +16,7 @@ use crate::nickel::Nickel;
 use crate::state::{self, State};
 use crate::sync::{self, Changed, Existing};
 use crate::target;
-use crate::text;
+use crate::text::{self, Planned};
 use crate::unit::{Container, Lineage, ProjectFile, Provenance, Source, UnitPath, short};
 
 mod markdown;
@@ -83,11 +83,13 @@ pub(crate) enum Standing {
     Added,
 }
 
-/// How gens keeps a value: in sync, written once, or whole as one value.
+/// How gens keeps a value: in sync, written once, seeded whole until the project edits it, or
+/// whole as one value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Hold {
     Kept,
     Seeded,
+    Scaffold,
     Frozen,
 }
 
@@ -366,7 +368,7 @@ impl Reader<'_> {
     }
 
     /// The part of a file written whole, where its plan leaves it.
-    pub(crate) fn text_part(&mut self, file: &ProjectFile, changed: Option<&Changed>) -> Part {
+    pub(crate) fn text_part(&mut self, file: &ProjectFile, planned: Option<&Planned>) -> Part {
         let declared = self
             .declaration
             .texts()
@@ -376,9 +378,13 @@ impl Reader<'_> {
             .state
             .get(file)
             .and_then(|written| written.text.as_ref());
+        let changed = planned.and_then(|planned| planned.changed.as_ref());
+        let as_written = written.is_some_and(|written| {
+            planned.and_then(|planned| planned.read.as_deref()) == Some(written.hash.as_str())
+        });
         let standing = match (changed, written) {
-            (_, Some(written)) if written.seeded => Standing::Seeded,
             (Some(changed), _) if self.evaluated => changed_standing(changed),
+            (_, Some(written)) if written.seeded && !as_written => Standing::Seeded,
             (None, Some(_)) | (Some(Changed::Removed), _) => Standing::Written,
             (None, None) => Standing::Declared,
             (Some(_), _) => Standing::Edited,
@@ -390,7 +396,7 @@ impl Reader<'_> {
         let (setter, proposed, hold) = if let Some(text) = declared {
             let setter = self.setter(text.source, text.set_in.as_ref());
             let hold = if text.policy == Policy::CreateOnly {
-                Hold::Seeded
+                Hold::Scaffold
             } else {
                 Hold::Kept
             };
@@ -402,7 +408,7 @@ impl Reader<'_> {
                 .map(|lineage| recorded_setter(lineage.source));
             let hold = written.map(|written| {
                 if written.seeded {
-                    Hold::Seeded
+                    Hold::Scaffold
                 } else {
                     Hold::Kept
                 }
@@ -633,11 +639,8 @@ pub(crate) fn trace(
             return Err(Untraced::NotOwned(address).into());
         }
         let planned = text::plan(root, declaration, &state, &Existing::Leave)?;
-        let changed = planned
-            .iter()
-            .find(|planned| planned.file == *file)
-            .and_then(|planned| planned.changed.as_ref());
-        vec![reader.text_part(file, changed)]
+        let planned = planned.iter().find(|planned| planned.file == *file);
+        vec![reader.text_part(file, planned)]
     } else {
         let Some(target) = target::targets(root, declaration, &state)?
             .into_iter()
@@ -879,6 +882,7 @@ impl Hold {
         match self {
             Self::Kept => "kept in sync",
             Self::Seeded => "seeded once",
+            Self::Scaffold => "seeded, gens's until the project edits it",
             Self::Frozen => "frozen as one value",
         }
     }
@@ -1231,7 +1235,7 @@ mod tests {
             }
         }
         page.push_str("keeping\n");
-        for hold in [Hold::Kept, Hold::Seeded, Hold::Frozen] {
+        for hold in [Hold::Kept, Hold::Seeded, Hold::Scaffold, Hold::Frozen] {
             let _ = writeln!(page, "  {hold:?}: {}", hold.said());
         }
     }
@@ -1327,6 +1331,7 @@ mod tests {
 keeping
   Kept: kept in sync
   Seeded: seeded once
+  Scaffold: seeded, gens's until the project edits it
   Frozen: frozen as one value
 who set it / the default
   loqui default / 100, loqui 613f0bb rust/rustfmt.toml:2

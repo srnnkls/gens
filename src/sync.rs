@@ -182,7 +182,7 @@ pub(crate) fn sync(
         Some(Change {
             file: planned.file.clone(),
             unit: None,
-            part: reader.text_part(&planned.file, Some(&kind)),
+            part: reader.text_part(&planned.file, Some(planned)),
             changed: kind,
         })
     }));

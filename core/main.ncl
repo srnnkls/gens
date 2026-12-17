@@ -64,9 +64,10 @@
   # not write, which the file's tool rejects beside it.
   alone = fun why held => 'Alone { reason = why, value = held },
 
-  # Writes a field's value once when absent; the project owns it from then on. A marker gens
-  # reads from the field, `channel | gens.Seed = "1.100.1"`: the value stays as written, and an
-  # override of the field keeps the mark.
+  # Writes a field's value once when absent; the project owns it from then on. A file written
+  # whole follows its seed until the project edits it. A marker gens reads from the field,
+  # `channel | gens.Seed = "1.100.1"`: the value stays as written, and an override of the field
+  # keeps the mark.
   Seed = std.contract.custom (fun _label value => 'Ok value),
 
   # Marks a file written whole as executable, on the file's key in `outputs`:

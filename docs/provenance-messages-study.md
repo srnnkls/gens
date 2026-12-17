@@ -51,7 +51,7 @@ Sample: `Cargo.toml#lints.clippy.todo`, `Cargo.toml#package.repository`, `deny.t
 
 - Source: a unit whose registry-only value lies outside every registry directory, gens's core and the packages gens generates is Project: `inputs` gave it from the project, as a `gens.Init` field, which `unset` makes the project set, or a contract-only one; a contract-only field another merged package fills lies in that package and keeps the value rule. Everything else keeps the value rule, and an input keeps its seeding policy. Unregistered keeps its meaning, a package without a provider registry.
 - Addressing: an address answers every unit it covers, for `explain` and hover alike, grouped by default and project part; a list answers per element whether gens wrote it or the file added it; a `'Members` table lists the keys the project owns inside it. "not owned" remains for an address that covers no unit.
-- A seeded file written whole reports "seeded, the project's since".
+- A seeded file written whole reports "as gens wrote it" while it holds its seed, and "seeded by gens, the project's since" once the project edits it.
 
 ### 2. States
 
