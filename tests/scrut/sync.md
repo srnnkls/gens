@@ -648,7 +648,8 @@ $ gens -C agree trace 'rustfmt.toml#max_width' | sed -n 2p
 A string writes its file whole, as text: gens owns all of it, a file in any format, and reports
 and retracts it like a value. `import "…" as 'Text` reads one from the registry. A record still
 writes values, into a file of their own too, and a file gens created goes once nothing gens
-wrote is left in it. A file marked `gens.Seed` is written once and then belongs to the project.
+wrote is left in it. A file marked `gens.Seed` is a scaffold: it follows its seed until the
+project edits it, and is the project's from then on.
 
 The `common` registry holds a Pkl file and a package writing it, a TOML file and a seeded note.
 
@@ -713,7 +714,33 @@ $ gens -C whole trace .loqui/hk/common.pkl
   path     common.hook, kept in sync
 ```
 
-An edited file conflicts; an edited seeded file is the project's.
+A seeded file follows its seed while it holds what gens wrote.
+
+```scrut
+$ perl -pi -e 's/this project/this repository/' common/common.ncl
+```
+
+```scrut
+$ gens -C whole sync
+NOTES.md: replaced, common default
+```
+
+```scrut
+$ cat whole/NOTES.md
+Notes for this repository.
+```
+
+`gens trace` reads it as gens wrote it, kept on its seed until the project edits it.
+
+```scrut
+$ gens -C whole trace NOTES.md
+NOTES.md, written whole
+  as gens wrote it
+  default  common common.ncl:10
+  path     common.outputs."NOTES.md", seeded, gens's until the project edits it
+```
+
+An edited file conflicts; an edited seeded file is the project's, whatever its seed holds.
 
 ```scrut
 $ echo '// mine' >> whole/.loqui/hk/common.pkl
@@ -721,6 +748,10 @@ $ echo '// mine' >> whole/.loqui/hk/common.pkl
 
 ```scrut
 $ echo 'More notes.' >> whole/NOTES.md
+```
+
+```scrut
+$ perl -pi -e 's/this repository/this checkout/' common/common.ncl
 ```
 
 ```scrut
@@ -735,6 +766,19 @@ $ cp common/hk.pkl whole/.loqui/hk/common.pkl
 
 ```scrut
 $ gens -C whole sync --check
+```
+
+```scrut
+$ cat whole/NOTES.md
+Notes for this repository.
+More notes.
+```
+
+From the edit on, `gens trace` reads it as the project's.
+
+```scrut
+$ gens -C whole trace NOTES.md | sed -n 2p
+  seeded by gens, the project's since
 ```
 
 Dropping the package removes what it wrote and releases the seeded file.
@@ -755,6 +799,48 @@ NOTES.md: released to the project, common default
 $ ls -A whole
 .gens
 NOTES.md
+gens.lock
+gens.ncl
+```
+
+A seed no output writes any more goes while it holds what gens wrote, as when a project's license
+terms change.
+
+```scrut
+$ mkdir terms && cat > terms/gens.ncl <<'NCL'
+> let gens = import gens in
+> { license.outputs = { "LICENSE-MIT" | gens.Seed = "MIT\n", "LICENSE-APACHE" | gens.Seed = "Apache-2.0\n" } }
+> NCL
+```
+
+```scrut
+$ gens -C terms sync
+LICENSE-APACHE: created, from no registry entry
+LICENSE-MIT: created, from no registry entry
+```
+
+```scrut
+$ echo 'Amended.' >> terms/LICENSE-APACHE
+```
+
+```scrut
+$ cat > terms/gens.ncl <<'NCL'
+> let gens = import gens in
+> { license.outputs = { "LICENSE" | gens.Seed = "All rights reserved.\n" } }
+> NCL
+```
+
+```scrut
+$ gens -C terms sync
+LICENSE: created, from no registry entry
+LICENSE-APACHE: released to the project, from no registry entry
+LICENSE-MIT: removed, from no registry entry
+```
+
+```scrut
+$ ls terms
+LICENSE
+LICENSE-APACHE
 gens.lock
 gens.ncl
 ```

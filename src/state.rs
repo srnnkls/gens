@@ -39,8 +39,8 @@ pub(crate) struct Written {
     pub(crate) created: bool,
 }
 
-/// A file written whole: the hash of the text written, whether it was written once only or
-/// adopted as the file held it, where it is defined and who set it.
+/// A file written whole: the hash of the text written, whether it was seeded or adopted as the
+/// file held it, where it is defined and who set it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WrittenText {
     pub(crate) hash: String,

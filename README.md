@@ -220,7 +220,8 @@ Nickel, an enum variant with its tag and data, as `--set` would; a sync never re
 and fails on a marked value `gens.ncl` leaves out. A value the host cannot fill, as a repository
 without a remote, fails `gens init`, saying how to set it; one also marked `| optional` stays
 absent instead: init warns, and every output and sync leaves it out.
-`gens init --refresh license.year` fills one again; a file written once keeps its text.
+`gens init --refresh license.year` fills one again; a seeded file the project edited keeps its
+text.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =
 { tools.hk = "1.2.0" }` keeps lineage per value and lets a project override one, and a file gens
@@ -233,7 +234,9 @@ with Nickel interpolations where values go, `python = "%{python}"`, and imports 
 those values: `".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) { python = "3.13" }`.
 Its type comes from the holes: a value interpolated bare is a `String`, one a hole annotates,
 `%{(port | Number)}`, takes that type, and a value the caller leaves out breaks the contract.
-`| gens.Seed` on a file's output writes the file once, as a scaffold the project then owns.
+`| gens.Seed` on a file's output makes the file a scaffold: gens creates it, keeps it on the
+seed and removes it with its output while it holds what gens wrote, and leaves it to the
+project from the first edit.
 `| gens.Executable` on it makes the file executable: gens sets the execute bits wherever the file
 is readable, and sets them again on a sync while the file is its own. Only a file written whole
 takes the mark.

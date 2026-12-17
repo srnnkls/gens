@@ -56,7 +56,8 @@ pub(crate) struct Refusal {
     pub(crate) crowded: bool,
 }
 
-/// A file written whole, as text: kept as written, or written once when absent; and who set it.
+/// A file written whole, as text: kept as written, or seeded, kept on its seed until the project
+/// edits it; and who set it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Text {
     pub(crate) body: String,
