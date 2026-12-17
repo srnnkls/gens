@@ -12,6 +12,23 @@ export GENS_CORE_GIT="$PWD/gens-git"
 export project="$PWD/project"
 export registry="$(cd "$TESTDIR/../../registry" && pwd -P)"
 export version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$TESTDIR/../../Cargo.toml" | head -n 1)"
-[ -d "$GENS_CORE_GIT/.git" ] || { mkdir -p "$GENS_CORE_GIT" && cp -R "$TESTDIR/../../core" "$GENS_CORE_GIT/core" && git -C "$GENS_CORE_GIT" init -q -b main && git -C "$GENS_CORE_GIT" add core && git -C "$GENS_CORE_GIT" commit -qm core && git -C "$GENS_CORE_GIT" tag "v$version"; }
+export version_next="${version%.*}.$((${version##*.} + 1))"
+core_at() {
+  rm -rf "$GENS_CORE_GIT/core" && cp -R "$TESTDIR/../../core" "$GENS_CORE_GIT/core" || return
+  case "$1" in
+    old)
+      rm "$GENS_CORE_GIT/core/gens.ncl"
+      find "$GENS_CORE_GIT/core" -name '*.ncl' -exec perl -pi -e 's#import (files|glob|host)\b#import "nickelfs://gens/$1.ncl"#' {} +
+      ;;
+    own) ;;
+    *) echo "{ gens = \"$1\" }" >"$GENS_CORE_GIT/core/gens.ncl" ;;
+  esac
+  git -C "$GENS_CORE_GIT" add -A core && git -C "$GENS_CORE_GIT" commit -qm core
+  shift && for tag in "$@"; do git -C "$GENS_CORE_GIT" tag "$tag"; done
+}
+[ -d "$GENS_CORE_GIT/.git" ] || {
+  mkdir -p "$GENS_CORE_GIT" && git -C "$GENS_CORE_GIT" init -q -b main \
+    && core_at old v0.2.0 && core_at 99.0 v99.0.0 && core_at own "v$version" "v$version_next"
+}
 mkdir -p "$project"
 exec "${SCRUT_DEFAULT_SHELL:-/bin/bash}" "$@"

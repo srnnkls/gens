@@ -39,12 +39,33 @@ let loqui = import loqui in
   scrut.environment = {
     registry = m%"$(cd "$TESTDIR/../../registry" && pwd -P)"%,
     version = m%"$(sed -n 's/^version = "\(.*\)"$/\1/p' "$TESTDIR/../../Cargo.toml" | head -n 1)"%,
+    version_next = m%"${version%.*}.$((${version##*.} + 1))"%,
     project = "$PWD/project",
-    # gens's core library, fetched from a local repository holding it at the running gens's tag.
+    # gens's core library, fetched from a local repository holding it at tags: v0.2.0, a core from
+    # before cores named the gens they need, importing what gens writes as virtual files; v99.0.0,
+    # one needing a gens to come; and the running gens's own core, also tagged at its next patch.
     GENS_CORE_GIT = "$PWD/gens-git",
   },
   scrut.fixtures = {
     directories = m%"mkdir -p "$project""%,
-    core = m%"[ -d "$GENS_CORE_GIT/.git" ] || { mkdir -p "$GENS_CORE_GIT" && cp -R "$TESTDIR/../../core" "$GENS_CORE_GIT/core" && git -C "$GENS_CORE_GIT" init -q -b main && git -C "$GENS_CORE_GIT" add core && git -C "$GENS_CORE_GIT" commit -qm core && git -C "$GENS_CORE_GIT" tag "v$version"; }"%,
+    core = m%"
+      core_at() {
+        rm -rf "$GENS_CORE_GIT/core" && cp -R "$TESTDIR/../../core" "$GENS_CORE_GIT/core" || return
+        case "$1" in
+          old)
+            rm "$GENS_CORE_GIT/core/gens.ncl"
+            find "$GENS_CORE_GIT/core" -name '*.ncl' -exec perl -pi -e 's#import (files|glob|host)\b#import "nickelfs://gens/$1.ncl"#' {} +
+            ;;
+          own) ;;
+          *) echo "{ gens = \"$1\" }" >"$GENS_CORE_GIT/core/gens.ncl" ;;
+        esac
+        git -C "$GENS_CORE_GIT" add -A core && git -C "$GENS_CORE_GIT" commit -qm core
+        shift && for tag in "$@"; do git -C "$GENS_CORE_GIT" tag "$tag"; done
+      }
+      [ -d "$GENS_CORE_GIT/.git" ] || {
+        mkdir -p "$GENS_CORE_GIT" && git -C "$GENS_CORE_GIT" init -q -b main \
+          && core_at old v0.2.0 && core_at 99.0 v99.0.0 && core_at own "v$version" "v$version_next"
+      }
+    "%,
   },
 }

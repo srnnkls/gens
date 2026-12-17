@@ -600,7 +600,7 @@
       },
     },
     text = {
-      hash = "08d391c1c5352a9a4215c5247eec3c601d01a6f10d095735f7a377ea22234a25",
+      hash = "158e19b7ab6ab2e6c968e582aec177b7bcf3f4c609be8e74123d853b9eee4655",
       origin = "scrut/scrut.outputs.\"tests/scrut/fixture\"",
       source = 'project,
     },

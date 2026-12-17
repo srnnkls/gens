@@ -1226,7 +1226,8 @@ $ gens -C own sync --check
 A git registry is fetched into a store every project shares, one read-only directory per
 commit under the user's cache, and pinned to its commit in `gens.lock`. The project keeps only
 the lock and `.gens/state.ncl`. gens's core library is a git registry too, `dir = "core"` in the
-gens repository at the running gens's tag, pinned like any other.
+gens repository, pinned like any other at the running gens's tag when the lock pins it at none.
+`GENS_CORE_GIT` names a clone to fetch it from; the lock names the gens repository.
 
 The loqui registry, committed to a git repository:
 
@@ -1300,7 +1301,7 @@ $ cat fetched/gens.lock
 {
   registries = {
     gens = {
-      git = "*/gens-git", (glob)
+      git = "https://github.com/srnnkls/gens",
       tag = "v*", (glob)
       dir = "core",
       commit = "[0-9a-f]{40}", (regex)
@@ -1390,10 +1391,91 @@ error: registry gens is not pinned in gens.lock; a sync pins it
 $ mv gens.lock.keep fetched/gens.lock
 ```
 
+## gens's core library across releases
+
+The core's manifest names the gens releases that read it, and a sync keeps the core's pin while
+the running gens is one of them: the lock does not follow the gens installed. Here the lock pins
+the core at the next patch release, the same core.
+
+```scrut
+$ perl -pi -e "s/tag = \"v$version\"/tag = \"v$version_next\"/" fetched/gens.lock && cp fetched/gens.lock later.lock
+```
+
+```scrut
+$ gens -C fetched sync && cmp fetched/gens.lock later.lock
+```
+
+```scrut
+$ gens -C fetched sync --check
+```
+
+The language server resolves offline from that pin.
+
+```scrut
+$ gens resolve "$PWD/fetched/gens.ncl" | jq -r '.packages.top_level.gens | startswith(env.XDG_CACHE_HOME)'
+true
+```
+
+A clone named by `GENS_CORE_GIT` only serves the fetch: another one moves no pin.
+
+```scrut
+$ git clone -q --mirror "$GENS_CORE_GIT" gens-mirror
+```
+
+```scrut
+$ GENS_CORE_GIT="$PWD/gens-mirror" gens -C fetched sync && cmp fetched/gens.lock later.lock
+```
+
+A core needing a newer gens is refused, and the lock stays as it was. `gens update gens` pins the
+core of the running gens instead.
+
+```scrut
+$ perl -0pi -e "s/tag = \"v$version_next\",\n(\s*)dir = \"core\",\n(\s*)commit = \"[0-9a-f]+\"/tag = \"v99.0.0\",\n\1dir = \"core\",\n\2commit = \"$(git -C "$GENS_CORE_GIT" rev-parse v99.0.0)\"/" fetched/gens.lock && cp fetched/gens.lock future.lock
+```
+
+```scrut
+$ gens -C fetched sync 2>&1
+error: registry gens (gens.lock: v99.0.0) needs gens 99.0 or newer, and this is gens *; install a newer gens (glob)
+[1]
+```
+
+```scrut
+$ cmp fetched/gens.lock future.lock
+```
+
+```scrut
+$ gens -C fetched update gens
+gens: [0-9a-f]{7} → [0-9a-f]{7} (regex)
+```
+
+```scrut
+$ grep -c -e "tag = \"v$version\"" -e "$(git -C "$GENS_CORE_GIT" rev-parse "v$version")" fetched/gens.lock
+2
+```
+
+A newer gens reads an older core, here one from before cores named the gens they need and
+imported what gens writes as virtual files, and keeps its pin.
+
+```scrut
+$ perl -0pi -e "s/tag = \"v$version\",\n(\s*)dir = \"core\",\n(\s*)commit = \"[0-9a-f]+\"/tag = \"v0.2.0\",\n\1dir = \"core\",\n\2commit = \"$(git -C "$GENS_CORE_GIT" rev-parse v0.2.0)\"/" fetched/gens.lock && cp fetched/gens.lock old.lock
+```
+
+```scrut
+$ gens -C fetched sync && cmp fetched/gens.lock old.lock
+```
+
+```scrut
+$ gens -C fetched sync --check
+```
+
+```scrut
+$ gens -C fetched update gens > /dev/null && gens -C fetched sync
+```
+
 ## A registry's own registries
 
 A registry's manifest, its `gens.ncl`, declares the registries it imports under names of its
-own, in every file of the registry, and the oldest gens it works with. A `path` there is relative
+own, in every file of the registry, and the gens it works with: the oldest, as `"0.1"`, or a range. A `path` there is relative
 to the registry.
 
 ```scrut
@@ -1433,7 +1515,26 @@ $ cat nested/rustfmt.toml
 max_width = 90
 ```
 
-A registry needing a newer gens is refused, and so is one declaring gens's core library, `gens`, itself.
+A core from before layouts, without `place`, leaves each output's files as the output writes them.
+
+```scrut
+$ mkdir -p bare-core bare && echo '{}' > bare-core/main.ncl
+```
+
+```scrut
+$ cat > bare/gens.ncl <<'NCL'
+> let extra = import extra in
+> { registries = { extra.path = "../extra", gens.path = "../bare-core" } }
+> & extra.tool
+> NCL
+```
+
+```scrut
+$ gens -C bare sync
+rustfmt.toml#max_width: created 90, extra default
+```
+
+A registry needing another gens is refused, and so is one declaring gens's core library, `gens`, itself.
 
 ```scrut
 $ echo '{ gens = "99.0" }' > extra/gens.ncl
@@ -1442,6 +1543,16 @@ $ echo '{ gens = "99.0" }' > extra/gens.ncl
 ```scrut
 $ gens -C nested sync 2>&1
 error: registry extra needs gens 99.0 or newer; this is gens * (glob)
+[1]
+```
+
+```scrut
+$ echo '{ gens = ">=0.1, <0.2" }' > extra/gens.ncl
+```
+
+```scrut
+$ gens -C nested sync 2>&1
+error: registry extra needs gens >=0.1, <0.2; this is gens * (glob)
 [1]
 ```
 
