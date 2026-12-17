@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3](https://github.com/srnnkls/gens/compare/v0.2.2...v0.2.3) - 2026-12-17
+
+### Bug Fixes
+
+- Let gens init leave out an optional gens.Init value the host cannot fill, and name the remedies ([#30](https://github.com/srnnkls/gens/pull/30))
+
+### Miscellaneous Tasks
+
+- Take loqui 4b1c720, leave home and git config to the scrut shell ([#29](https://github.com/srnnkls/gens/pull/29))
+- Take loqui d4da3b8 and gens 0.2.2, lock tools in mise.lock ([#27](https://github.com/srnnkls/gens/pull/27))
+
+
 ## [0.2.2](https://github.com/srnnkls/gens/compare/v0.2.1...v0.2.2) - 2026-12-15
 
 ### Bug Fixes
