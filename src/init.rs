@@ -608,9 +608,15 @@ impl fmt::Display for Captured {
     }
 }
 
-/// The values marked `gens.Init` that `gens.ncl` leaves out, evaluated with the host.
+/// The values marked `gens.Init` that `gens.ncl` leaves out, evaluated with the host; an optional
+/// one the host cannot fill is left out with a warning.
 pub(crate) fn capture(root: &Path) -> Result<Vec<Captured>> {
-    Ok(registry::captured(root)?
+    let captures = registry::captured(root)?;
+    for left in &captures.left {
+        eprintln!("warning: {left}");
+    }
+    Ok(captures
+        .filled
         .into_iter()
         .map(|(unset, value)| Captured {
             from: unset.from().unwrap_or_default().to_owned(),

@@ -528,9 +528,9 @@ Without a `user.name`, init fails, naming the value.
 
 ```scrut
 $ mkdir anonymous && GIT_CONFIG_GLOBAL=/dev/null gens -C anonymous init --path ../signed license 2>&1 | head -n 3
-error: license.holder: gens init cannot fill it; set it with --set license.holder=…
+error: license.holder: gens init cannot fill it; set it in gens.ncl, or with `gens init --set license.holder=…`
 contract broken by a value
-       git has no user.name
+       git has no user.name; add it with `git config user.name <value>`
 ```
 
 Read anywhere but in a value marked `gens.Init`, `gens.host` fails on every machine.
@@ -609,6 +609,63 @@ crate.repository = "https://github.com/ada/cloned": set in gens.ncl from gens.ho
 ```scrut
 $ git -C cloned remote set-url origin https://bot:secret@gitlab.com/ada/cloned.git/ && sed -i.orig '/repository = /d' cloned/gens.ncl && gens -C cloned init | grep "^crate.repository"
 crate.repository = "https://gitlab.com/ada/cloned": set in gens.ncl from gens.host.git.repository
+```
+
+A repository without a remote leaves the value unfilled; init fails, saying how to give it one.
+
+```scrut
+$ git init -q unhosted && gens -C unhosted init --path ../hosted crate 2>&1 | head -n 3
+error: crate.repository: gens init cannot fill it; set it in gens.ncl, or with `gens init --set crate.repository=…`
+contract broken by a value
+       git has no remote.origin.url; add it with `git remote add origin <url>`
+```
+
+A value marked `| optional` beside `gens.Init` may stay absent: init warns, leaves it out of
+`gens.ncl` and of every output, and writes the rest.
+
+```scrut
+$ mkdir -p linked/kit && echo '{ name = "linked", packages.kit = "kit" }' > linked/gens.ncl
+```
+
+```scrut
+$ cat > linked/kit/main.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   kit = {
+>     package = {
+>       name | String | default = "kit",
+>       repository | String | optional | gens.Init | default = gens.host.git.repository,
+>     },
+>     outputs = { "kit.json" = { package = kit.package } },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C unhosted init --path ../linked kit 2> warning.txt && cat warning.txt
+gens.ncl: created
+kit.json#package.name: created "kit", linked default
+warning: kit.package.repository: gens init leaves it out: git has no remote.origin.url; add it with `git remote add origin <url>`; set it in gens.ncl, or with `gens init --set kit.package.repository=…`
+```
+
+```scrut
+$ jq -c . unhosted/kit.json && gens -C unhosted sync --check
+{"package":{"name":"kit"}}
+```
+
+```scrut
+$ gens -C unhosted trace kit.json | grep -c repository
+0
+[1]
+```
+
+A value reading it fails, naming it.
+
+```scrut
+$ echo '& { kit.outputs."url.json".url = kit.package.repository }' >> unhosted/gens.ncl && gens -C unhosted sync 2>&1 | head -n 2
+error: contract broken by a value
+       kit.package.repository is absent: gens.ncl leaves it out, and only gens init reads gens.host.git.repository; set it in gens.ncl, or with `gens init --set kit.package.repository=…`
 ```
 
 `--refresh` fills a value again from the host, replacing what `gens.ncl` holds; a file written
