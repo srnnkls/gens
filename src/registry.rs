@@ -91,7 +91,7 @@ pub(crate) fn declaration(
     if let Some(core) = dirs.remove(CORE) {
         dirs.insert("core".to_owned(), core);
     }
-    for name in [files::FILES, files::GLOB, host::HOST] {
+    for name in [files::FILES, files::GLOB, host::HOST, graph::NEEDS] {
         dirs.insert(name.to_owned(), generated.join(name));
     }
     let places = Places {
@@ -155,7 +155,8 @@ pub(crate) fn imports(
     access: Access,
     drafts: &Drafts,
 ) -> Result<Imports> {
-    let graph = graph::resolve(root, &declared(root, drafts)?, overrides, pins.clone())?;
+    let (declared, oldest) = declared(root, drafts)?;
+    let graph = graph::resolve(root, &declared, overrides, pins.clone())?;
     let mut nickel = Nickel::new([]);
     for (path, text) in drafts {
         if path.extension().is_some_and(|extension| extension == "ncl") {
@@ -175,7 +176,13 @@ pub(crate) fn imports(
     let generated: Vec<Generated> = served
         .packages
         .into_iter()
-        .chain([(host::HOST, host)])
+        .chain([
+            (host::HOST, host),
+            (
+                graph::NEEDS,
+                graph::needs(oldest.iter().chain(graph.gens.values()))?,
+            ),
+        ])
         .map(|(name, text)| Generated {
             name,
             dir: dir.join(name),
@@ -431,12 +438,12 @@ fn source_text(ast: &Ast<'_>, text: &str) -> Option<String> {
 
 /// The registries the project's `gens.ncl` declares, read without evaluating it.
 pub(crate) fn registries(root: &Path) -> Result<BTreeMap<String, Registry>> {
-    declared(root, &Drafts::new())
+    Ok(declared(root, &Drafts::new())?.0)
 }
 
-/// The registries `gens.ncl` declares, read from its unsaved text when `drafts` holds it, once
-/// the running gens is at least the oldest gens it allows.
-fn declared(root: &Path, drafts: &Drafts) -> Result<BTreeMap<String, Registry>> {
+/// The registries `gens.ncl` declares and the oldest gens it allows, read from its unsaved text
+/// when `drafts` holds it, once the running gens is at least that one.
+fn declared(root: &Path, drafts: &Drafts) -> Result<(BTreeMap<String, Registry>, Option<String>)> {
     let path = root.join(DECLARATION);
     let mut nickel = Nickel::new([]);
     let read = |ast: &Ast<'_>| Ok((sources::project(ast)?, sources::manifest(ast)?.gens));
@@ -445,10 +452,10 @@ fn declared(root: &Path, drafts: &Drafts) -> Result<BTreeMap<String, Registry>> 
         None => nickel.parse(&path, read),
     }
     .map_err(nickel::of_declaration)?;
-    if let Some(oldest) = oldest {
-        graph::check_version("this project", &oldest)?;
+    if let Some(oldest) = &oldest {
+        graph::check_version("this project", oldest)?;
     }
-    Ok(registries)
+    Ok((registries, oldest))
 }
 
 /// The registry entries `gens.ncl` merges at its top level, read from its unsaved text when

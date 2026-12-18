@@ -1476,6 +1476,35 @@ $ cat nested/rustfmt.toml
 max_width = 90
 ```
 
+`gens.needs` is the oldest gens the project and its registries allow, the newest `gens` they
+name, as written, so a package can install a gens that reads the project.
+
+```scrut
+$ mkdir -p needy/registry needy/project && echo '{ gens = "0.1" }' > needy/registry/gens.ncl
+```
+
+```scrut
+$ echo 'let gens = import gens in { ci = { ci = { needs | default = gens.needs, outputs = { "ci.toml" = { gens = ci.needs } } } } }' > needy/registry/main.ncl
+```
+
+```scrut
+$ cat > needy/project/gens.ncl <<'NCL'
+> let needy = import needy in
+> { registries.needy.path = "../registry" }
+> & needy.ci
+> NCL
+```
+
+```scrut
+$ gens -C needy/project sync
+ci.toml#gens: created "0.1", needy default
+```
+
+```scrut
+$ perl -pi -e 's/\{ registries/{ gens = "0.2", registries/' needy/project/gens.ncl && gens -C needy/project sync
+ci.toml#gens: "0.1" → "0.2", needy default
+```
+
 A registry needing a newer gens is refused, and so is one declaring gens's core library, `gens`, itself.
 
 ```scrut

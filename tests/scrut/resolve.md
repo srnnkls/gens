@@ -73,14 +73,15 @@ $ cat "$(jq -r '.packages.top_level.loqui' answer.json)/main.ncl"
 }
 ```
 
-The core library imports the project's files and the host as packages, which gens writes into the
-project's directory in its cache:
+The core library imports the project's files, the host and the gens it needs as packages, which
+gens writes into the project's directory in its cache:
 
 ```scrut
 $ core=$(jq -r '.packages.top_level.gens' answer.json) && jq -r --arg core "$core" '.packages.packages[] | select(.parent == $core) | .name' answer.json
 files
 glob
 host
+needs
 ```
 
 ```scrut
@@ -125,6 +126,7 @@ files
 gens
 glob
 host
+needs
 not fetched yet
 ```
 
@@ -147,6 +149,7 @@ gens
 glob
 host
 loqui
+needs
 true
 ```
 

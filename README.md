@@ -95,6 +95,8 @@ gens writes an older project's files as an older one did. Declaring a registry `
 `rust-version`: a version, whose missing parts are 0, never a range. `gens init` writes the
 running gens's. An older gens refuses the project, writing nothing, and names the gens to install:
 `mise use -g github:srnnkls/gens@0.3.0`, or a project's own as a local mise override.
+`gens.needs` holds the newest such minimum among the project and its registries, as written, for
+a package installing gens, as a CI step running `mise use -g github:srnnkls/gens@%{gens.needs}`.
 
 Each line is one value, addressed as `FILE#UNIT`, with what happened to it, its value before and
 after, and who set it: a registry's default, or the line of `gens.ncl` that overrides it.
@@ -298,7 +300,7 @@ for a file under a directory holding a `gens.ncl`. Projects hold no file for it.
 `gens resolve` resolves the imports of the file's project to package roots, offline, and prints
 them as JSON with the files whose change makes them stale, which nls watches. What gens generates is
 written to disk first, so a definition into it opens a file: a registry's index into its checkout in
-the store; the `files`, `glob` and `host` packages the core library imports into the project's
+the store; the `files`, `glob`, `host` and `needs` packages the core library imports into the project's
 directory in gens's cache. A project gens cannot resolve now, as one whose `gens.ncl` does not
 parse or whose registries are not fetched, answers the packages it last resolved to that remain on
 disk, so nls keeps finding its imports while gens reports the error. A file in the store belongs to

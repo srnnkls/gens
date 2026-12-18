@@ -23,7 +23,9 @@ use crate::sources::{self, MANIFEST, Registry, Revision};
 /// The name every registry imports gens's core library by.
 pub(crate) const CORE: &str = "gens";
 /// The packages gens writes for each project, which the core imports by these names.
-pub(crate) const GENERATED: [&str; 3] = ["files", "glob", "host"];
+pub(crate) const GENERATED: [&str; 4] = ["files", "glob", "host", NEEDS];
+/// The package serving `gens.needs`.
+pub(crate) const NEEDS: &str = "needs";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The file a registry is imported by.
 pub(crate) const INDEX: &str = "main.ncl";
@@ -40,6 +42,8 @@ pub(crate) struct Graph {
     pub(crate) imports: BTreeMap<String, BTreeMap<String, String>>,
     /// The keys of the registries `gens.ncl` declares.
     pub(crate) declared: BTreeSet<String>,
+    /// The oldest gens each registry allows, by key, as its manifest names it.
+    pub(crate) gens: BTreeMap<String, String>,
     /// The entries' directories of each registry whose manifest names them, by the registry's
     /// directory; the registry's `main.ncl` is their [`index`].
     pub(crate) indexes: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
@@ -218,6 +222,9 @@ impl Resolver<'_> {
         self.graph.dirs.insert(key.clone(), dir.clone());
         if let Some(needed) = &manifest.gens {
             check_version(&format!("registry {key}"), needed)?;
+            self.graph
+                .gens
+                .insert(key.clone(), needed.trim().to_owned());
         }
         let mut imports = BTreeMap::new();
         if key != CORE {
@@ -402,12 +409,9 @@ fn describe(revision: &Revision) -> String {
 /// allows: `needed` is a version, whose missing parts are 0, as `0.2` for 0.2.0.
 pub(crate) fn check_version(subject: &str, needed: &str) -> Result<()> {
     let needed = needed.trim();
-    let oldest = [needed, &format!("{needed}.0"), &format!("{needed}.0.0")]
-        .into_iter()
-        .find_map(|version| semver::Version::parse(version).ok())
-        .ok_or_else(|| {
-            format!("{subject}: `gens = \"{needed}\"` is not a version, as in \"0.3.0\"")
-        })?;
+    let oldest = version(needed).ok_or_else(|| {
+        format!("{subject}: `gens = \"{needed}\"` is not a version, as in \"0.3.0\"")
+    })?;
     if semver::Version::parse(VERSION)? < oldest {
         return Err(format!(
             "{subject} needs gens >= {needed}, and this is gens {VERSION}; install it, e.g. mise use -g github:srnnkls/gens@{needed}"
@@ -415,6 +419,31 @@ pub(crate) fn check_version(subject: &str, needed: &str) -> Result<()> {
         .into());
     }
     Ok(())
+}
+
+/// A minimum as a version, its missing parts 0.
+fn version(needed: &str) -> Option<semver::Version> {
+    [needed, &format!("{needed}.0"), &format!("{needed}.0.0")]
+        .into_iter()
+        .find_map(|version| semver::Version::parse(version).ok())
+}
+
+/// The text of `gens.needs`: the newest of the minimums the project and its registries name, or
+/// a failure when none does.
+pub(crate) fn needs<'a>(minimums: impl IntoIterator<Item = &'a String>) -> Result<String> {
+    let newest = minimums
+        .into_iter()
+        .filter_map(|needed| Some((version(needed.trim())?, needed.trim())))
+        .max_by(|(left, _), (right, _)| left.cmp(right));
+    Ok(match newest {
+        Some((_, needed)) => data::print(&needed)?,
+        None => format!(
+            "std.fail_with {}",
+            data::print(
+                &"gens.needs: neither gens.ncl nor a registry names the oldest gens it allows, as `gens = \"0.3.0\"`"
+            )?
+        ),
+    })
 }
 
 fn generated_name(owner: &str, name: &str) -> Box<dyn std::error::Error> {
@@ -447,6 +476,13 @@ mod tests {
             check_version("registry loqui", "99")
                 .is_err_and(|error| error.to_string().contains("needs gens >= 99,"))
         );
+    }
+
+    #[test]
+    fn the_newest_minimum_is_needed() {
+        let minimums = ["0.2".to_owned(), "0.10.0".to_owned(), "0.9.1".to_owned()];
+        assert_eq!(needs(&minimums).unwrap(), "\"0.10.0\"");
+        assert!(needs(&[]).unwrap().starts_with("std.fail_with"));
     }
 
     #[test]
