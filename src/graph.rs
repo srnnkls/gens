@@ -23,9 +23,9 @@ use crate::sources::{self, MANIFEST, Registry, Revision};
 /// The name every registry imports gens's core library by.
 pub(crate) const CORE: &str = "gens";
 /// The packages gens writes for each project, which the core imports by these names.
-pub(crate) const GENERATED: [&str; 4] = ["files", "glob", "host", NEEDS];
-/// The package serving `gens.needs`.
-pub(crate) const NEEDS: &str = "needs";
+pub(crate) const GENERATED: [&str; 4] = ["files", "glob", "host", MIN_VERSION];
+/// The package serving `gens.min_version`.
+pub(crate) const MIN_VERSION: &str = "min_version";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The file a registry is imported by.
 pub(crate) const INDEX: &str = "main.ncl";
@@ -428,9 +428,9 @@ fn version(needed: &str) -> Option<semver::Version> {
         .find_map(|version| semver::Version::parse(version).ok())
 }
 
-/// The text of `gens.needs`: the newest of the minimums the project and its registries name, or
+/// The text of `gens.min_version`: the newest of the minimums the project and its registries name, or
 /// a failure when none does.
-pub(crate) fn needs<'a>(minimums: impl IntoIterator<Item = &'a String>) -> Result<String> {
+pub(crate) fn min_version<'a>(minimums: impl IntoIterator<Item = &'a String>) -> Result<String> {
     let newest = minimums
         .into_iter()
         .filter_map(|needed| Some((version(needed.trim())?, needed.trim())))
@@ -440,7 +440,7 @@ pub(crate) fn needs<'a>(minimums: impl IntoIterator<Item = &'a String>) -> Resul
         None => format!(
             "std.fail_with {}",
             data::print(
-                &"gens.needs: neither gens.ncl nor a registry names the oldest gens it allows, as `gens = \"0.3.0\"`"
+                &"gens.min_version: neither gens.ncl nor a registry names the oldest gens it allows, as `gens = \"0.3.0\"`"
             )?
         ),
     })
@@ -481,8 +481,8 @@ mod tests {
     #[test]
     fn the_newest_minimum_is_needed() {
         let minimums = ["0.2".to_owned(), "0.10.0".to_owned(), "0.9.1".to_owned()];
-        assert_eq!(needs(&minimums).unwrap(), "\"0.10.0\"");
-        assert!(needs(&[]).unwrap().starts_with("std.fail_with"));
+        assert_eq!(min_version(&minimums).unwrap(), "\"0.10.0\"");
+        assert!(min_version(&[]).unwrap().starts_with("std.fail_with"));
     }
 
     #[test]

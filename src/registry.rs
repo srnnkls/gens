@@ -91,7 +91,7 @@ pub(crate) fn declaration(
     if let Some(core) = dirs.remove(CORE) {
         dirs.insert("core".to_owned(), core);
     }
-    for name in [files::FILES, files::GLOB, host::HOST, graph::NEEDS] {
+    for name in [files::FILES, files::GLOB, host::HOST, graph::MIN_VERSION] {
         dirs.insert(name.to_owned(), generated.join(name));
     }
     let places = Places {
@@ -179,8 +179,8 @@ pub(crate) fn imports(
         .chain([
             (host::HOST, host),
             (
-                graph::NEEDS,
-                graph::needs(oldest.iter().chain(graph.gens.values()))?,
+                graph::MIN_VERSION,
+                graph::min_version(oldest.iter().chain(graph.gens.values()))?,
             ),
         ])
         .map(|(name, text)| Generated {
