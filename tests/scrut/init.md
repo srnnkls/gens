@@ -46,6 +46,7 @@ rustfmt.toml#max_width: created 90, tools default
 $ cat "$project/gens.ncl"
 let tools = import tools in
 {
+  gens = "*", (glob)
   registries = {
     tools = {
       path = "*/tools", (glob)
@@ -53,6 +54,13 @@ let tools = import tools in
   },
 }
 & tools.format
+```
+
+`gens` names the oldest gens the project allows: the one that wrote it.
+
+```scrut
+$ grep -c "^  gens = \"$version\",$" "$project/gens.ncl"
+1
 ```
 
 The same init again changes nothing.
@@ -150,6 +158,7 @@ $ gens -C fetched init --git "$PWD/loqui-git" --branch main rust | awk '{ sub(/[
 $ cat fetched/gens.ncl
 let loqui = import loqui in
 {
+  gens = "*", (glob)
   registries = {
     loqui = {
       git = "*/loqui-git", (glob)
@@ -162,7 +171,7 @@ let loqui = import loqui in
 
 ```scrut
 $ grep -c 'commit =' fetched/gens.lock
-2
+1
 ```
 
 ## Declaring the registry
@@ -348,7 +357,7 @@ not an override, so lineage names the package.
 ```scrut
 $ gens -C module init --path ../need go --set go.module=example.com/x
 gens.ncl: created
-golangci.json#prefix: created "example.com/x", set in gens.ncl:12
+golangci.json#prefix: created "example.com/x", set in gens.ncl:13
 ```
 
 ```scrut
@@ -509,7 +518,7 @@ A `gens.ncl` leaving the value out fails the sync, which never reads the host; `
 no package fills it.
 
 ```scrut
-$ mv owned/gens.ncl.orig owned/gens.ncl && head -n 9 owned/gens.ncl > owned/hand.ncl && mv owned/hand.ncl owned/gens.ncl
+$ mv owned/gens.ncl.orig owned/gens.ncl && head -n 10 owned/gens.ncl > owned/hand.ncl && mv owned/hand.ncl owned/gens.ncl
 ```
 
 ```scrut

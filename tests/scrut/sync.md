@@ -546,7 +546,6 @@ $ ls -A dotted
 .rustfmt.toml
 Cargo.toml
 deny.toml
-gens.lock
 gens.ncl
 rust-toolchain.toml
 ```
@@ -799,7 +798,6 @@ NOTES.md: released to the project, common default
 $ ls -A whole
 .gens
 NOTES.md
-gens.lock
 gens.ncl
 ```
 
@@ -841,7 +839,6 @@ LICENSE-MIT: removed, from no registry entry
 $ ls terms
 LICENSE
 LICENSE-APACHE
-gens.lock
 gens.ncl
 ```
 
@@ -1225,8 +1222,7 @@ $ gens -C own sync --check
 
 A git registry is fetched into a store every project shares, one read-only directory per
 commit under the user's cache, and pinned to its commit in `gens.lock`. The project keeps only
-the lock and `.gens/state.ncl`. gens's core library is a git registry too, `dir = "core"` in the
-gens repository at the running gens's tag, pinned like any other.
+the lock and `.gens/state.ncl`. gens's core library is no git registry: every gens holds its own.
 
 The loqui registry, committed to a git repository:
 
@@ -1275,12 +1271,13 @@ $ ls -A fetched/.gens
 state.ncl
 ```
 
-The store holds one directory per commit: loqui's head and the core library's tagged commit.
+The store holds one directory per commit, here loqui's head, and the core library this gens holds
+itself, written there to be imported.
 
 ```scrut
 $ ls "$XDG_CACHE_HOME/gens/sources"
 [0-9a-f]{40} (regex)
-[0-9a-f]{40} (regex)
+gens-[0-9.]+-[0-9a-f]{16} (regex)
 ```
 
 ```scrut
@@ -1290,21 +1287,21 @@ packages
 ```
 
 ```scrut
-$ ls "$XDG_CACHE_HOME/gens/sources/$(git -C "$GENS_CORE_GIT" rev-parse HEAD)"
-core
+$ ls "$XDG_CACHE_HOME/gens/sources/gens-$version-"*
+facts
+facts.ncl
+host.ncl
+layouts
+main.ncl
 ```
+
+The lock pins the git registries alone; the core library comes with gens.
 
 ```scrut
 $ cat fetched/gens.lock
 # Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
 {
   registries = {
-    gens = {
-      git = "*/gens-git", (glob)
-      tag = "v*", (glob)
-      dir = "core",
-      commit = "[0-9a-f]{40}", (regex)
-    },
     loqui = {
       git = "*/loqui-git", (glob)
       commit = "[0-9a-f]{40}", (regex)
@@ -1313,12 +1310,48 @@ $ cat fetched/gens.lock
 }
 ```
 
-The pins are those same commits.
+```scrut
+$ grep -c "$(git -C loqui-git rev-parse HEAD)" fetched/gens.lock
+1
+```
+
+A lock an older gens wrote pins the core library too; the next sync drops that pin, once, and
+changes nothing else.
 
 ```scrut
-$ grep -e "$(git -C "$GENS_CORE_GIT" rev-parse HEAD)" -e "$(git -C loqui-git rev-parse HEAD)" fetched/gens.lock
-      commit = "[0-9a-f]{40}", (regex)
-      commit = "[0-9a-f]{40}", (regex)
+$ cp fetched/gens.lock current.lock && perl -0pi -e 's/(  registries = \{\n)/$1    gens = {\n      git = "https:\/\/github.com\/srnnkls\/gens",\n      tag = "v0.2.3",\n      dir = "core",\n      commit = "04581cb397e8a2a5c6ee52b7004d2c2f3f7fe9a1",\n    },\n/' fetched/gens.lock && grep -c 'dir = "core"' fetched/gens.lock
+1
+```
+
+```scrut
+$ gens -C fetched sync && cmp fetched/gens.lock current.lock
+```
+
+```scrut
+$ gens -C fetched sync --check
+```
+
+`gens.ncl` names the oldest gens the project allows, as `gens init` writes it: an older project
+syncs with a newer gens unchanged.
+
+```scrut
+$ perl -0pi -e 's/\{ registries/{ gens = "0.1", registries/' fetched/gens.ncl && gens -C fetched sync && cmp fetched/gens.lock current.lock
+```
+
+A project allowing only a newer gens is refused, writing nothing, and names the gens to install.
+
+```scrut
+$ cp fetched/Cargo.toml Cargo.toml.keep && perl -pi -e 's/gens = "0.1"/gens = "99.0.1"/' fetched/gens.ncl && gens -C fetched sync 2>&1
+error: this project needs gens >= 99.0.1, and this is gens *; install it, e.g. mise use -g github:srnnkls/gens@99.0.1 (glob)
+[1]
+```
+
+```scrut
+$ cmp fetched/gens.lock current.lock && cmp fetched/Cargo.toml Cargo.toml.keep
+```
+
+```scrut
+$ perl -pi -e 's/gens = "99.0.1", //' fetched/gens.ncl && gens -C fetched sync
 ```
 
 A sync keeps the pin when the registry moves on; `update` moves it, and the next sync writes
@@ -1342,7 +1375,6 @@ $ gens -C fetched sync
 
 ```scrut
 $ gens -C fetched update
-gens: [0-9a-f]{7} is current (regex)
 loqui: [0-9a-f]{7} → [0-9a-f]{7} (regex)
 ```
 
@@ -1351,12 +1383,23 @@ $ gens -C fetched sync
 Cargo.toml#profile.release.lto: "thin" → "fat", loqui default
 ```
 
-The core library stays pinned to its tagged commit; loqui moves to its new head.
+loqui moves to its new head.
 
 ```scrut
-$ grep -e "$(git -C "$GENS_CORE_GIT" rev-parse HEAD)" -e "$(git -C loqui-git rev-parse HEAD)" fetched/gens.lock
-      commit = "[0-9a-f]{40}", (regex)
-      commit = "[0-9a-f]{40}", (regex)
+$ grep -c "$(git -C loqui-git rev-parse HEAD)" fetched/gens.lock
+1
+```
+
+The core library is no registry to update.
+
+```scrut
+$ cp fetched/gens.lock updated.lock && gens -C fetched update gens 2>&1
+error: gens.ncl declares no git registry gens
+[1]
+```
+
+```scrut
+$ cmp fetched/gens.lock updated.lock
 ```
 
 `trace` names the commit a value's default comes from, loqui's head.
@@ -1382,7 +1425,7 @@ $ mv fetched/gens.lock gens.lock.keep
 
 ```scrut
 $ gens -C fetched sync --check 2>&1
-error: registry gens is not pinned in gens.lock; a sync pins it
+error: registry loqui is not pinned in gens.lock; a sync pins it
 [1]
 ```
 
@@ -1441,7 +1484,7 @@ $ echo '{ gens = "99.0" }' > extra/gens.ncl
 
 ```scrut
 $ gens -C nested sync 2>&1
-error: registry extra needs gens 99.0 or newer; this is gens * (glob)
+error: registry extra needs gens >= 99.0, and this is gens *; install it, e.g. mise use -g github:srnnkls/gens@99.0 (glob)
 [1]
 ```
 
