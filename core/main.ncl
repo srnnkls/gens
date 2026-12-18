@@ -48,6 +48,10 @@
   # repositories other than the submodules `.gitmodules` declares.
   glob = import glob,
 
+  # The oldest gens the project and every registry it uses allow, the newest `gens` among their
+  # manifests, as written: `gens.needs` is "0.2" for a project needing loqui's "0.2" alone.
+  needs = import needs,
+
   # What packages read about the project, parsed from its files, as `gens.facts.go.module`; a
   # fact the project gives no ground for is absent. A value from a fact is declared `| default`
   # beside `gens.defaults`, which would read the fact even where the project overrides it.

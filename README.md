@@ -86,10 +86,17 @@ into a store every project shares: one read-only directory per commit under
 `--registry NAME=DIR` stands in a local directory for a registry, for one run, without
 fetching it or touching its pin.
 
-gens's core library is a registry too: `import gens` finds the `core` directory of the gens
-repository at the running gens's tag, pinned in `gens.lock` like any other. Declaring a registry
-`gens` in `gens.ncl` replaces it; `GENS_CORE_GIT` names another repository to fetch it from, as
-a mirror or a local clone.
+gens's core library, `import gens`, comes with gens: every gens reads the one it was released
+with, and `gens.lock` never pins it. Within a major release the core library only adds, so a newer
+gens writes an older project's files as an older one did. Declaring a registry `gens` in
+`gens.ncl` replaces it.
+
+`gens = "0.3.0"` in `gens.ncl` names the oldest gens the project allows, as Cargo's
+`rust-version`: a version, whose missing parts are 0, never a range. `gens init` writes the
+running gens's. An older gens refuses the project, writing nothing, and names the gens to install:
+`mise use -g github:srnnkls/gens@0.3.0`, or a project's own as a local mise override.
+`gens.needs` holds the newest such minimum among the project and its registries, as written, for
+a package installing gens, as a CI step running `mise use -g github:srnnkls/gens@%{gens.needs}`.
 
 Each line is one value, addressed as `FILE#UNIT`, with what happened to it, its value before and
 after, and who set it: a registry's default, or the line of `gens.ncl` that overrides it.
@@ -185,8 +192,8 @@ each entry a project merges, in literal data like `registries`:
 Each entry's directory holds a `main.ncl`, a record of packages: `loqui.rust` is
 `rust/gens/main.ncl`. A registry without `packages` names its entries in a root `main.ncl`
 instead. `name` is the name `gens init` declares the registry by; a project's `registries` may
-still import it by another. `gens` is the oldest gens the registry works with; an older one
-refuses it. `registries` are the registry's own, imported under its own names: `import base` in
+still import it by another. `gens` is the oldest gens the registry works with, as for a project;
+an older one refuses it. `registries` are the registry's own, imported under its own names: `import base` in
 the registry finds them, `import base` in the project does not. A `path` there is relative to the
 registry and stays in its checkout. Every registry imports `gens` without declaring it. The
 project's `gens.lock` pins every registry, its own and those registries import; a registry
@@ -293,7 +300,7 @@ for a file under a directory holding a `gens.ncl`. Projects hold no file for it.
 `gens resolve` resolves the imports of the file's project to package roots, offline, and prints
 them as JSON with the files whose change makes them stale, which nls watches. What gens generates is
 written to disk first, so a definition into it opens a file: a registry's index into its checkout in
-the store; the `files`, `glob` and `host` packages the core library imports into the project's
+the store; the `files`, `glob`, `host` and `needs` packages the core library imports into the project's
 directory in gens's cache. A project gens cannot resolve now, as one whose `gens.ncl` does not
 parse or whose registries are not fetched, answers the packages it last resolved to that remain on
 disk, so nls keeps finding its imports while gens reports the error. A file in the store belongs to

@@ -14,21 +14,18 @@ use nickel_lang_core::identifier::Ident;
 use nickel_lang_core::pretty::ident_quoted;
 
 use crate::Result;
+use crate::corelib;
 use crate::data;
-use crate::fetch::{Fetcher, LOCK, Moved, Pins, Source};
+use crate::fetch::{Fetcher, Moved, Pins, Source};
 use crate::nickel::Nickel;
 use crate::sources::{self, MANIFEST, Registry, Revision};
 
 /// The name every registry imports gens's core library by.
 pub(crate) const CORE: &str = "gens";
 /// The packages gens writes for each project, which the core imports by these names.
-pub(crate) const GENERATED: [&str; 3] = ["files", "glob", "host"];
-/// The repository gens's core library is fetched from, at the tag of the running gens.
-const CORE_GIT: &str = "https://github.com/srnnkls/gens";
-/// Replaces [`CORE_GIT`], as for a mirror or a local clone.
-const CORE_GIT_VARIABLE: &str = "GENS_CORE_GIT";
-/// The directory of [`CORE_GIT`] holding gens's core library.
-const CORE_DIR: &str = "core";
+pub(crate) const GENERATED: [&str; 4] = ["files", "glob", "host", NEEDS];
+/// The package serving `gens.needs`.
+pub(crate) const NEEDS: &str = "needs";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The file a registry is imported by.
 pub(crate) const INDEX: &str = "main.ncl";
@@ -45,6 +42,8 @@ pub(crate) struct Graph {
     pub(crate) imports: BTreeMap<String, BTreeMap<String, String>>,
     /// The keys of the registries `gens.ncl` declares.
     pub(crate) declared: BTreeSet<String>,
+    /// The oldest gens each registry allows, by key, as its manifest names it.
+    pub(crate) gens: BTreeMap<String, String>,
     /// The entries' directories of each registry whose manifest names them, by the registry's
     /// directory; the registry's `main.ncl` is their [`index`].
     pub(crate) indexes: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
@@ -78,15 +77,6 @@ impl Graph {
             })
             .collect();
         (top_level, packages)
-    }
-}
-
-/// gens's core library, as fetched unless `gens.ncl` declares a registry `gens` itself.
-fn core() -> Registry {
-    Registry::Git {
-        url: std::env::var(CORE_GIT_VARIABLE).unwrap_or_else(|_| CORE_GIT.to_owned()),
-        revision: Revision::Tag(format!("v{VERSION}")),
-        dir: Some(CORE_DIR.to_owned()),
     }
 }
 
@@ -143,7 +133,6 @@ pub(crate) fn resolve(
     overrides: &BTreeMap<String, PathBuf>,
     pins: Pins,
 ) -> Result<Graph> {
-    let locked = matches!(pins, Pins::Locked | Pins::Offline);
     if let Some(name) = declared
         .keys()
         .find(|key| GENERATED.contains(&key.as_str()))
@@ -151,7 +140,9 @@ pub(crate) fn resolve(
         return Err(generated_name(&format!("gens.ncl's registry {name}"), name));
     }
     let mut roots = declared.clone();
-    roots.entry(CORE.to_owned()).or_insert_with(core);
+    if !roots.contains_key(CORE) {
+        roots.insert(CORE.to_owned(), Registry::Path(corelib::dir()?));
+    }
     if let Some(name) = overrides.keys().find(|name| !roots.contains_key(*name)) {
         return Err(format!("--registry {name}: gens.ncl declares no registry {name}").into());
     }
@@ -173,9 +164,6 @@ pub(crate) fn resolve(
             .collect(),
         queue: VecDeque::new(),
     };
-    if !declared.contains_key(CORE) {
-        check_core_pin(resolver.fetcher.tag(CORE), locked)?;
-    }
     for (key, registry) in &roots {
         let located = match overrides.get(key) {
             Some(dir) => {
@@ -233,7 +221,10 @@ impl Resolver<'_> {
         }
         self.graph.dirs.insert(key.clone(), dir.clone());
         if let Some(needed) = &manifest.gens {
-            check_version(&key, needed)?;
+            check_version(&format!("registry {key}"), needed)?;
+            self.graph
+                .gens
+                .insert(key.clone(), needed.trim().to_owned());
         }
         let mut imports = BTreeMap::new();
         if key != CORE {
@@ -262,9 +253,7 @@ impl Resolver<'_> {
         if let Registry::Git { url, revision, dir } = registry {
             let source = (url.clone(), dir.clone());
             match self.sources.get(&source) {
-                Some((existing, _))
-                    if self.graph.declared.contains(existing) || existing == CORE =>
-                {
+                Some((existing, _)) if self.graph.declared.contains(existing) => {
                     return Ok(existing.clone());
                 }
                 Some((existing, asked)) if asked == revision => return Ok(existing.clone()),
@@ -342,9 +331,11 @@ pub(crate) fn update(
     declared: &BTreeMap<String, Registry>,
     names: Option<&BTreeSet<String>>,
 ) -> Result<Vec<Moved>> {
-    if let Some(name) = names.into_iter().flatten().find(|name| {
-        name.as_str() != CORE && !matches!(declared.get(*name), Some(Registry::Git { .. }))
-    }) {
+    if let Some(name) = names
+        .into_iter()
+        .flatten()
+        .find(|name| !matches!(declared.get(*name), Some(Registry::Git { .. })))
+    {
         return Err(format!("gens.ncl declares no git registry {name}").into());
     }
     let before = Fetcher::open(root, Pins::Keep)?.before();
@@ -414,22 +405,47 @@ fn describe(revision: &Revision) -> String {
     }
 }
 
-/// Fails unless the running gens is at least the version a registry needs.
-fn check_version(key: &str, needed: &str) -> Result<()> {
-    let wanted = numeric(needed).ok_or_else(|| {
-        format!("registry {key}: `gens = \"{needed}\"` is not a version, as in \"0.1\"")
+/// Fails unless the running gens is at least the oldest gens `subject`, a project or a registry,
+/// allows: `needed` is a version, whose missing parts are 0, as `0.2` for 0.2.0.
+pub(crate) fn check_version(subject: &str, needed: &str) -> Result<()> {
+    let needed = needed.trim();
+    let oldest = version(needed).ok_or_else(|| {
+        format!("{subject}: `gens = \"{needed}\"` is not a version, as in \"0.3.0\"")
     })?;
-    let running = numeric(VERSION).ok_or("gens has no numeric version")?;
-    if running < wanted {
-        return Err(
-            format!("registry {key} needs gens {needed} or newer; this is gens {VERSION}").into(),
-        );
+    if semver::Version::parse(VERSION)? < oldest {
+        return Err(format!(
+            "{subject} needs gens >= {needed}, and this is gens {VERSION}; install it, e.g. mise use -g github:srnnkls/gens@{needed}"
+        )
+        .into());
     }
     Ok(())
 }
 
-/// Refuses a lock pinning gens's core at a newer gens than this one, which a sync would move
-/// back, and, when the pins may not move, at an older one.
+/// A minimum as a version, its missing parts 0.
+fn version(needed: &str) -> Option<semver::Version> {
+    [needed, &format!("{needed}.0"), &format!("{needed}.0.0")]
+        .into_iter()
+        .find_map(|version| semver::Version::parse(version).ok())
+}
+
+/// The text of `gens.needs`: the newest of the minimums the project and its registries name, or
+/// a failure when none does.
+pub(crate) fn needs<'a>(minimums: impl IntoIterator<Item = &'a String>) -> Result<String> {
+    let newest = minimums
+        .into_iter()
+        .filter_map(|needed| Some((version(needed.trim())?, needed.trim())))
+        .max_by(|(left, _), (right, _)| left.cmp(right));
+    Ok(match newest {
+        Some((_, needed)) => data::print(&needed)?,
+        None => format!(
+            "std.fail_with {}",
+            data::print(
+                &"gens.needs: neither gens.ncl nor a registry names the oldest gens it allows, as `gens = \"0.3.0\"`"
+            )?
+        ),
+    })
+}
+
 fn generated_name(owner: &str, name: &str) -> Box<dyn std::error::Error> {
     format!(
         "{owner}: `{name}` is a package gens writes for each project; name the registry otherwise"
@@ -437,58 +453,46 @@ fn generated_name(owner: &str, name: &str) -> Box<dyn std::error::Error> {
     .into()
 }
 
-fn check_core_pin(tag: Option<&str>, locked: bool) -> Result<()> {
-    let Some(pinned) = tag.map(|tag| tag.strip_prefix('v').unwrap_or(tag)) else {
-        return Ok(());
-    };
-    let (Some(wanted), Some(running)) = (numeric(pinned), numeric(VERSION)) else {
-        return Ok(());
-    };
-    if wanted > running {
-        return Err(format!(
-            "{LOCK} pins gens {pinned}, newer than this gens {VERSION}; install gens {pinned}"
-        )
-        .into());
-    }
-    if locked && wanted < running {
-        return Err(format!(
-            "{LOCK} pins gens {pinned}, older than this gens {VERSION}; a sync moves the pin"
-        )
-        .into());
-    }
-    Ok(())
-}
-
-fn numeric(version: &str) -> Option<Vec<u64>> {
-    version.split('.').map(|part| part.parse().ok()).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_core_pin_from_another_gens_is_refused() {
-        assert!(check_core_pin(None, true).is_ok());
-        assert!(check_core_pin(Some(&format!("v{VERSION}")), true).is_ok());
+    fn this_gens_and_older_ones_are_admitted() {
+        assert!(check_version("loqui", VERSION).is_ok());
+        assert!(check_version("loqui", "0.1").is_ok());
+        assert!(check_version("loqui", " 0 ").is_ok());
+        assert!(check_version("loqui", "0.1.0-rc.1").is_ok());
+    }
+
+    #[test]
+    fn a_newer_gens_is_needed_by_name() {
+        assert!(check_version("this project", "99.0.1").is_err_and(|error| {
+            let error = error.to_string();
+            error.starts_with("this project needs gens >= 99.0.1, and this is gens ")
+                && error.ends_with("; install it, e.g. mise use -g github:srnnkls/gens@99.0.1")
+        }));
         assert!(
-            check_core_pin(Some("v99.0.0"), false)
-                .is_err_and(|error| error.to_string().contains("install gens 99.0.0"))
-        );
-        assert!(check_core_pin(Some("v0.0.1"), false).is_ok());
-        assert!(
-            check_core_pin(Some("v0.0.1"), true)
-                .is_err_and(|error| error.to_string().contains("a sync moves the pin"))
+            check_version("registry loqui", "99")
+                .is_err_and(|error| error.to_string().contains("needs gens >= 99,"))
         );
     }
 
     #[test]
-    fn an_older_gens_is_refused() {
-        assert!(check_version("loqui", "0.1").is_ok());
-        assert!(
-            check_version("loqui", "99.0")
-                .is_err_and(|error| error.to_string().contains("needs gens 99.0"))
-        );
+    fn the_newest_minimum_is_needed() {
+        let minimums = ["0.2".to_owned(), "0.10.0".to_owned(), "0.9.1".to_owned()];
+        assert_eq!(needs(&minimums).unwrap(), "\"0.10.0\"");
+        assert!(needs(&[]).unwrap().starts_with("std.fail_with"));
+    }
+
+    #[test]
+    fn a_minimum_is_a_version_without_a_range() {
+        for needed in [">=0.1", "0.1, <0.2", "newest", "0.1.0.0"] {
+            assert!(
+                check_version("loqui", needed)
+                    .is_err_and(|error| error.to_string().contains("is not a version"))
+            );
+        }
     }
 
     #[test]

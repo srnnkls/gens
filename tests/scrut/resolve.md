@@ -73,14 +73,15 @@ $ cat "$(jq -r '.packages.top_level.loqui' answer.json)/main.ncl"
 }
 ```
 
-The core library imports the project's files and the host as packages, which gens writes into the
-project's directory in its cache:
+The core library imports the project's files, the host and the gens it needs as packages, which
+gens writes into the project's directory in its cache:
 
 ```scrut
 $ core=$(jq -r '.packages.top_level.gens' answer.json) && jq -r --arg core "$core" '.packages.packages[] | select(.parent == $core) | .name' answer.json
 files
 glob
 host
+needs
 ```
 
 ```scrut
@@ -116,23 +117,26 @@ $ mkdir -p elsewhere/.git && touch elsewhere/a.ncl && gens resolve elsewhere/a.n
 
 The language server never fetches. A project gens cannot resolve now, as one whose registries the
 store lacks, answers the packages it last resolved to that remain on disk, here those gens writes
-into its cache, and watches the checkouts its lock pins, so the sync that fetches them resolves it:
+into its cache and the core library, which gens holds itself, and watches the checkouts its lock
+pins, so the sync that fetches them resolves it:
 
 ```scrut
 $ mv "$XDG_CACHE_HOME/gens/sources" sources.keep && gens resolve "$project/gens.ncl" 2> error.txt > missing.json; jq -r '.packages.top_level | keys[]' missing.json; grep -o 'not fetched yet' error.txt
 files
+gens
 glob
 host
+needs
 not fetched yet
 ```
 
 ```scrut
 $ jq -r '.watch[]' missing.json | grep -c "^$XDG_CACHE_HOME/gens/sources/[0-9a-f]\{40\}$"
-2
+1
 ```
 
 ```scrut
-$ rmdir "$XDG_CACHE_HOME/gens/sources" && mv sources.keep "$XDG_CACHE_HOME/gens/sources"
+$ rm -r "$XDG_CACHE_HOME/gens/sources" && mv sources.keep "$XDG_CACHE_HOME/gens/sources"
 ```
 
 A `gens.ncl` that does not parse answers the same way, so its imports keep resolving while it is
@@ -145,6 +149,7 @@ gens
 glob
 host
 loqui
+needs
 true
 ```
 

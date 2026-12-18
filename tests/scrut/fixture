@@ -8,10 +8,8 @@ export HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache
   XDG_DATA_HOME="$home/.local/share" XDG_STATE_HOME="$home/.local/state" GIT_CONFIG_NOSYSTEM=1
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
 [ -f "$home/.gitconfig" ] || printf '[user]\n\tname = scrut\n\temail = scrut@example.invalid\n[init]\n\tdefaultBranch = main\n' >"$home/.gitconfig"
-export GENS_CORE_GIT="$PWD/gens-git"
 export project="$PWD/project"
 export registry="$(cd "$TESTDIR/../../registry" && pwd -P)"
 export version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$TESTDIR/../../Cargo.toml" | head -n 1)"
-[ -d "$GENS_CORE_GIT/.git" ] || { mkdir -p "$GENS_CORE_GIT" && cp -R "$TESTDIR/../../core" "$GENS_CORE_GIT/core" && git -C "$GENS_CORE_GIT" init -q -b main && git -C "$GENS_CORE_GIT" add core && git -C "$GENS_CORE_GIT" commit -qm core && git -C "$GENS_CORE_GIT" tag "v$version"; }
 mkdir -p "$project"
 exec "${SCRUT_DEFAULT_SHELL:-/bin/bash}" "$@"

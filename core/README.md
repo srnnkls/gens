@@ -3,9 +3,11 @@
 gens's core library, which every package imports as `import gens`: `place`, which puts an
 output's files into the project, the layouts of files whose place depends on the project
 (`layouts/`), what packages read of the project (`files`, `glob`, and `facts` parsed from them in
-`facts.ncl` and `facts/`), `host`, what `gens init` reads of the host, the markers gens reads
+`facts.ncl` and `facts/`), `host`, what `gens init` reads of the host, `needs`, the oldest gens
+the project and its registries allow, the markers gens reads
 (`freeze`, `refuse`, `alone`, `Seed`, `Init`), and `defaults`, which declares a record of data as
-defaults. gens fetches it from this directory of the gens repository at the running gens's tag. The packages themselves live in registries
+defaults. gens is built with this directory and writes it into its store; every gens reads its
+own. The packages themselves live in registries
 (`../registry/loqui/`): a registry's `gens.ncl` names them, and each package's `main.ncl`
 declares data and `outputs`, per file what goes into it.
 
@@ -36,6 +38,13 @@ a default: `lints = gens.defaults (import "lints.toml")`. Nickel puts a priority
 never on the fields under it, so a `| default` on a record would let any override replace it
 whole. `gens.defaults` rebuilds the fields and drops their other annotations, so a marked field
 goes beside it, `toolchain.channel | gens.Seed | default = "1.100.1"`; gens refuses one inside.
+
+## Compatibility
+
+Within a major release, the core library only adds: a field, a layout, a marker or a fact. A
+newer gens then writes the files of a project an older one synced byte for byte as it did. A
+change to what existing declarations write, as a layout placing a value elsewhere, waits for the
+next major release or comes as a new opt-in a project sets.
 
 ## Naming
 

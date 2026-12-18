@@ -40,11 +40,8 @@ let loqui = import loqui in
     registry = m%"$(cd "$TESTDIR/../../registry" && pwd -P)"%,
     version = m%"$(sed -n 's/^version = "\(.*\)"$/\1/p' "$TESTDIR/../../Cargo.toml" | head -n 1)"%,
     project = "$PWD/project",
-    # gens's core library, fetched from a local repository holding it at the running gens's tag.
-    GENS_CORE_GIT = "$PWD/gens-git",
   },
   scrut.fixtures = {
     directories = m%"mkdir -p "$project""%,
-    core = m%"[ -d "$GENS_CORE_GIT/.git" ] || { mkdir -p "$GENS_CORE_GIT" && cp -R "$TESTDIR/../../core" "$GENS_CORE_GIT/core" && git -C "$GENS_CORE_GIT" init -q -b main && git -C "$GENS_CORE_GIT" add core && git -C "$GENS_CORE_GIT" commit -qm core && git -C "$GENS_CORE_GIT" tag "v$version"; }"%,
   },
 }

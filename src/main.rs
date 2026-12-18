@@ -3,6 +3,7 @@
 //! the files the user also edits, and each owned value keeps the package output it came from.
 
 mod cli;
+mod corelib;
 mod data;
 mod declaration;
 mod defaults;

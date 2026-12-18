@@ -107,6 +107,13 @@ pub(crate) struct Declared {
     pub(crate) dir: Option<String>,
 }
 
+/// A new project's `gens.ncl`: the oldest gens it allows, this one, and its registry.
+#[derive(Serialize)]
+struct Project<'a> {
+    gens: &'a str,
+    registries: BTreeMap<&'a str, &'a Declared>,
+}
+
 impl Declared {
     /// `{ registries = { <name> = … } }`.
     fn record(&self, name: &str) -> Result<String> {
@@ -207,9 +214,13 @@ pub(crate) fn declaration(
             )
             .into());
         }
+        let project = Project {
+            gens: env!("CARGO_PKG_VERSION"),
+            registries: BTreeMap::from([(name, registry)]),
+        };
         let text = format!(
             "let {name} = import {name} in\n{}\n{}\n",
-            registry.record(name)?,
+            data::print(&project)?,
             merges(entries.iter())
         );
         top(&mut nickel, path, text.clone())?;

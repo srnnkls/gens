@@ -904,6 +904,7 @@ dependencies = [
  "nickel-lang-lsp-diagnostics",
  "phora",
  "saphyr-parser 0.4.1",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.3",

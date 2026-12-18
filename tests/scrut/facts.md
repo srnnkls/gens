@@ -60,7 +60,7 @@ $ echo '& { go.module = "example.com/other" }' >> app/gens.ncl
 
 ```scrut
 $ gens -C app sync
-golangci.json#prefix: "example.com/app" → "example.com/other", set in gens.ncl:10
+golangci.json#prefix: "example.com/app" → "example.com/other", set in gens.ncl:11
 ```
 
 A project without `go.mod` fails, saying where the module comes from.
@@ -76,7 +76,7 @@ error: contract broken by a value
 ```scrut
 $ gens -C bare init --path ../golang go --set go.module=example.com/bare
 gens.ncl: created
-golangci.json#prefix: created "example.com/bare", set in gens.ncl:12
+golangci.json#prefix: created "example.com/bare", set in gens.ncl:13
 golangci.json#timeout: created "5m", golang default
 ```
 

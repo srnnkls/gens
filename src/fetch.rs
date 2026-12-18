@@ -176,19 +176,16 @@ impl Fetcher {
             .collect()
     }
 
-    /// Writes the pins, unless locked; a project without git registries gets no lock.
+    /// Writes the pins, unless locked; a project without git registries keeps no lock.
     pub(crate) fn finish(self) -> Result<()> {
-        if matches!(self.pins, Pins::Locked | Pins::Offline)
-            || (self.written.is_none() && self.lock.registries.is_empty())
-        {
+        if matches!(self.pins, Pins::Locked | Pins::Offline) {
             return Ok(());
         }
-        data::write(&self.path, HEADER, &self.lock)
-    }
-
-    /// The tag a registry was pinned at before this fetch.
-    pub(crate) fn tag(&self, key: &str) -> Option<&str> {
-        self.pinned(key)?.tag.as_deref()
+        match (&self.written, self.lock.registries.is_empty()) {
+            (None, true) => Ok(()),
+            (Some(_), true) => Ok(fs::remove_file(&self.path)?),
+            _ => data::write(&self.path, HEADER, &self.lock),
+        }
     }
 
     fn pinned(&self, key: &str) -> Option<&Pin> {
