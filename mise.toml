@@ -22,14 +22,6 @@ description = "Run every test suite"
 description = "Run the Cargo workspace's tests"
 run = "cargo test --workspace"
 
-[tasks."loqui:gens"]
-description = "Install gens globally at the release gens.lock pins for the gens registry"
-run = '''
-version=$(sed -n '/^ *gens = {$/,/^ *},$/s/^ *tag = "v\([^"]*\)".*/\1/p' gens.lock)
-test -n "$version" || { echo 'loqui:gens: gens.lock pins no tag for the gens registry' >&2; exit 1; }
-MISE_LOCKED=0 mise use -g "github:srnnkls/gens@$version"
-'''
-
 [hooks]
 postinstall = "hk install --mise"
 
