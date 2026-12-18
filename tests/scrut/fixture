@@ -28,7 +28,7 @@ core_at() {
 }
 [ -d "$GENS_CORE_GIT/.git" ] || {
   mkdir -p "$GENS_CORE_GIT" && git -C "$GENS_CORE_GIT" init -q -b main \
-    && core_at old v0.2.0 && core_at 99.0 v99.0.0 && core_at own "v$version" "v$version_next"
+    && core_at old v0.2.0 v1.0.0 && core_at 99.0 v99.0.0 && core_at own "v$version" "v$version_next"
 }
 mkdir -p "$project"
 exec "${SCRUT_DEFAULT_SHELL:-/bin/bash}" "$@"

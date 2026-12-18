@@ -30,8 +30,8 @@ const CORE_GIT: &str = "https://github.com/srnnkls/gens";
 const CORE_GIT_VARIABLE: &str = "GENS_CORE_GIT";
 /// The directory of [`CORE_GIT`] holding gens's core library.
 const CORE_DIR: &str = "core";
-/// The oldest core library this gens reads; an older one imports itself as `core`.
-const CORE_MIN: semver::Version = semver::Version::new(0, 1, 1);
+/// The oldest core library this gens reads; an older one places files by `kinds`, not `layouts`.
+const CORE_MIN: semver::Version = semver::Version::new(0, 1, 5);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The file a registry is imported by.
 pub(crate) const INDEX: &str = "main.ncl";
@@ -153,7 +153,8 @@ pub(crate) fn resolve(
     {
         return Err(generated_name(&format!("gens.ncl's registry {name}"), name));
     }
-    let keeps_core = !declared.contains_key(CORE) && !pins.moves(CORE);
+    let keeps_core = !declared.contains_key(CORE)
+        && !matches!(&pins, Pins::Refresh(Some(names)) if names.contains(CORE));
     let fetcher = Fetcher::open(root, pins)?;
     let mut roots = declared.clone();
     let core_pin = keeps_core
@@ -168,9 +169,10 @@ pub(crate) fn resolve(
     let core = match &roots[CORE] {
         _ if overrides.contains_key(CORE) => Core::default(),
         Registry::Git {
+            url,
             revision: Revision::Tag(tag),
             ..
-        } => Core {
+        } if url == CORE_GIT => Core {
             tag: Some(tag.clone()),
             pinned: core_pin,
         },
@@ -219,7 +221,8 @@ pub(crate) fn resolve(
 /// gens's core library as the walk finds it.
 #[derive(Debug, Default)]
 struct Core {
-    /// The tag it is fetched at, unless a local directory replaces it.
+    /// The tag of gens's repository it is fetched at, unless another repository or a local
+    /// directory replaces it.
     tag: Option<String>,
     /// The tag `gens.lock` pins it at, when this walk keeps that pin.
     pinned: Option<String>,
@@ -485,16 +488,20 @@ fn check_core(core: &Core, needed: Option<&str>) -> Result<()> {
     }
 }
 
-/// Fails unless the running gens is in the range a registry needs: a bare version, as `0.1`, is
-/// the oldest gens, and one with an operator a range, as `>=0.3, <0.4`. `pinned` is the tag
+/// Fails unless the running gens is in the range a registry needs: a version without an operator,
+/// as `0.1`, is the oldest gens, and comparators with operators a range, as `>=0.3, <0.4`. `pinned` is the tag
 /// `gens.lock` pins gens's core library at.
 fn check_version(key: &str, needed: &str, pinned: Option<&str>) -> Result<()> {
-    let bare = needed.chars().all(|c| c.is_ascii_digit() || c == '.');
-    let requirement = if bare {
-        format!(">={needed}")
-    } else {
-        needed.to_owned()
-    };
+    let needed = needed.trim();
+    let bare = !needed.contains(',') && minimum(needed);
+    let requirement = needed
+        .split(',')
+        .map(|comparator| match comparator.trim() {
+            comparator if minimum(comparator) => format!(">={comparator}"),
+            comparator => comparator.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
     let range = semver::VersionReq::parse(&requirement).map_err(|_| {
         format!(
             "registry {key}: `gens = \"{needed}\"` is not a version, as in \"0.1\", or a range, as in \">=0.3, <0.4\""
@@ -523,6 +530,11 @@ fn check_version(key: &str, needed: &str, pinned: Option<&str>) -> Result<()> {
     .into())
 }
 
+/// Whether a comparator is a version without an operator, which names the oldest gens.
+fn minimum(comparator: &str) -> bool {
+    comparator.starts_with(|c: char| c.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,6 +555,17 @@ mod tests {
                 .to_string()
                 .starts_with("registry loqui needs gens 99.0 or newer; this is gens ")
         }));
+    }
+
+    #[test]
+    fn a_version_without_an_operator_is_the_oldest_gens_whatever_its_form() {
+        assert!(check_version("loqui", "0.2.0-rc.1", None).is_ok());
+        assert!(check_version("loqui", " 0.1 ", None).is_ok());
+        assert!(
+            check_version("loqui", " 99.0 ", None)
+                .is_err_and(|error| error.to_string().contains("needs gens 99.0 or newer;"))
+        );
+        assert!(check_version("loqui", "0.2.0-rc.1, <99", None).is_ok());
     }
 
     #[test]
@@ -589,14 +612,14 @@ mod tests {
     #[test]
     fn a_core_older_than_the_oldest_read_is_refused() {
         assert!(
-            check_core(&core(Some("v0.1.0"), true), None).is_err_and(|error| error
+            check_core(&core(Some("v0.1.4"), true), None).is_err_and(|error| error
                 .to_string()
-                .starts_with("registry gens (gens.lock: v0.1.0) is older than 0.1.1"))
+                .starts_with("registry gens (gens.lock: v0.1.4) is older than 0.1.5"))
         );
         assert!(
-            check_core(&core(Some("v0.1.0"), false), None).is_err_and(|error| error
+            check_core(&core(Some("v0.1.4"), false), None).is_err_and(|error| error
                 .to_string()
-                .contains("is core 0.1.0, older than 0.1.1"))
+                .contains("is core 0.1.4, older than 0.1.5"))
         );
     }
 

@@ -89,12 +89,12 @@ fetching it or touching its pin.
 gens's core library is a registry too: `import gens` finds the `core` directory of the gens
 repository, pinned in `gens.lock` like any other. A project's first sync pins it at the running
 gens's tag, and later syncs keep that pin whatever gens runs them: a newer gens reads an older
-core, back to v0.1.1, and leaves out what it lacks. A sync fails, writing nothing, only when the
+core, back to v0.1.5, and leaves out what it lacks. A sync fails, writing nothing, only when the
 core needs a newer gens than the one running, as its `gens.ncl` or, without one, its release
-says; install a newer gens, or pin a project's own with a local mise override. `gens update gens`
-pins the running gens's core. Declaring a registry `gens` in `gens.ncl` replaces it;
-`GENS_CORE_GIT` names a mirror or local clone to fetch it from, and the lock still names the gens
-repository.
+says; install a newer gens, or pin a project's own with a local mise override. Only
+`gens update gens` moves the core's tag, to the running gens's; `gens update` alone keeps it.
+Declaring a registry `gens` in `gens.ncl` replaces it; `GENS_CORE_GIT` names a mirror or local
+clone to fetch it from, and the lock still names the gens repository.
 
 Each line is one value, addressed as `FILE#UNIT`, with what happened to it, its value before and
 after, and who set it: a registry's default, or the line of `gens.ncl` that overrides it.

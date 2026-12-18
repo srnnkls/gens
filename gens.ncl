@@ -42,8 +42,9 @@ let loqui = import loqui in
     version_next = m%"${version%.*}.$((${version##*.} + 1))"%,
     project = "$PWD/project",
     # gens's core library, fetched from a local repository holding it at tags: v0.2.0, a core from
-    # before cores named the gens they need, importing what gens writes as virtual files; v99.0.0,
-    # one needing a gens to come; and the running gens's own core, also tagged at its next patch.
+    # before cores named the gens they need, importing what gens writes as virtual files, also
+    # tagged v1.0.0 as a fork's release; v99.0.0, one needing a gens to come; and the running
+    # gens's own core, also tagged at its next patch.
     GENS_CORE_GIT = "$PWD/gens-git",
   },
   scrut.fixtures = {
@@ -64,7 +65,7 @@ let loqui = import loqui in
       }
       [ -d "$GENS_CORE_GIT/.git" ] || {
         mkdir -p "$GENS_CORE_GIT" && git -C "$GENS_CORE_GIT" init -q -b main \
-          && core_at old v0.2.0 && core_at 99.0 v99.0.0 && core_at own "v$version" "v$version_next"
+          && core_at old v0.2.0 v1.0.0 && core_at 99.0 v99.0.0 && core_at own "v$version" "v$version_next"
       }
     "%,
   },

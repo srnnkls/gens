@@ -480,14 +480,28 @@ struct Placement {
 fn placement(nickel: &mut Nickel, declaration: &NickelValue, core: &Path) -> Result<Placement> {
     let core = nickel.load_package(core)?;
     let core = nickel.shallow(core)?;
-    let (Some(layouts), Some(place)) = (
+    let (layouts, place) = match (
         nickel::field(&core, LAYOUTS_FIELD),
         nickel::field(&core, "place"),
-    ) else {
-        return Ok(Placement {
-            place: None,
-            owned: BTreeSet::new(),
-        });
+    ) {
+        (Some(layouts), Some(place)) => (layouts, place),
+        (None, None) => {
+            return Ok(Placement {
+                place: None,
+                owned: BTreeSet::new(),
+            });
+        }
+        (None, Some(_)) => {
+            return Err(format!(
+                "gens's core library defines `place` without `{LAYOUTS_FIELD}`, as cores before v0.1.5 do, which this gens does not read"
+            )
+            .into());
+        }
+        (Some(_), None) => {
+            return Err(
+                format!("gens's core library defines `{LAYOUTS_FIELD}` without `place`").into(),
+            );
+        }
     };
     let declaration = nickel.shallow(declaration.clone())?;
     let layouts = match nickel::field(&declaration, LAYOUTS_FIELD) {

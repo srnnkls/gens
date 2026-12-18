@@ -1426,6 +1426,13 @@ $ git clone -q --mirror "$GENS_CORE_GIT" gens-mirror
 $ GENS_CORE_GIT="$PWD/gens-mirror" gens -C fetched sync && cmp fetched/gens.lock later.lock
 ```
 
+`gens update` without names refreshes every pin but leaves the core at its tag, even a tag newer
+than the running gens: only `gens update gens` moves it.
+
+```scrut
+$ gens -C fetched update > /dev/null && cmp fetched/gens.lock later.lock
+```
+
 A core needing a newer gens is refused, and the lock stays as it was. `gens update gens` pins the
 core of the running gens instead.
 
@@ -1472,6 +1479,18 @@ $ gens -C fetched sync --check
 $ gens -C fetched update gens > /dev/null && gens -C fetched sync
 ```
 
+A `gens` registry from another repository is a fork, whose tags are its own releases: only its
+manifest names the gens it needs.
+
+```scrut
+$ mkdir -p fork && echo "{ registries.gens = { git = \"$GENS_CORE_GIT\", tag = \"v1.0.0\", dir = \"core\" } }" > fork/gens.ncl
+```
+
+```scrut
+$ gens -C fork sync && grep -c 'tag = "v1.0.0"' fork/gens.lock
+1
+```
+
 ## A registry's own registries
 
 A registry's manifest, its `gens.ncl`, declares the registries it imports under names of its
@@ -1515,7 +1534,7 @@ $ cat nested/rustfmt.toml
 max_width = 90
 ```
 
-A core from before layouts, without `place`, leaves each output's files as the output writes them.
+A core without `place` and `layouts` leaves each output's files as the output writes them.
 
 ```scrut
 $ mkdir -p bare-core bare && echo '{}' > bare-core/main.ncl
@@ -1532,6 +1551,19 @@ $ cat > bare/gens.ncl <<'NCL'
 ```scrut
 $ gens -C bare sync
 rustfmt.toml#max_width: created 90, extra default
+```
+
+A core from before layouts, placing files by `kinds`, is refused rather than read without its
+placement.
+
+```scrut
+$ echo '{ place = fun kinds facts files => files, kinds = {} }' > bare-core/main.ncl
+```
+
+```scrut
+$ gens -C bare sync 2>&1
+error: gens's core library defines `place` without `layouts`, as cores before v0.1.5 do, which this gens does not read
+[1]
 ```
 
 A registry needing another gens is refused, and so is one declaring gens's core library, `gens`, itself.
