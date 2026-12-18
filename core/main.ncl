@@ -49,8 +49,11 @@
   glob = import glob,
 
   # The oldest gens the project and every registry it uses allow, the newest `gens` among their
-  # manifests, as written: `gens.needs` is "0.2" for a project needing loqui's "0.2" alone.
-  needs = import needs,
+  # manifests, as written: `gens.min_version` is "0.2" for a project needing loqui's "0.2" alone.
+  min_version = import min_version,
+
+  # gens 0.3.0's name for min_version.
+  needs = min_version,
 
   # What packages read about the project, parsed from its files, as `gens.facts.go.module`; a
   # fact the project gives no ground for is absent. A value from a fact is declared `| default`

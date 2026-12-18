@@ -81,7 +81,7 @@ $ core=$(jq -r '.packages.top_level.gens' answer.json) && jq -r --arg core "$cor
 files
 glob
 host
-needs
+min_version
 ```
 
 ```scrut
@@ -126,7 +126,7 @@ files
 gens
 glob
 host
-needs
+min_version
 not fetched yet
 ```
 
@@ -149,7 +149,7 @@ gens
 glob
 host
 loqui
-needs
+min_version
 true
 ```
 
