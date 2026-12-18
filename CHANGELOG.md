@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0](https://github.com/srnnkls/gens/compare/v0.2.3...v0.3.0) - 2026-12-18
+
+### Features
+
+- [**breaking**] Build gens's core library into gens, and name the oldest gens a project allows ([#35](https://github.com/srnnkls/gens/pull/35))
+- [**breaking**] Keep a seeded file on its seed until the project edits it ([#31](https://github.com/srnnkls/gens/pull/31))
+
+
 ## [0.2.3](https://github.com/srnnkls/gens/compare/v0.2.2...v0.2.3) - 2026-12-17
 
 ### Bug Fixes
