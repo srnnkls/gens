@@ -16,7 +16,10 @@ let loqui = import loqui in
   },
 }
 & loqui.ci
-& { github-actions.runners.macos = 'Runner { label = "mini" } }
+& {
+  github-actions.workflow.jobs.gate.strategy.matrix.os = ["ubuntu-latest", "mini"],
+  jactionlint.self-hosted-runner.labels = ["mini"],
+}
 & loqui.rust
 & {
   cargo.package.repository = "https://github.com/srnnkls/gens",
