@@ -3,6 +3,7 @@
 # saying where it comes from. A registry defines its own facts the same way, over `gens.files`.
 let files = import files in
 let glob = import glob in
+let paths = import paths in
 {
   # `go.mod`'s module path.
   go.module =
@@ -19,5 +20,5 @@ let glob = import glob in
   cargo =
     (import "facts/cargo.ncl")
       glob."**/Cargo.toml"
-      (glob."**/src/main.rs" & glob."**/src/bin/*.rs" & glob."**/src/bin/*/main.rs"),
+      (paths."**/src/main.rs" & paths."**/src/bin/*.rs" & paths."**/src/bin/*/main.rs"),
 }

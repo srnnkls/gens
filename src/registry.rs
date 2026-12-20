@@ -91,7 +91,13 @@ pub(crate) fn declaration(
     if let Some(core) = dirs.remove(CORE) {
         dirs.insert("core".to_owned(), core);
     }
-    for name in [files::FILES, files::GLOB, host::HOST, graph::MIN_VERSION] {
+    for name in [
+        files::FILES,
+        files::GLOB,
+        files::PATHS,
+        host::HOST,
+        graph::MIN_VERSION,
+    ] {
         dirs.insert(name.to_owned(), generated.join(name));
     }
     let places = Places {
@@ -139,7 +145,8 @@ pub(crate) struct Imports {
     pub(crate) read: BTreeSet<String>,
 }
 
-/// A package gens writes for the project: `files`, `glob` or `host`, imported by the core.
+/// A package gens writes for the project: `files`, `glob`, `paths` or `host`, imported by the
+/// core.
 pub(crate) struct Generated {
     pub(crate) name: &'static str,
     pub(crate) dir: PathBuf,

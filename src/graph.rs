@@ -23,7 +23,7 @@ use crate::sources::{self, MANIFEST, Registry, Revision};
 /// The name every registry imports gens's core library by.
 pub(crate) const CORE: &str = "gens";
 /// The packages gens writes for each project, which the core imports by these names.
-pub(crate) const GENERATED: [&str; 4] = ["files", "glob", "host", MIN_VERSION];
+pub(crate) const GENERATED: [&str; 5] = ["files", "glob", "paths", "host", MIN_VERSION];
 /// The package serving `gens.min_version`.
 pub(crate) const MIN_VERSION: &str = "min_version";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
