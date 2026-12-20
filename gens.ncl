@@ -16,6 +16,7 @@ let loqui = import loqui in
   },
 }
 & loqui.ci
+& { github-actions.runners.macos = 'Runner { label = "mini" } }
 & loqui.rust
 & {
   cargo.package.repository = "https://github.com/srnnkls/gens",
