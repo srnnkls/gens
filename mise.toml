@@ -12,7 +12,7 @@ rust = { components = ["clippy", "rustfmt"], version = "1.100.1" }
 
 [tasks."test:scrut"]
 description = "Run the scrut end-to-end suites against a fresh build"
-run = ["cargo build", "PATH=\"$PWD/target/debug:$PATH\" scrut test tests/scrut"]
+run = ["cargo build", "PATH=\"${CARGO_TARGET_DIR:-$PWD/target}/debug:$PATH\" scrut test tests/scrut"]
 
 [tasks.test]
 depends = ["test:*"]
