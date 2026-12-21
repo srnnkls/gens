@@ -33,3 +33,4 @@ jobs:
     env:
       MISE_LOCKED: "1"
       MISE_LOCKED_SCOPES: project
+      CARGO_INCREMENTAL: "0"
