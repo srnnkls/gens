@@ -2,6 +2,7 @@
 //! as values rather than source text, and field metadata stays readable.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use codespan_reporting::diagnostic::Diagnostic;
@@ -290,19 +291,50 @@ impl Nickel {
         value.closurize(&mut self.context.cache, Environment::new())
     }
 
+    pub(crate) fn text(&self, file: FileId) -> &str {
+        self.context.import_resolver.sources.files().source(file)
+    }
+
+    /// Whether a file Nickel loaded imports the one at `path`, in any format.
+    pub(crate) fn imports(&self, path: &Path) -> bool {
+        let hub = &self.context.import_resolver;
+        let same = |name: &Path| {
+            name == path
+                || fs::canonicalize(name)
+                    .is_ok_and(|name| fs::canonicalize(path).is_ok_and(|path| name == path))
+        };
+        hub.import_data
+            .rev_imports
+            .keys()
+            .any(|&imported| same(Path::new(hub.sources.files().name(imported))))
+    }
+
     /// An error gens raises about a value Nickel read, at where the value is written.
     pub(crate) fn refusal(&self, message: String, at: RawSpan) -> Box<dyn std::error::Error> {
-        let label = codespan_reporting::diagnostic::Label::primary(
-            at.src_id,
-            at.start.to_usize()..at.end.to_usize(),
-        );
-        Box::new(Reported {
-            diagnostics: vec![
+        self.refusals(message.clone(), [(message, at)])
+    }
+
+    /// One error about several values, `text` as a whole, with a message at each.
+    pub(crate) fn refusals(
+        &self,
+        text: String,
+        refused: impl IntoIterator<Item = (String, RawSpan)>,
+    ) -> Box<dyn std::error::Error> {
+        let diagnostics = refused
+            .into_iter()
+            .map(|(message, at)| {
+                let label = codespan_reporting::diagnostic::Label::primary(
+                    at.src_id,
+                    at.start.to_usize()..at.end.to_usize(),
+                );
                 Diagnostic::error()
-                    .with_message(message.clone())
-                    .with_labels(vec![label]),
-            ],
-            text: message,
+                    .with_message(message)
+                    .with_labels(vec![label])
+            })
+            .collect();
+        Box::new(Reported {
+            diagnostics,
+            text,
             files: self.context.import_resolver.sources.files().clone(),
             static_: false,
             declaration: false,

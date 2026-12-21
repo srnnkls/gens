@@ -25,12 +25,14 @@ use crate::init::{self, Entry, Term};
 use crate::nickel::{self, Line, Nickel, Sources};
 use crate::sources::{self, Registry};
 use crate::unit::{Container, Origin, ProjectFile, Provenance, Source, UnitPath};
+use crate::unread;
 
 pub(crate) const DECLARATION: &str = "gens.ncl";
 /// The field of a package that names the values it writes into which files.
-const OUTPUTS: &str = "outputs";
+pub(crate) const OUTPUTS: &str = "outputs";
+pub(crate) const REQUIRES: &str = "requires";
 /// The field of `gens.ncl` that sets the layouts' options.
-const LAYOUTS_FIELD: &str = "layouts";
+pub(crate) const LAYOUTS_FIELD: &str = "layouts";
 /// The marker of a value `gens init` fills from its default.
 const INIT: &str = "Init";
 
@@ -44,7 +46,13 @@ pub(crate) fn declaration(
     pins: &Pins,
     drafts: &Drafts,
 ) -> Result<Declaration> {
-    let (mut nickel, graph, declaration) = load(root, overrides, pins, Access::Denied, drafts)?;
+    let Loaded {
+        mut nickel,
+        graph,
+        declaration,
+        read,
+    } = load(root, overrides, pins, Access::Denied, drafts)?;
+    unread::refuse(&mut nickel, root, &declaration, &read)?;
     let (absent, unset): (Vec<Unset>, Vec<Unset>) = unset(&mut nickel, declaration.clone())?
         .into_iter()
         .partition(Unset::may_stay_absent);
@@ -220,16 +228,27 @@ pub(crate) fn project_dir(root: &Path) -> Result<PathBuf> {
     Ok(crate::fetch::cache()?.join("projects").join(&digest[..16]))
 }
 
-/// The project's `gens.ncl`, unevaluated, with the registries it uses.
+struct Loaded {
+    nickel: Nickel,
+    graph: graph::Graph,
+    declaration: NickelValue,
+    read: BTreeSet<String>,
+}
+
+/// The project's `gens.ncl`, unevaluated, with the registries it uses and the project's files
+/// their packages read.
 fn load(
     root: &Path,
     overrides: &BTreeMap<String, PathBuf>,
     pins: &Pins,
     access: Access,
     drafts: &Drafts,
-) -> Result<(Nickel, graph::Graph, NickelValue)> {
+) -> Result<Loaded> {
     let Imports {
-        mut nickel, graph, ..
+        mut nickel,
+        graph,
+        read,
+        ..
     } = imports(root, overrides, pins, access, drafts)?;
     for (key, dir) in &graph.dirs {
         if graph.declared.contains(key) {
@@ -239,7 +258,12 @@ fn load(
     let declaration = nickel
         .load(&root.join(DECLARATION))
         .map_err(nickel::of_declaration)?;
-    Ok((nickel, graph, declaration))
+    Ok(Loaded {
+        nickel,
+        graph,
+        declaration,
+        read,
+    })
 }
 
 /// A value a package leaves to the project that `gens.ncl` does not set: its path, its `doc`, and,
@@ -329,7 +353,11 @@ pub(crate) struct Captures {
 /// What `gens init` fills: each value marked `gens.Init` that `gens.ncl` leaves out, evaluated
 /// with the host.
 pub(crate) fn captured(root: &Path) -> Result<Captures> {
-    let (mut nickel, _, declaration) = load(
+    let Loaded {
+        mut nickel,
+        declaration,
+        ..
+    } = load(
         root,
         &BTreeMap::new(),
         &Pins::Keep,
@@ -533,7 +561,7 @@ fn packages(
     let names: BTreeSet<String> = fields.iter().map(|(name, _)| name.clone()).collect();
     for (name, package) in fields {
         let package = nickel.shallow(package)?;
-        let requires = match nickel::field(&package, "requires") {
+        let requires = match nickel::field(&package, REQUIRES) {
             Some(requires) => nickel.shallow(requires)?,
             None => nickel.record([]),
         };

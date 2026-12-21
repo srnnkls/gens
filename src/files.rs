@@ -11,7 +11,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use glob::{MatchOptions, Pattern};
-use ignore::{DirEntry, WalkBuilder};
+use ignore::{DirEntry, Walk, WalkBuilder};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::{Ast, Node, StringChunk};
 use nickel_lang_core::traverse::{TraverseAlloc, TraverseControl};
@@ -132,15 +132,7 @@ fn globbed(
             .map(|(pattern, _)| pattern.clone())
             .collect()
     };
-    let top = root.to_owned();
-    let walk = WalkBuilder::new(root)
-        .hidden(false)
-        .require_git(false)
-        .filter_entry(move |entry| {
-            !UNWALKED.iter().any(|name| entry.file_name() == *name) && !nested(&top, entry)
-        })
-        .build();
-    for entry in walk {
+    for entry in walk(root) {
         let entry = entry?;
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
@@ -168,6 +160,32 @@ fn globbed(
         }
     }
     Ok((texts, listed))
+}
+
+fn walk(root: &Path) -> Walk {
+    let top = root.to_owned();
+    WalkBuilder::new(root)
+        .hidden(false)
+        .require_git(false)
+        .filter_entry(move |entry| {
+            !UNWALKED.iter().any(|name| entry.file_name() == *name) && !nested(&top, entry)
+        })
+        .build()
+}
+
+/// Whether a string in one of the project's Nickel files ends in `name`, as an import of a file
+/// so named does.
+pub(crate) fn nickel_names(root: &Path, name: &str) -> Result<bool> {
+    let quoted = format!("{name}\"");
+    for entry in walk(root) {
+        let entry = entry?;
+        let nickel = entry.file_type().is_some_and(|kind| kind.is_file())
+            && entry.path().extension().is_some_and(|kind| kind == "ncl");
+        if nickel && text(entry.path())?.is_some_and(|text| text.contains(&quoted)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether `entry` is a repository below `root` other than a submodule.

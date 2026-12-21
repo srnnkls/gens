@@ -935,6 +935,26 @@ mod tests {
     }
 
     #[test]
+    fn a_setting_nothing_reads_lands_at_its_path() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let text = "{ rust.lints.todo = \"warn\", go.x = 1 }";
+        let main = dir.path().join("gens.ncl");
+        fs::write(&main, text)?;
+        let mut nickel = Nickel::new([]);
+        let project = nickel.load(&main)?;
+        let refused =
+            crate::unread::refuse(&mut nickel, dir.path(), &project, &BTreeSet::default());
+        let Err(error) = refused else {
+            return Err("a setting nothing reads passed".into());
+        };
+        let placed = errors(dir.path(), Encoding::Utf16).failure(error.as_ref());
+        let ranges: Vec<_> = placed[&main].iter().map(|at| at.range).collect();
+        let at = |start, end| lsp_types::Range::new(Position::new(0, start), Position::new(0, end));
+        assert_eq!(ranges, [at(2, 17), at(28, 32)]);
+        Ok(())
+    }
+
+    #[test]
     fn an_error_in_a_closed_file_also_lands_atop_gens_ncl() -> TestResult {
         let dir = tempfile::tempdir()?;
         let files = [

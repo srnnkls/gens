@@ -176,6 +176,21 @@ puts it back under management.
 
 Two packages writing the same value is an error, and the sync names both.
 
+A setting nothing reads is an error too, as one at a path a package has since renamed. The sync
+names each with its line, and the path it likely means where one package holds it:
+
+```console
+$ gens sync
+error: gens.ncl sets values nothing reads:
+  rust.lints.clippy.todo, set in gens.ncl:4: no package declares rust; did you mean cargo.lints.clippy.todo?
+```
+
+gens decides this by a setting's top-level field, since the records below one are open to names of
+the project's own: a typo in `cargo.lnts` passes. A top-level field counts as read where a package
+declares it, where `gens.ncl` names it in an expression or another Nickel file imports `gens.ncl`,
+and where it is a package of the project's own, with `outputs`. Mark a field kept for another tool
+`| not_exported`.
+
 ## Writing packages
 
 A registry is a directory whose `gens.ncl` names it, the gens it needs, and the directory of
@@ -271,8 +286,9 @@ the project or of a registry, hover traces what gens writes from the value there
 default the project overrides there. Errors evaluating
 the project show as you type, with the open Nickel files read as the editor holds them: in each
 file they point at, and atop `gens.ncl` when none of those is `gens.ncl` or open. A layout refusal
-shows at the value refused. The parse and type errors of `gens.ncl` and of open files are nls's to
-report; gens's diagnostics carry the source `gens`, nls's the source `nickel`.
+shows at the value refused, and a setting nothing reads at its path. The parse and type errors of
+`gens.ncl` and of open files are nls's to report; gens's diagnostics carry the source `gens`, nls's
+the source `nickel`.
 
 Hover in a written file reads `.gens/state.ncl` as the last sync left it. Everything else
 evaluates the project as `gens sync --check` does, from the store alone: every git registry needs
