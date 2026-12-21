@@ -1,4 +1,4 @@
-//! Prototype: a project's `gens.ncl` merges packages from registries and customizes them; each
+//! A project's `gens.ncl` merges packages from registries and customizes them; each
 //! package reads project files and declares values for them; meros writes those values into
 //! the files the user also edits, and each owned value keeps the package output it came from.
 
