@@ -663,7 +663,7 @@ pub(crate) fn trace(
             bytes.as_deref(),
             held,
         )?;
-        let plan = meros::plan(&meros::read_bytes(vec![(target, bytes)])?, Force::Off)?;
+        let plan = meros::plan(&meros::read_bytes(vec![(target, bytes)])?, &Force::Off)?;
         let refused = match basis {
             Basis::Evaluated(declaration) => sync::refused(root, declaration, &state)?
                 .into_iter()

@@ -2633,8 +2633,8 @@ checksum = "5449c8c750f1a07ea702bbd212bd999fceece9b3d1508b17023b3e174583124b"
 
 [[package]]
 name = "meros"
-version = "0.5.1"
-source = "git+https://github.com/srnnkls/meros?tag=v0.5.1#100b19d7f6a7280c40e1c2d98b78d00595fbc2ef"
+version = "0.6.0"
+source = "git+https://github.com/srnnkls/meros?tag=v0.6.0#9f558c8cfe29025a5e132090b4f684f977c46098"
 dependencies = [
  "indexmap",
  "jsonc-parser",
@@ -2921,9 +2921,9 @@ dependencies = [
 
 [[package]]
 name = "phora"
-version = "0.6.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9daca6ff330b426605372e7fb780dd6def98345bfbe55c22b71381bd0a752410"
+checksum = "4741d2038b74bb497c4d73db69422d1a0eb7ac578c2761207ebb0d324faffb78"
 dependencies = [
  "blake3",
  "chrono",
@@ -2940,6 +2940,7 @@ dependencies = [
  "rayon",
  "reflink-copy",
  "rustix",
+ "same-file",
  "serde",
  "serde_json",
  "sha2 0.10.9",
