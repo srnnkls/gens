@@ -28,8 +28,8 @@ let loqui = import loqui in
 & loqui.rust
 & {
   layouts."Cargo.toml".lints = 'package,
-  rust.lints.clippy.todo = "warn",
-  rust.lints.clippy.print_stdout = "deny",
+  cargo.lints.clippy.todo = "warn",
+  cargo.lints.clippy.print_stdout = "deny",
 }
 ```
 
