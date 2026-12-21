@@ -26,7 +26,7 @@ exceptions — the case where copied config drifts and regenerated config eats l
 
 ## Installation
 
-gens builds from source with Rust 1.96 or newer:
+gens builds from source with Rust 1.100 or newer:
 
 ```sh
 cargo install --locked --git https://github.com/srnnkls/gens
@@ -42,7 +42,7 @@ imports each by name:
 let loqui = import loqui in
 { registries.loqui.git = "https://github.com/srnnkls/loqui" }
 & loqui.rust
-& { rust.lints.clippy.todo = "warn" }
+& { cargo.lints.clippy.todo = "warn", license = { spdx = "MIT", private = false } }
 ```
 
 `registries` is read before anything is imported, so it holds literal data: `git` with one of
@@ -71,10 +71,10 @@ Sync:
 
 ```console
 $ gens sync
-Cargo.toml#lints.clippy.allow_attributes: created ← rust.lints.clippy.allow_attributes @ loqui 2d4fa52
-Cargo.toml#lints.clippy.dbg_macro: created ← rust.lints.clippy.dbg_macro @ loqui 2d4fa52
+Cargo.toml#lints.clippy.allow_attributes: created "deny", loqui default
+Cargo.toml#lints.clippy.dbg_macro: created "warn", loqui default
 …
-Cargo.toml#lints.clippy.todo: created ← rust.lints.clippy.todo @ loqui 2d4fa52, set in gens.ncl
+Cargo.toml#lints.clippy.todo: created "warn", set in gens.ncl:4
 …
 ```
 
@@ -164,8 +164,8 @@ rustfmt.toml#max_width = 120
 A package keeps its data under its own name and declares every value a default, so `gens.ncl`
 customizes it at the same path with plain fields:
 
-- a plain field replaces a value: `rust.lints.clippy.todo = "warn"`;
-- or adds one: `rust.lints.clippy.print_stdout = "deny"`;
+- a plain field replaces a value: `cargo.lints.clippy.todo = "warn"`;
+- or adds one: `cargo.lints.clippy.print_stdout = "deny"`;
 - two packages that declare one value differently fail, naming both lines;
 - a layout's options switch where values land: `layouts."Cargo.toml".lints = 'package` puts the
   lint table in every member's `[lints]` instead of `[workspace.lints]`.
@@ -207,11 +207,11 @@ use its own packages: it imports itself by its own name, `let loqui = import loq
 
 Each package's `main.ncl` declares its data and its `outputs`: per file, what goes into it, written
 as for a single crate with default file names, mostly references to the data
-(`"Cargo.toml" = { lints = rust.lints }`). gens reads those references as written, so lineage
-names `rust.lints.clippy.todo`, not just the file. Plain data stays in its own format — the rust
+(`"Cargo.toml" = { lints = cargo.lints }`). gens reads those references as written, so lineage
+names `cargo.lints.clippy.todo`, not just the file. Plain data stays in its own format — the rust
 package imports `lints.toml`, `rustfmt.toml` and `deny.toml` as they are. Every value is a
 default the project can override, so a package declares its data through `gens.defaults`,
-`rust = gens.defaults { lints = import "lints.toml", … } & { outputs = { … } }`, and a marked
+`cargo = gens.defaults { lints = import "lints.toml", … } & { outputs = { … } }`, and a marked
 value beside it with `| default`; gens refuses a value at any other priority. A value the project
 must set is declared by its contract alone beside `gens.defaults`, `module | String`; the project
 sets it with a plain field, and a project leaving it out fails the sync. A value the project's
