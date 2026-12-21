@@ -157,7 +157,7 @@ pub(crate) fn sync(
         .iter()
         .map(|target| (target.file.clone(), (target.format, target.schema.clone())))
         .collect();
-    let plan = meros::plan(&meros::read(targets)?, Force::Off)?;
+    let plan = meros::plan(&meros::read(targets)?, &Force::Off)?;
     let unchanged: BTreeSet<(PathBuf, meros::UnitKey)> = plan
         .targets()
         .flat_map(|target| {
@@ -239,7 +239,7 @@ fn take(
     existing: &Existing,
 ) -> Result<()> {
     let snapshot = meros::read(targets.to_vec())?;
-    let deleted: BTreeSet<(PathBuf, meros::UnitKey)> = meros::plan(&snapshot, Force::Off)?
+    let deleted: BTreeSet<(PathBuf, meros::UnitKey)> = meros::plan(&snapshot, &Force::Off)?
         .targets()
         .flat_map(|target| {
             target
