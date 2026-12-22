@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0](https://github.com/srnnkls/gens/compare/v0.3.4...v0.4.0) - 2026-12-22
+
+### Features
+
+- [**breaking**] Refuse settings of gens.ncl that nothing reads ([#50](https://github.com/srnnkls/gens/pull/50))
+
+### Documentation
+
+- Drop the design studies and correct the README examples ([#49](https://github.com/srnnkls/gens/pull/49))
+
+### Miscellaneous Tasks
+
+- Build without incremental artifacts ([#51](https://github.com/srnnkls/gens/pull/51))
+- Restore the mise and rust caches only on GitHub-hosted runners ([#48](https://github.com/srnnkls/gens/pull/48))
+- Find the built binary under CARGO_TARGET_DIR ([#46](https://github.com/srnnkls/gens/pull/46))
+
+
 ## [0.3.4](https://github.com/srnnkls/gens/compare/v0.3.3...v0.3.4) - 2026-12-21
 
 ### Miscellaneous Tasks
