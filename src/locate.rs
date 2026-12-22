@@ -13,12 +13,14 @@ pub(crate) struct Key {
     pub(crate) span: Range<usize>,
 }
 
-/// A key, or a scalar element of a list by its value, written as a meros selector literal:
-/// a JSON string, an integer or a boolean.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Step {
     Key(String),
+    /// A scalar element of a list by its value, written as a meros selector literal: a JSON
+    /// string, an integer or a boolean.
     Element(String),
+    /// Any other element of a list, by its place in it; only one with a TOML header has a span.
+    Item(usize),
 }
 
 impl Key {
@@ -28,11 +30,17 @@ impl Key {
             span,
         }
     }
+
+    fn item(index: usize, start: usize) -> Self {
+        Self {
+            step: Step::Item(index),
+            span: start..start,
+        }
+    }
 }
 
-/// The steps leading to the innermost entry holding the byte `offset`, outermost first; keys
-/// inside a list's records follow the list's own. Empty when the text does not parse or no
-/// entry holds the offset.
+/// The steps leading to the innermost entry holding the byte `offset`, outermost first. Empty
+/// when the text does not parse or no entry holds the offset.
 pub(crate) fn keys_at(format: Format, text: &str, offset: usize) -> Vec<Key> {
     let mut found = Found {
         offset,
@@ -109,11 +117,15 @@ fn toml_item(key: &toml_edit::Key, item: &toml_edit::Item, keys: &mut Vec<Key>, 
             toml_table(table, keys, found);
         }
         toml_edit::Item::ArrayOfTables(tables) => {
-            for table in tables {
-                if let Some(header) = table.span() {
-                    found.entry(keys, header);
-                }
+            for (index, table) in tables.iter().enumerate() {
+                let header = table.span().unwrap_or_default();
+                keys.push(Key {
+                    step: Step::Item(index),
+                    span: header.clone(),
+                });
+                found.entry(keys, header);
                 toml_table(table, keys, found);
+                keys.pop();
             }
         }
         toml_edit::Item::None => {}
@@ -132,16 +144,21 @@ fn toml_value(value: &toml_edit::Value, keys: &mut Vec<Key>, found: &mut Found) 
             }
         }
         toml_edit::Value::Array(array) => {
-            for element in array {
+            for (index, element) in array.iter().enumerate() {
                 let literal = match element {
                     toml_edit::Value::String(text) => Some(string_literal(text.value())),
                     toml_edit::Value::Integer(number) => Some(number.value().to_string()),
                     toml_edit::Value::Boolean(flag) => Some(flag.value().to_string()),
                     _ => None,
                 };
-                match element.span() {
-                    Some(span) if literal.is_some() => found.element(keys, literal, span),
-                    _ => toml_value(element, keys, found),
+                let span = element.span().unwrap_or_default();
+                if literal.is_some() {
+                    found.element(keys, literal, span);
+                } else {
+                    keys.push(Key::item(index, span.start));
+                    found.entry(keys, span);
+                    toml_value(element, keys, found);
+                    keys.pop();
                 }
             }
         }
@@ -172,7 +189,7 @@ fn json_value(value: &jsonc_parser::ast::Value<'_>, keys: &mut Vec<Key>, found: 
             }
         }
         jsonc_parser::ast::Value::Array(array) => {
-            for element in &array.elements {
+            for (index, element) in array.elements.iter().enumerate() {
                 let literal = match element {
                     jsonc_parser::ast::Value::StringLit(text) => Some(string_literal(&text.value)),
                     jsonc_parser::ast::Value::NumberLit(number) => number
@@ -183,11 +200,15 @@ fn json_value(value: &jsonc_parser::ast::Value<'_>, keys: &mut Vec<Key>, found: 
                     jsonc_parser::ast::Value::BooleanLit(flag) => Some(flag.value.to_string()),
                     _ => None,
                 };
+                let span = element.range();
+                let span = span.start..span.end;
                 if literal.is_some() {
-                    let span = element.range();
-                    found.element(keys, literal, span.start..span.end);
+                    found.element(keys, literal, span);
                 } else {
+                    keys.push(Key::item(index, span.start));
+                    found.entry(keys, span);
                     json_value(element, keys, found);
+                    keys.pop();
                 }
             }
         }
@@ -196,10 +217,10 @@ fn json_value(value: &jsonc_parser::ast::Value<'_>, keys: &mut Vec<Key>, found: 
 }
 
 /// A YAML collection being read: a mapping, with the key whose value is being read, or a
-/// sequence.
+/// sequence, with the place of the element being read.
 enum Collection {
     Mapping(Option<Key>),
-    Sequence,
+    Sequence(usize),
 }
 
 fn yaml(text: &str, found: &mut Found) {
@@ -227,33 +248,43 @@ fn yaml(text: &str, found: &mut Found) {
                         yaml_entry(&mut keys, key, end, found);
                     }
                 }
-                Some(Collection::Sequence) => {
+                Some(Collection::Sequence(index)) => {
                     found.element(&mut keys, Some(yaml_literal(&value, style)), start..end);
+                    *index += 1;
                 }
                 None => {}
             },
-            Event::Alias(_) => {
-                if let Some(Collection::Mapping(slot @ Some(_))) = open.last_mut()
-                    && let Some(key) = slot.take()
-                {
-                    yaml_entry(&mut keys, key, end, found);
+            Event::Alias(_) => match open.last_mut() {
+                Some(Collection::Mapping(slot)) => {
+                    if let Some(key) = slot.take() {
+                        yaml_entry(&mut keys, key, end, found);
+                    }
                 }
-            }
+                Some(Collection::Sequence(index)) => *index += 1,
+                None => {}
+            },
             Event::MappingStart(..) | Event::SequenceStart(..) => {
-                if let Some(Collection::Mapping(Some(key))) = open.last() {
-                    keys.push(key.clone());
+                match open.last() {
+                    Some(Collection::Mapping(Some(key))) => keys.push(key.clone()),
+                    Some(Collection::Sequence(index)) => keys.push(Key::item(*index, start)),
+                    _ => {}
                 }
                 open.push(match event {
                     Event::MappingStart(..) => Collection::Mapping(None),
-                    _ => Collection::Sequence,
+                    _ => Collection::Sequence(0),
                 });
             }
             Event::MappingEnd | Event::SequenceEnd => {
                 open.pop();
-                if let Some(Collection::Mapping(slot @ Some(_))) = open.last_mut()
-                    && let Some(key) = slot.take()
-                {
-                    keys.pop();
+                let held = match open.last_mut() {
+                    Some(Collection::Mapping(slot)) => slot.take().is_some(),
+                    Some(Collection::Sequence(index)) => {
+                        *index += 1;
+                        true
+                    }
+                    None => false,
+                };
+                if held && let Some(key) = keys.pop() {
                     yaml_entry(&mut keys, key, end, found);
                 }
             }
@@ -287,7 +318,7 @@ mod tests {
     use super::*;
 
     /// The steps at the position of `marker`'s first character in `text`, an element written
-    /// in brackets.
+    /// in brackets, any other by its place after `#`.
     fn names(format: Format, text: &str, marker: &str) -> Vec<String> {
         let offset = text.find(marker).unwrap_or(usize::MAX);
         keys_at(format, text, offset)
@@ -295,6 +326,7 @@ mod tests {
             .map(|key| match key.step {
                 Step::Key(name) => name,
                 Step::Element(literal) => format!("[{literal}]"),
+                Step::Item(index) => format!("#{index}"),
             })
             .collect()
     }
@@ -356,8 +388,32 @@ mod tests {
     fn json_properties_nest_through_lists() {
         let text =
             "{\n  // pinned\n  \"tasks\": [{ \"run\": \"cargo test\" }],\n  \"name\": \"demo\"\n}";
-        assert_eq!(names(Format::Json, text, "cargo"), ["tasks", "run"]);
+        assert_eq!(names(Format::Json, text, "cargo"), ["tasks", "#0", "run"]);
         assert_eq!(names(Format::Json, text, "\"demo\""), ["name"]);
+    }
+
+    #[test]
+    fn tables_in_a_list_are_steps_by_place() {
+        let toml = "[[deny]]\ncrate = \"a\"\n\n[[deny]]\ncrate = \"b\"\n[deny.why]\nid = 1\n";
+        assert_eq!(names(Format::Toml, toml, "[[deny"), ["deny", "#0"]);
+        assert_eq!(names(Format::Toml, toml, "\"b\""), ["deny", "#1", "crate"]);
+        assert_eq!(names(Format::Toml, toml, "id"), ["deny", "#1", "why", "id"]);
+        let inline = "deny = [\"x\", { crate = \"a\" }, [1, { b = 2 }]]\n";
+        assert_eq!(names(Format::Toml, inline, "{ crate"), ["deny", "#1"]);
+        assert_eq!(
+            names(Format::Toml, inline, "b ="),
+            ["deny", "#2", "#1", "b"]
+        );
+        let json = "{ \"deny\": [\"x\", { \"crate\": \"a\" }] }";
+        assert_eq!(names(Format::Json, json, "{ \"crate"), ["deny", "#1"]);
+        assert_eq!(names(Format::Json, json, "\"a\""), ["deny", "#1", "crate"]);
+        let yaml = "deny:\n  - &held x\n  - *held\n  - crate: a\n    why: [b]\n  - crate: c\n";
+        assert_eq!(names(Format::Yaml, yaml, "a\n"), ["deny", "#2", "crate"]);
+        assert_eq!(
+            names(Format::Yaml, yaml, "b]"),
+            ["deny", "#2", "why", "[\"b\"]"]
+        );
+        assert_eq!(names(Format::Yaml, yaml, "c\n"), ["deny", "#3", "crate"]);
     }
 
     #[test]
@@ -369,7 +425,7 @@ mod tests {
         );
         assert_eq!(
             names(Format::Yaml, text, "actions/"),
-            ["jobs", "gate", "steps", "uses"]
+            ["jobs", "gate", "steps", "#0", "uses"]
         );
         assert_eq!(names(Format::Yaml, text, "ci\n"), ["name"]);
         assert_eq!(names(Format::Yaml, text, "gate"), ["jobs", "gate"]);
