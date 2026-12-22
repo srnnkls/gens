@@ -58,8 +58,15 @@ holds where packages declare others conflict; `--keep` and `--replace` resolve t
 `--keep` lists the project's deviations from the registry in `gens.ncl`. `--set go.module=example.com/demo` writes a value
 into `gens.ncl`, as for one a package leaves to the project, `--set go.module=@env:MODULE` takes
 it from the environment, and `--set "license.terms:='Mit { holder = \"Ines Bakker\", year =
-\"2024\" }"` writes a Nickel term; a sync leaving such a value out lists each with its `doc`. Every
-command works on the nearest directory holding `gens.ncl`, from the current one up to the
+\"2024\" }"` writes a Nickel term; a sync leaving such a value out lists each with its `doc`.
+
+In a terminal, `gens init` asks for each of these values `gens.ncl` leaves out. The question is the
+value's `doc`, an enum contract is a list to pick from, and a default, as git's user name for a
+license's holder, is the answer to accept or edit. An answer the contract refuses is asked for
+again, and Ctrl-C leaves `gens.ncl` as it was. `--yes` asks nothing, as outside a terminal: values
+with a default from the host take it, and the rest must be set.
+
+Every command works on the nearest directory holding `gens.ncl`, from the current one up to the
 repository's root, or on `-C DIR`.
 
 ```console
@@ -243,8 +250,8 @@ as a license's holder and year, is marked `gens.Init` and defaults to an express
 default = gens.host.git.user`. `gens init` writes what it evaluates to into `gens.ncl` as
 Nickel, an enum variant with its tag and data, as `--set` would; a sync never reads the host,
 and fails on a marked value `gens.ncl` leaves out. A value the host cannot fill, as a repository
-without a remote, fails `gens init`, saying how to set it; one also marked `| optional` stays
-absent instead: init warns, and every output and sync leaves it out.
+without a remote, fails a `gens init` that asks nothing, saying how to set it; one also marked
+`| optional` stays absent instead: init warns, and every output and sync leaves it out.
 `gens init --refresh license.year` fills one again; a seeded file the project edited keeps its
 text.
 

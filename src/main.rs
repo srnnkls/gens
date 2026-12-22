@@ -2,6 +2,7 @@
 //! package reads project files and declares values for them; meros writes those values into
 //! the files the user also edits, and each owned value keeps the package output it came from.
 
+mod ask;
 mod cli;
 mod corelib;
 mod data;
@@ -29,11 +30,13 @@ mod unread;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
+use std::io::IsTerminal as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
 
+use crate::ask::Prompts;
 use crate::cli::{Cli, Command, InitArgs, Settle, SyncArgs};
 use crate::init::Declared;
 use crate::sync::{Action, Existing, Verdict};
@@ -161,10 +164,18 @@ pub(crate) fn root_of(start: &std::path::Path) -> Option<PathBuf> {
 
 /// Whether standard output takes color: a terminal, not `TERM=dumb`, and no `NO_COLOR`.
 fn colored() -> bool {
-    use std::io::IsTerminal as _;
     std::io::stdout().is_terminal()
         && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
-        && std::env::var_os("TERM").is_none_or(|term| term != "dumb")
+        && !dumb()
+}
+
+/// Whether someone can be asked: standard input and error are a terminal, not `TERM=dumb`.
+fn asking() -> bool {
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal() && !dumb()
+}
+
+fn dumb() -> bool {
+    std::env::var_os("TERM").is_some_and(|term| term == "dumb")
 }
 
 /// What a sync does with the values gens did not write: `--keep` adopts those that agree before
@@ -223,15 +234,15 @@ fn sync_keeping(
     Ok((again, kept))
 }
 
-/// Fills the values marked `gens.Init` that `gens.ncl` leaves out, writing them with the values
-/// `--set` gives into one record after `base`.
+/// Fills the values `gens.ncl` leaves out, in one record after `base` with the ones `--set` gives.
 fn capture(
     root: &std::path::Path,
     declaration: &std::path::Path,
     base: &str,
     mut sets: Vec<(String, init::Term)>,
+    prompts: Option<&mut dyn Prompts>,
 ) -> Result<Vec<init::Captured>> {
-    let captured = init::capture(root)?;
+    let captured = init::capture(root, prompts)?;
     if !captured.is_empty() {
         sets.extend(
             captured
@@ -252,6 +263,15 @@ fn held(file: &std::path::Path) -> Result<Option<String>> {
     }
 }
 
+/// Puts a file back as `held` read it.
+fn restore(file: &std::path::Path, held: Option<String>) -> std::io::Result<()> {
+    match held {
+        Some(text) => fs::write(file, text),
+        None if file.exists() => fs::remove_file(file),
+        None => Ok(()),
+    }
+}
+
 fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
     let InitArgs {
         entries,
@@ -264,6 +284,7 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
         settle,
         sets,
         refresh,
+        yes,
     } = arguments;
     let declared = (git.is_some() || path.is_some()).then_some(Declared {
         git,
@@ -309,7 +330,11 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
     if let Some(text) = &text {
         fs::write(&declaration, text)?;
     }
-    let synced = capture(&root, &declaration, &base, sets).and_then(|captured| {
+    let mut terminal = (!yes && asking()).then_some(ask::Terminal);
+    let prompts = terminal
+        .as_mut()
+        .map(|terminal| terminal as &mut dyn Prompts);
+    let synced = capture(&root, &declaration, &base, sets, prompts).and_then(|captured| {
         Ok((
             captured,
             sync_keeping(
@@ -341,11 +366,7 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
         }
         Err(error) => {
             for (file, held) in [&declaration, &lock].into_iter().zip(held) {
-                match held {
-                    Some(text) => fs::write(file, text)?,
-                    None if file.exists() => fs::remove_file(file)?,
-                    None => {}
-                }
+                restore(file, held)?;
             }
             Err(format!("{error}\ngens.ncl is left as it was").into())
         }

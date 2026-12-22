@@ -102,6 +102,9 @@ pub(crate) struct InitArgs {
     /// `license.year`.
     #[arg(long, value_name = "PATH")]
     pub(crate) refresh: Vec<String>,
+    /// Asks nothing in a terminal: fills the values marked `gens.Init` with their defaults.
+    #[arg(short, long)]
+    pub(crate) yes: bool,
 }
 
 /// How a sync settles the values the files hold that gens did not write, or lack though gens
