@@ -166,6 +166,8 @@ customizes it at the same path with plain fields:
 
 - a plain field replaces a value: `cargo.lints.clippy.todo = "warn"`;
 - or adds one: `cargo.lints.clippy.print_stdout = "deny"`;
+- or, in a list of tables the package marks `gens.Keyed "crate"`, a table by its key:
+  `cargo-deny.bans.deny.redb.wrappers = ["store"]`;
 - two packages that declare one value differently fail, naming both lines;
 - a layout's options switch where values land: `layouts."Cargo.toml".lints = 'package` puts the
   lint table in every member's `[lints]` instead of `[workspace.lints]`.
@@ -245,6 +247,16 @@ without a remote, fails `gens init`, saying how to set it; one also marked `| op
 absent instead: init warns, and every output and sync leaves it out.
 `gens init --refresh license.year` fills one again; a seeded file the project edited keeps its
 text.
+
+A list of plain values, as `["a", "b"]`, is written value by value beside the project's own. A
+list of tables has nothing to tell them apart by, so a package declares it as a record and names the
+field that does: with `cargo-deny.bans.deny | gens.Keyed "crate" | optional`, the table
+`bans.deny.redb` goes into the file's `[[bans.deny]]` with `crate = "redb"`. Records merge where
+lists replace each other, so a project adds a table or overrides a value in one with plain fields,
+and gens owns, traces and removes each table on its own, addressed as
+`deny.toml#bans.deny[crate="redb"]`. The mark goes beside `gens.defaults`, after any other contract
+on the field. A list whose order matters, as a workflow's steps, is owned whole and as written
+through `gens.freeze`.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =
 { tools.hk = "1.2.0" }` keeps lineage per value and lets a project override one, and a file gens

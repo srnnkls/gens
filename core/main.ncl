@@ -32,7 +32,7 @@
         marked
         & (
           if std.is_record held then
-            { "%{name}" = defaults held }
+            { "%{name}" = if held == {} then held else defaults held }
           else
             { "%{name}" | default = held }
         )
@@ -80,6 +80,17 @@
   # `channel | gens.Seed = "1.100.1"`: the value stays as written, and an override of the field
   # keeps the mark.
   Seed = std.contract.custom (fun _label value => 'Ok value),
+
+  # Makes a record the list of its tables, each named by what it holds in `field`.
+  Keyed = fun field =>
+    std.contract.custom (fun _label value =>
+      value
+      |> match {
+        'Keyed { by, .. } if by != field => 'Error { message = "the list is keyed by %{by} already" },
+        'Keyed keyed => 'Ok ('Keyed keyed),
+        'Freeze list => 'Ok ('Freeze list),
+        record => 'Ok ('Keyed { by = field, tables = record }),
+      }),
 
   # Marks a file written whole as executable, on the file's key in `outputs`:
   # `"bin/check" | gens.Executable = tools.check`. gens sets the execute bits wherever

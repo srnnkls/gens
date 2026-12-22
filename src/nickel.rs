@@ -84,6 +84,9 @@ impl std::fmt::Display for Reported {
 
 impl std::error::Error for Reported {}
 
+/// The tag `gens.Keyed` puts on a record.
+const KEYED: &str = "Keyed";
+
 pub(crate) struct Nickel {
     context: VmContext<CacheHub, CacheImpl>,
 }
@@ -273,6 +276,30 @@ impl Nickel {
         evaluated.map_err(|error| self.report(error.into()))
     }
 
+    /// Evaluates as `shallow` does, a keyed list to its record of tables, given with its field.
+    pub(crate) fn opened(&mut self, value: NickelValue) -> Result<(Option<String>, NickelValue)> {
+        let value = self.shallow(value)?;
+        let list = value
+            .as_enum_variant()
+            .filter(|list| list.tag.label() == KEYED);
+        let Some(list) = list.and_then(|list| list.arg.clone()) else {
+            return Ok((None, value));
+        };
+        let list = self.shallow(list)?;
+        let (Some(by), Some(tables)) = (field(&list, "by"), field(&list, "tables")) else {
+            return Ok((None, value));
+        };
+        let by = self.shallow(by)?;
+        let by = by.as_string().map(|by| by.as_str().to_owned());
+        Ok((by, self.shallow(tables)?))
+    }
+
+    /// The keyed list of a record of tables, as `gens.Keyed` marks it.
+    pub(crate) fn list(&mut self, by: &str, tables: NickelValue) -> NickelValue {
+        let list = self.record([("by", NickelValue::string_posless(by)), ("tables", tables)]);
+        NickelValue::enum_variant_posless(Ident::new(KEYED), Some(list))
+    }
+
     /// Evaluates completely, leaving out fields marked `not_exported`.
     pub(crate) fn deep(&mut self, value: NickelValue) -> Result<NickelValue> {
         let evaluated = VirtualMachine::new(&mut self.context).eval_full_for_export(value);
@@ -396,6 +423,10 @@ impl Sources<'_> {
     /// Where a value was written.
     pub(crate) fn position(&self, value: &NickelValue) -> TermPos {
         value.pos(self.table)
+    }
+
+    pub(crate) fn written_at(&self, value: &NickelValue) -> Option<Definition> {
+        self.definition(self.position(value))
     }
 
     /// The file and byte range a position lies in, when Nickel read it from a file.
@@ -534,6 +565,18 @@ pub(crate) fn has_contract(field: &Field, name: &str) -> bool {
             .iter()
             .any(|contract| contract.typ.to_string().rsplit('.').next() == Some(name))
     })
+}
+
+/// The field telling a keyed list's tables apart, and the record of them, once evaluated.
+pub(crate) fn keyed(value: &NickelValue) -> Option<(&str, &NickelValue)> {
+    let list = value.as_enum_variant()?;
+    let of = |name| {
+        fields(list.arg.as_ref()?)
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, field)| field.value.as_ref())
+    };
+    let by = of("by")?.as_string()?;
+    (list.tag.label() == KEYED).then_some((by.as_str(), of("tables")?))
 }
 
 /// Whether a field is declared `| default`, which any other value overrides.

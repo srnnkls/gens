@@ -24,7 +24,7 @@ use crate::nickel::{self, Nickel};
 use crate::registry;
 use crate::sources::{self, Registry};
 use crate::sync::Change;
-use crate::unit::{ProjectFile, UnitPath};
+use crate::unit::{ProjectFile, UnitPath, UnitSite};
 
 /// A value a registry exports, merged into the project as `loqui.rust`; a bare `rust` names one
 /// of the registry `gens init` declares.
@@ -326,13 +326,18 @@ pub(crate) fn keep<'a>(
                 file.under(root),
             )?)),
             Some(unit) => {
-                let UnitPath::Value(keys) = unit else {
+                let UnitPath::Declared(site) = unit else {
                     continue;
                 };
                 let data = nickel
-                    .data_at(&file.under(root), keys.as_slice())?
+                    .data_at(&file.under(root), site.keys().as_slice())?
                     .ok_or_else(|| format!("{file}#{unit}: no value"))?;
-                Term::Data(data)
+                Term::Data(match site {
+                    UnitSite::Value(_) => data,
+                    UnitSite::Listed(listed) => listed
+                        .among(data)
+                        .ok_or_else(|| format!("{file}#{unit}: no table"))?,
+                })
             }
         };
         if insert(&mut overrides, &at, value) {

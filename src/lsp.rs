@@ -35,7 +35,7 @@ use crate::nickel::Reported;
 use crate::registry;
 use crate::state;
 use crate::trace::{self, Address, Basis};
-use crate::unit::{Keys, ProjectFile, UnitPath};
+use crate::unit::{Keys, ProjectFile, UnitPath, UnitSite};
 
 /// Serves the language server over stdin and stdout until the client shuts it down.
 pub(crate) fn serve() -> Result<()> {
@@ -424,9 +424,13 @@ impl Server<'_> {
         for key in &keys {
             let unit = match (units.last(), &key.step) {
                 (None, Step::Key(name)) => Keys::top(name).into(),
-                (Some(UnitPath::Value(above)), Step::Key(name)) => above.child(name).into(),
-                (Some(UnitPath::Value(above)), Step::Element(literal)) => above.element(literal),
-                (None, Step::Element(_)) | (Some(UnitPath::Element { .. }), _) => break,
+                (Some(UnitPath::Declared(UnitSite::Value(above))), Step::Key(name)) => {
+                    above.child(name).into()
+                }
+                (Some(UnitPath::Declared(UnitSite::Value(above))), Step::Element(literal)) => {
+                    above.element(literal)
+                }
+                (None, Step::Element(_)) | (Some(_), _) => break,
             };
             units.push(unit);
         }

@@ -15,7 +15,9 @@ use nickel_lang_core::term::record::Field;
 use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
 use crate::Result;
-use crate::declaration::{Declaration, FileDeclaration, OutputDeclaration, Places, Refusal, Text};
+use crate::declaration::{
+    Declaration, Definition, FileDeclaration, OutputDeclaration, Places, Refusal, Text,
+};
 use crate::defaults;
 use crate::fetch::Pins;
 use crate::files;
@@ -24,7 +26,7 @@ use crate::host::{self, Access};
 use crate::init::{self, Entry, Term};
 use crate::nickel::{self, Line, Nickel, Sources};
 use crate::sources::{self, Registry};
-use crate::unit::{Container, Keys, Origin, ProjectFile, Provenance, Source};
+use crate::unit::{Container, Keys, Origin, ProjectFile, Provenance, Source, UnitSite};
 use crate::unread;
 
 pub(crate) const DECLARATION: &str = "gens.ncl";
@@ -417,7 +419,7 @@ fn unset_in(
     path: &mut Vec<String>,
     found: &mut Vec<Unset>,
 ) -> Result<()> {
-    let Ok(record) = nickel.shallow(value) else {
+    let Ok((_, record)) = nickel.opened(value) else {
         return Ok(());
     };
     let fields: Vec<(String, Field)> = nickel::fields(&record)
@@ -623,6 +625,7 @@ fn bindings(
             found
         })?
         .unwrap_or_default();
+    let found = tabled(nickel, package, outputs, found);
     let evaluated = match nickel.deep(outputs.clone()) {
         Ok(evaluated) => evaluated,
         Err(_) if evaluation == Evaluation::Partial => return Ok(found),
@@ -656,6 +659,52 @@ fn bindings(
     Ok(bindings)
 }
 
+/// The bindings with those of the values in one table of a keyed list joined into the table's.
+fn tabled(
+    nickel: &mut Nickel,
+    package: &str,
+    outputs: &NickelValue,
+    found: Vec<Binding>,
+) -> Vec<Binding> {
+    let mut tabled: Vec<Binding> = Vec::new();
+    for binding in found {
+        let Some(table) = table_of(nickel, outputs, &binding.keys) else {
+            tabled.push(binding);
+            continue;
+        };
+        if tabled.iter().any(|other| other.keys == table) {
+            continue;
+        }
+        tabled.push(if table.len() == binding.keys.len() {
+            binding
+        } else {
+            Binding {
+                origin: defined_in(package, table),
+                keys: table.to_vec(),
+                derived: false,
+            }
+        });
+    }
+    tabled
+}
+
+/// The keys leading to the table of a keyed list that `keys` lead to or into.
+fn table_of<'k>(
+    nickel: &mut Nickel,
+    outputs: &NickelValue,
+    keys: &'k [String],
+) -> Option<&'k [String]> {
+    let mut value = outputs.clone();
+    for (depth, key) in keys.iter().enumerate() {
+        let (by, record) = nickel.opened(value).ok()?;
+        if by.is_some() {
+            return Some(&keys[..=depth]);
+        }
+        value = nickel::field(&record, key)?;
+    }
+    None
+}
+
 /// Whether bindings reach every value an evaluated value holds at a path.
 fn covered(value: &NickelValue, path: &mut Vec<String>, bindings: &[&Binding]) -> bool {
     if bindings
@@ -663,6 +712,13 @@ fn covered(value: &NickelValue, path: &mut Vec<String>, bindings: &[&Binding]) -
         .any(|binding| path.starts_with(&binding.keys))
     {
         return true;
+    }
+    if let Some((_, tables)) = nickel::keyed(value) {
+        let bound = |name: &str| {
+            let table = [path.as_slice(), &[name.to_owned()]].concat();
+            bindings.iter().any(|binding| binding.keys == table)
+        };
+        return tables.as_record().is_some() && nickel::fields(tables).all(|(name, _)| bound(name));
     }
     if value.as_record().is_none() {
         return false;
@@ -813,8 +869,10 @@ fn declare(
     let mut value = outputs.clone();
     let mut policy = Policy::Enforce;
     let mut executable = false;
+    let mut steps = Vec::new();
     for key in &binding.keys {
-        let record = nickel.shallow(value)?;
+        let (by, record) = nickel.opened(value)?;
+        steps.push((by, key));
         for (_, field) in nickel::fields(&record).filter(|(name, _)| name == key) {
             if nickel::has_contract(field, "Seed") {
                 policy = Policy::CreateOnly;
@@ -863,11 +921,13 @@ fn declare(
         .into());
     }
     let inner = inner_paths(&evaluated, None);
-    let nested = binding
-        .keys
-        .iter()
-        .rev()
-        .fold(value, |value, key| nickel.record([(key.as_str(), value)]));
+    let nested = steps.into_iter().rev().fold(value, |value, (by, key)| {
+        let record = nickel.record([(key.as_str(), value)]);
+        match by {
+            Some(by) => nickel.list(&by, record),
+            None => record,
+        }
+    });
     let placed = nickel.apply(place.place.clone(), [nested]);
     let placed = nickel.deep(placed)?;
     let mut files = files_declared(&placed, &policy, nickel.sources())?;
@@ -876,9 +936,10 @@ fn declare(
             .units
             .keys()
             .filter_map(|unit| {
+                let at = unit.declared_at();
                 inner
                     .iter()
-                    .filter(|inner| unit.as_slice().ends_with(inner.as_slice()))
+                    .filter(|inner| at.as_slice().ends_with(inner.as_slice()))
                     .max_by_key(|inner| inner.as_slice().len())
                     .map(|inner| (unit.clone(), inner.clone()))
             })
@@ -897,7 +958,8 @@ fn declare(
 
 /// The keys to every value inside an evaluated value's records.
 fn inner_paths(value: &NickelValue, under: Option<&Keys>) -> Vec<Keys> {
-    nickel::fields(value)
+    let record = nickel::keyed(value).map_or(value, |(_, tables)| tables);
+    nickel::fields(record)
         .flat_map(|(key, field)| {
             let path = under.map_or_else(|| Keys::top(key), |under| under.child(key));
             let deeper = field
@@ -996,7 +1058,7 @@ fn inputs(
     let Ok(package) = nickel.shallow(package) else {
         return Ok(Vec::new());
     };
-    let project = nickel.shallow(project)?;
+    let (_, project) = nickel.opened(project)?;
     let fields: Vec<(String, Option<NickelValue>)> = nickel::fields(&package)
         .filter(|(name, _)| *name != OUTPUTS)
         .map(|(name, field)| {
@@ -1076,11 +1138,12 @@ impl Split<'_, '_> {
         let Some(value) = &field.value else {
             return Ok(());
         };
-        if nickel::has_contract(field, "Seed") {
-            self.value(path, name, value, &Policy::CreateOnly)
+        let policy = if nickel::has_contract(field, "Seed") {
+            &Policy::CreateOnly
         } else {
-            self.value(path, name, value, policy)
-        }
+            policy
+        };
+        self.value(path, name, value, policy)
     }
 
     /// Splits a declared value into the units it owns: a record's fields and a list's elements
@@ -1094,10 +1157,16 @@ impl Split<'_, '_> {
         expr: &NickelValue,
         policy: &Policy,
     ) -> Result<()> {
+        if let Some((by, tables)) = nickel::keyed(expr) {
+            return self.tables(path, by, tables, policy);
+        }
         if let Some(variant) = expr.as_enum_variant() {
             return match (variant.tag.label(), &variant.arg) {
                 ("Freeze", Some(frozen)) => {
-                    self.unit(path.clone(), name, frozen, value(&path, frozen)?, policy);
+                    let declared = value(&path, frozen)?;
+                    let own = self.comments.sources.written_at(frozen);
+                    let own = own.into_iter().collect();
+                    self.unit(path.into(), name, frozen, own, declared, policy);
                     Ok(())
                 }
                 (tag @ ("Refuse" | "Alone"), Some(refused)) => {
@@ -1138,33 +1207,82 @@ impl Split<'_, '_> {
                 .any(|item| matches!(item, Value::Map(_) | Value::List(_)))
             {
                 return Err(format!(
-                    "{path}: elements of a list of tables have no identity; use gens.freeze"
+                    "{path}: elements of a list of tables have no identity; declare them as a record \
+                     marked gens.Keyed with the field that tells them apart, or use gens.freeze"
                 )
                 .into());
             }
             self.into.containers.insert(path.clone(), Container::Set);
         }
-        self.unit(path, name, expr, declared, policy);
+        let own = self.comments.sources.written_at(expr);
+        let own = own.into_iter().collect();
+        self.unit(path.into(), name, expr, own, declared, policy);
         Ok(())
     }
 
-    /// Declares one unit, `declared`, read from `expr`, whose name is written at `name`.
+    /// Splits the record declaring a keyed list into its tables, each one unit.
+    fn tables(
+        &mut self,
+        list: Keys,
+        by: &str,
+        tables: &NickelValue,
+        policy: &Policy,
+    ) -> Result<()> {
+        if tables.as_record().is_none() {
+            return Err(format!(
+                "{list}: gens.Keyed {by:?} marks a record holding each table under its {by}; for a \
+                 list as written, use gens.freeze"
+            )
+            .into());
+        }
+        for (name, at, field) in nickel::named_fields(tables) {
+            let Some(expr) = &field.value else { continue };
+            let path = list.child(name);
+            if *policy == Policy::CreateOnly || seeded(field) {
+                return Err(format!(
+                    "{path}: gens.Seed marks no table of a list marked gens.Keyed, nor a value in \
+                     one; gens keeps each such table in sync"
+                )
+                .into());
+            }
+            let Value::Map(mut table) = value(&path, expr)? else {
+                return Err(format!("{path}: gens.Keyed {by:?} marks a record of tables").into());
+            };
+            let listed = list
+                .listed(by, name, &mut table)
+                .map_err(|error| format!("{path}: {error}"))?;
+            let sources = &self.comments.sources;
+            let mut own = Vec::new();
+            written_in(sources, expr, &mut own);
+            if own.is_empty() {
+                own.extend(sources.definition(at).or_else(|| sources.written_at(expr)));
+            }
+            own.sort_by(|one, other| {
+                (&one.file, one.span.start).cmp(&(&other.file, other.span.start))
+            });
+            self.unit(listed.into(), at, expr, own, Value::Map(table), policy);
+        }
+        self.into
+            .containers
+            .insert(list, Container::Keyed(by.to_owned()));
+        Ok(())
+    }
+
+    /// Declares one unit, `declared`, read from `expr`, written at `own` and named at `name`.
     fn unit(
         &mut self,
-        path: Keys,
+        path: UnitSite,
         name: TermPos,
         expr: &NickelValue,
+        own: Vec<Definition>,
         declared: Value,
         policy: &Policy,
     ) {
-        let sources = &self.comments.sources;
-        let own = sources.definition(sources.position(expr));
-        if let Some(defined) = own.clone().or_else(|| sources.definition(name)) {
+        let named = || self.comments.sources.definition(name);
+        if let Some(defined) = own.first().cloned().or_else(named) {
             self.into.defined.insert(path.clone(), defined);
         }
-        if let Some(own) = own {
-            self.into.own.insert(path.clone(), own);
-        }
+        self.into.own.insert(path.clone(), own);
         let mut comments = Vec::new();
         self.comments.line(name, expr, &[], &mut comments);
         self.comments.inside(expr, &mut Vec::new(), &mut comments);
@@ -1176,6 +1294,24 @@ impl Split<'_, '_> {
                 comments,
             },
         );
+    }
+}
+
+/// Whether a field, or any inside its value, is marked `gens.Seed`.
+fn seeded(field: &Field) -> bool {
+    let mut inside = field.value.iter().flat_map(nickel::fields);
+    nickel::has_contract(field, "Seed") || inside.any(|(_, field)| seeded(field))
+}
+
+/// The positions of the values in a record, whose own a merge or `gens.defaults` gives away.
+fn written_in(sources: &Sources<'_>, value: &NickelValue, into: &mut Vec<Definition>) {
+    if value.as_record().is_none() {
+        into.extend(sources.written_at(value));
+    }
+    for (_, field) in nickel::fields(value) {
+        if let Some(value) = &field.value {
+            written_in(sources, value, into);
+        }
     }
 }
 
@@ -1270,6 +1406,11 @@ fn value(path: &Keys, expr: &NickelValue) -> Result<Value> {
         Ok(i64::try_from(number).map_or_else(|_| Value::Float(number.to_f64()), Value::Integer))
     } else if expr.is_null() {
         Ok(Value::Null)
+    } else if nickel::keyed(expr).is_some() {
+        Err(format!(
+            "{path}: gens.Keyed marks no list inside a value written whole; write the list"
+        )
+        .into())
     } else if let Some(variant) = expr.as_enum_variant() {
         let tag = enum_tag_quoted(variant.tag.ident());
         Err(format!("{path}: '{tag} has no form in a data file; match it to plain data").into())
