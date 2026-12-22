@@ -19,6 +19,7 @@ use nickel_lang_core::pretty::{enum_tag_quoted, ident_quoted};
 use serde::Serialize;
 
 use crate::Result;
+use crate::ask::Prompts;
 use crate::data;
 use crate::nickel::{self, Nickel};
 use crate::registry;
@@ -518,7 +519,7 @@ impl Term {
     }
 
     /// The term as `gens.ncl` holds it, a record or array over indented lines.
-    fn nickel(&self) -> Result<String> {
+    pub(crate) fn nickel(&self) -> Result<String> {
         let mut out = String::new();
         self.write(&mut out, Some(0))?;
         Ok(out)
@@ -606,7 +607,7 @@ impl fmt::Display for Term {
     }
 }
 
-/// A value marked `gens.Init` that `gens init` filled from its default.
+/// A value `gens init` filled, from its default or an answer.
 #[derive(Debug)]
 pub(crate) struct Captured {
     pub(crate) path: String,
@@ -624,10 +625,10 @@ impl fmt::Display for Captured {
     }
 }
 
-/// The values marked `gens.Init` that `gens.ncl` leaves out, evaluated with the host; an optional
-/// one the host cannot fill is left out with a warning.
-pub(crate) fn capture(root: &Path) -> Result<Vec<Captured>> {
-    let captures = registry::captured(root)?;
+/// The values `gens init` fills, warning of each optional one it leaves out.
+pub(crate) fn capture(root: &Path, prompts: Option<&mut dyn Prompts>) -> Result<Vec<Captured>> {
+    let asked = prompts.is_some();
+    let captures = registry::captured(root, prompts)?;
     for left in &captures.left {
         eprintln!("warning: {left}");
     }
@@ -635,7 +636,10 @@ pub(crate) fn capture(root: &Path) -> Result<Vec<Captured>> {
         .filled
         .into_iter()
         .map(|(unset, value)| Captured {
-            from: unset.from().unwrap_or_default().to_owned(),
+            from: match unset.from() {
+                Some(from) if !asked => from.to_owned(),
+                _ => "your answer".to_owned(),
+            },
             path: unset.path,
             value,
         })

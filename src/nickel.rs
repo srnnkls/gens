@@ -184,6 +184,15 @@ impl Nickel {
             .map_err(|error| self.report(error))
     }
 
+    /// The value of Nickel source text, unevaluated, reported as the file at `path`.
+    pub(crate) fn load_text(&mut self, path: &Path, text: String) -> Result<NickelValue> {
+        let sources = &mut self.context.import_resolver.sources;
+        let file = sources.add_string(SourcePath::Path(path.to_owned(), InputFormat::Nickel), text);
+        self.context
+            .prepare_eval(file)
+            .map_err(|error| self.report(error))
+    }
+
     /// The value at a path of keys in a data file, evaluated as plain data; nothing where a key
     /// is missing.
     pub(crate) fn data_at(
@@ -595,6 +604,17 @@ pub(crate) fn is_optional(field: &Field) -> bool {
         .0
         .as_ref()
         .is_some_and(|metadata| metadata.opt)
+}
+
+/// An evaluation error's message, without the source it points to.
+pub(crate) fn headline(error: &str) -> &str {
+    error
+        .lines()
+        .take_while(|line| !line.trim_start().starts_with('┌'))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .last()
+        .unwrap_or(error)
 }
 
 /// A field's documentation, `| doc "…"`.
