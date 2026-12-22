@@ -67,11 +67,9 @@ impl Change {
     /// A unit, or a file written whole, holding a value gens did not write, set before gens or
     /// edited since, that `gens.ncl` can keep, with where the package defines it.
     pub(crate) fn keepable(&self) -> Option<(&ProjectFile, Option<&UnitPath>, &Lineage)> {
-        match (&self.changed, &self.part.lineage) {
-            (Changed::Conflict(Cause::Value(ValueCause::ForeignEdit), _), Some(lineage))
-                if lineage.keepable() =>
-            {
-                Some((&self.file, self.unit.as_ref(), lineage))
+        match self.changed {
+            Changed::Conflict(Cause::Value(ValueCause::ForeignEdit), _) => {
+                Some((&self.file, self.unit.as_ref(), self.part.keepable()?))
             }
             _ => None,
         }
@@ -144,6 +142,7 @@ pub(crate) fn sync(
     let declaration = registry::declaration(root, registries, &pins, &Drafts::new())?;
     let state = state::load(root)?;
     switched(&declaration, &state)?;
+    let state = target::apart(root, &declaration, state, |file| held(root, file))?;
     let mut targets = target::targets(root, &declaration, &state)?;
     if *existing != Existing::Leave {
         take(root, &mut targets, &declaration, existing)?;
@@ -213,6 +212,15 @@ pub(crate) fn sync(
     Ok(Synced { changes, verdict })
 }
 
+/// The bytes a project's file holds, none when it is absent.
+pub(crate) fn held(root: &Path, file: &ProjectFile) -> Result<Option<Vec<u8>>> {
+    match fs::read(file.under(root)) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{file}: {error}").into()),
+    }
+}
+
 /// Fails for a file an output now writes whole that gens wrote values into: the release of the
 /// values and the text would write one file in one sync.
 fn switched(declaration: &Declaration, state: &State) -> Result<()> {
@@ -258,7 +266,7 @@ fn take(
         let declared = |unit: &UnitPath, value: Option<&Value>| {
             let declared = &claimed?.claim(unit)?.declared.value;
             Some(match unit {
-                UnitPath::Value(_) => value == Some(declared),
+                UnitPath::Declared(_) => value == Some(declared),
                 UnitPath::Element { .. } => matches!(
                     (declared, value),
                     (Value::List(items), Some(value)) if items.contains(value)
@@ -388,7 +396,7 @@ fn changes(
                 _ => None,
             };
             reported.push(Change {
-                part: reader.part(&file, &unit, outcome, current.at(&unit), refusal),
+                part: reader.part(&file, &unit, outcome, current.at(&unit).as_ref(), refusal),
                 file: file.clone(),
                 unit: Some(unit),
                 changed,

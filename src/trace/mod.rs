@@ -17,7 +17,9 @@ use crate::state::{self, State};
 use crate::sync::{self, Changed, Existing};
 use crate::target;
 use crate::text::{self, Planned};
-use crate::unit::{Container, Keys, Lineage, ProjectFile, Provenance, Source, UnitPath, short};
+use crate::unit::{
+    Container, Keys, Lineage, ProjectFile, Provenance, Source, UnitPath, UnitSite, short,
+};
 
 mod markdown;
 mod terminal;
@@ -62,6 +64,8 @@ pub(crate) struct Part {
     pub(crate) lineage: Option<Lineage>,
     pub(crate) setter: Option<Setter>,
     pub(crate) proposed: Proposed,
+    /// The file's table lacks a value the package declares in it, which no override takes away.
+    pub(crate) drops_declared: bool,
 }
 
 /// Where a value stands against what gens wrote and what the next sync writes.
@@ -195,7 +199,6 @@ impl Texts {
 pub(crate) struct Held {
     nickel: Nickel,
     path: PathBuf,
-    format: Format,
     units: Option<BTreeMap<UnitPath, Value>>,
 }
 
@@ -230,22 +233,21 @@ impl Held {
         Ok(Self {
             nickel,
             path: path.to_owned(),
-            format,
             units,
         })
     }
 
-    /// The value the file holds at a unit, shown.
-    pub(crate) fn at(&mut self, unit: &UnitPath) -> Option<String> {
+    /// The value the file holds at a unit.
+    pub(crate) fn at(&mut self, unit: &UnitPath) -> Option<Value> {
         let units = self.units.as_ref()?;
         if let Some(value) = units.get(unit) {
-            return Some(shown(value, self.format));
+            return Some(value.clone());
         }
-        let UnitPath::Value(keys) = unit else {
+        let UnitPath::Declared(UnitSite::Value(keys)) = unit else {
             return None;
         };
         let value = self.nickel.data_at(&self.path, keys.as_slice()).ok()??;
-        Some(shown(&from_json(value), self.format))
+        Some(from_json(value))
     }
 }
 
@@ -286,10 +288,10 @@ impl Reader<'_> {
         file: &ProjectFile,
         unit: &UnitPath,
         outcome: &Outcome,
-        held: Option<String>,
+        held: Option<&Value>,
         refused: Option<&str>,
     ) -> Part {
-        let format = file.format().ok();
+        let format = file.format().unwrap_or(Format::Json);
         let claimed = self.declaration.file(file);
         let claim = claimed.and_then(|claimed| claimed.claim(unit));
         let written = self.state.get(file);
@@ -303,9 +305,9 @@ impl Reader<'_> {
                 .map(|(_, entry)| entry)
         });
         let element = matches!(unit, UnitPath::Element { .. });
-        let next = claim.and_then(|claim| match unit {
-            UnitPath::Element { literal, .. } => Some(literal.clone()),
-            UnitPath::Value(_) => format.map(|format| shown(&claim.declared.value, format)),
+        let next = claim.map(|claim| match unit {
+            UnitPath::Element { literal, .. } => literal.clone(),
+            UnitPath::Declared(_) => shown(&claim.declared.value, format),
         });
         let standing = match refused {
             Some(reason) => Standing::Blocked(reason.to_owned()),
@@ -319,7 +321,7 @@ impl Reader<'_> {
         let keeping = match claim {
             Some(claim) => Some(if claim.declared.policy == Policy::CreateOnly {
                 Hold::Seeded
-            } else if !element && frozen(&claim.declared.value, claimed, unit.keys()) {
+            } else if frozen(&claim.declared.value, claimed, unit) {
                 Hold::Frozen
             } else {
                 Hold::Kept
@@ -349,9 +351,13 @@ impl Reader<'_> {
         } else {
             Acquired::Wrote
         };
+        let drops_declared = matches!(unit, UnitPath::Declared(UnitSite::Listed(_)))
+            && claim
+                .zip(held)
+                .is_some_and(|(claim, held)| !reaches(&claim.declared.value, held));
         Part {
             unit: Some(unit.clone()),
-            held,
+            held: held.map(|held| shown(held, format)),
             next,
             standing,
             acquired,
@@ -359,6 +365,7 @@ impl Reader<'_> {
             lineage,
             setter,
             proposed,
+            drops_declared,
         }
     }
 
@@ -425,6 +432,7 @@ impl Reader<'_> {
             lineage,
             setter,
             proposed,
+            drops_declared: false,
         }
     }
 
@@ -460,13 +468,32 @@ impl Reader<'_> {
 }
 
 /// Whether a declared value is owned whole: a table, or a list not owned element by element.
-fn frozen(value: &Value, claimed: Option<&crate::declaration::ClaimedFile>, unit: &Keys) -> bool {
+fn frozen(
+    value: &Value,
+    claimed: Option<&crate::declaration::ClaimedFile>,
+    unit: &UnitPath,
+) -> bool {
+    let UnitPath::Declared(UnitSite::Value(unit)) = unit else {
+        return false;
+    };
     match value {
         Value::Map(_) => true,
         Value::List(_) => claimed
             .and_then(|claimed| claimed.containers.get(unit))
             .is_none_or(|container| *container != Container::Set),
         _ => false,
+    }
+}
+
+/// Whether an override can turn a declared value into `held`: it sets every value the package
+/// declares, since Nickel merges records and takes no field away.
+fn reaches(declared: &Value, held: &Value) -> bool {
+    match (declared, held) {
+        (Value::Map(declared), Value::Map(held)) => declared
+            .iter()
+            .all(|(key, value)| held.get(key).is_some_and(|held| reaches(value, held))),
+        (Value::Map(_), _) => false,
+        _ => true,
     }
 }
 
@@ -601,12 +628,16 @@ pub(crate) fn trace(
     held: Option<&str>,
     drafts: &BTreeMap<PathBuf, String>,
 ) -> Result<Trace> {
-    let state = state::load(root)?;
     let unevaluated_declaration = Declaration::default();
     let (declaration, unevaluated) = match basis {
         Basis::Evaluated(declaration) => (*declaration, None),
         Basis::Recorded(error) => (&unevaluated_declaration, Some(error.clone())),
     };
+    let read = |file: &ProjectFile| match held.filter(|_| *file == address.file) {
+        Some(held) => Ok(Some(held.as_bytes().to_vec())),
+        None => sync::held(root, file),
+    };
+    let state = target::apart(root, declaration, state::load(root)?, read)?;
     let mut reader = Reader {
         declaration,
         state: &state,
@@ -631,14 +662,7 @@ pub(crate) fn trace(
         else {
             return Err(Untraced::NothingWritten(file.clone()).into());
         };
-        let bytes = match held {
-            Some(held) => Some(held.as_bytes().to_vec()),
-            None => match fs::read(&target.file) {
-                Ok(bytes) => Some(bytes),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => return Err(format!("{file}: {error}").into()),
-            },
-        };
+        let bytes = read(file)?;
         let mut current = Held::read(
             &target.file,
             target.format,
@@ -669,7 +693,7 @@ pub(crate) fn trace(
                 file,
                 &unit,
                 outcome,
-                current.at(&unit),
+                current.at(&unit).as_ref(),
                 refused.get(&unit).map(String::as_str),
             );
             if part.standing == Standing::Added
@@ -873,6 +897,13 @@ impl Hold {
 }
 
 impl Part {
+    /// Where an override in `gens.ncl` can give the package the file's value.
+    pub(crate) fn keepable(&self) -> Option<&Lineage> {
+        self.lineage
+            .as_ref()
+            .filter(|lineage| lineage.keepable() && !self.drops_declared)
+    }
+
     /// How the value's standing is settled, when it needs settling.
     pub(crate) fn resolution(&self) -> Option<Resolution> {
         Some(match self.standing {
@@ -880,7 +911,7 @@ impl Part {
             Standing::Deleted => Resolution::Restore,
             Standing::Edited | Standing::Foreign => {
                 Resolution::Choose(match (&self.setter, &self.lineage) {
-                    (_, Some(lineage)) if lineage.keepable() => Keep::Flag,
+                    _ if self.keepable().is_some() => Keep::Flag,
                     (Some(Setter::Registry), Some(lineage)) if lineage.origin.is_derived() => {
                         Keep::Derived(lineage.origin.to_string())
                     }
@@ -1042,9 +1073,12 @@ impl Part {
                 literal: literal.clone(),
                 present: self.held.is_some(),
             },
-            UnitPath::Value(_) => Cell::Value(self.held.clone()),
+            UnitPath::Declared(_) => Cell::Value(self.held.clone()),
         };
-        (below, cell)
+        match unit {
+            UnitPath::Declared(UnitSite::Listed(listed)) => (below + &listed.selector(), cell),
+            _ => (below, cell),
+        }
     }
 }
 
@@ -1178,6 +1212,7 @@ mod tests {
             }),
             setter: Some(setter),
             proposed,
+            drops_declared: false,
         }
     }
 

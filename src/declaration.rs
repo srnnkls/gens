@@ -9,22 +9,25 @@ use std::path::{Path, PathBuf};
 
 use meros::{Declared, Policy, Value};
 
-use crate::unit::{Container, Keys, Lineage, Origin, ProjectFile, Provenance, Source, UnitPath};
+use crate::unit::{
+    Container, Keys, Lineage, Origin, ProjectFile, Provenance, Source, UnitPath, UnitSite,
+};
 
 /// What one package output declares for one file: its units, the containers they lie in, each
 /// unit's path inside the output's value, and who set each unit's value where the registry did
 /// not; or the file's whole text.
 #[derive(Debug, Default)]
 pub(crate) struct FileDeclaration {
-    pub(crate) units: BTreeMap<Keys, Declared>,
+    pub(crate) units: BTreeMap<UnitSite, Declared>,
     pub(crate) containers: BTreeMap<Keys, Container>,
-    pub(crate) inner: BTreeMap<Keys, Keys>,
-    pub(crate) sources: BTreeMap<Keys, Source>,
+    pub(crate) inner: BTreeMap<UnitSite, Keys>,
+    pub(crate) sources: BTreeMap<UnitSite, Source>,
     pub(crate) refused: BTreeMap<Keys, Refusal>,
-    pub(crate) defined: BTreeMap<Keys, Definition>,
-    pub(crate) own: BTreeMap<Keys, Definition>,
-    pub(crate) proposals: BTreeMap<Keys, Proposal>,
-    pub(crate) set_in: BTreeMap<Keys, Definition>,
+    pub(crate) defined: BTreeMap<UnitSite, Definition>,
+    /// The unit's own positions: a table of a keyed list has one per value in it.
+    pub(crate) own: BTreeMap<UnitSite, Vec<Definition>>,
+    pub(crate) proposals: BTreeMap<UnitSite, Proposal>,
+    pub(crate) set_in: BTreeMap<UnitSite, Definition>,
     pub(crate) text: Option<Text>,
 }
 
@@ -113,7 +116,7 @@ impl OutputDeclaration {
         proposed: &[Self],
         packaged: &dyn Fn(&Path) -> bool,
     ) {
-        let set_in = |own: Option<&Definition>| own.filter(|own| !packaged(&own.file)).cloned();
+        let set_in = |own: &[Definition]| own.iter().find(|own| !packaged(&own.file)).cloned();
         for (file, declaration) in &mut self.files {
             let proposals = proposed.iter().filter_map(|output| output.files.get(file));
             if let Some(text) = &mut declaration.text {
@@ -126,25 +129,27 @@ impl OutputDeclaration {
                 });
                 if proposed.is_none_or(|proposed| proposed.body != text.body) {
                     text.source = Source::Project;
-                    text.set_in = set_in(text.defined.as_ref());
+                    text.set_in = set_in(text.defined.as_slice());
                     if text.policy == Policy::CreateOnly {
                         text.policy = Policy::Enforce;
                     }
                 }
             }
             for (unit, declared) in &mut declaration.units {
-                let proposed = proposals
-                    .clone()
-                    .find_map(|proposed| Some((proposed.units.get(unit)?, proposed.own.get(unit))));
-                let own = declaration.own.get(unit);
+                let positions = |of: &BTreeMap<UnitSite, Vec<Definition>>| {
+                    of.get(unit).cloned().unwrap_or_default()
+                };
+                let proposed = proposals.clone().find_map(|proposed| {
+                    Some((proposed.units.get(unit)?, positions(&proposed.own)))
+                });
                 match proposed {
-                    Some((_, Some(at))) if !packaged(&at.file) => {
+                    Some((_, at)) if set_in(&at).is_some() => {
                         declaration.proposals.insert(unit.clone(), Proposal::Input);
                     }
                     Some((proposed, at)) => {
                         let proposal = Proposal::Value {
                             value: Some(proposed.value.clone()),
-                            defined: at.cloned(),
+                            defined: at.into_iter().next(),
                         };
                         declaration.proposals.insert(unit.clone(), proposal);
                         if proposed.value == declared.value {
@@ -161,7 +166,8 @@ impl OutputDeclaration {
                     }
                 }
                 declaration.sources.insert(unit.clone(), Source::Project);
-                if let Some(own) = set_in(own) {
+                if let Some(own) = set_in(&positions(&declaration.own)) {
+                    declaration.defined.insert(unit.clone(), own.clone());
                     declaration.set_in.insert(unit.clone(), own);
                 }
             }
@@ -184,7 +190,7 @@ pub(crate) struct Claim {
 /// registry providing each package.
 #[derive(Debug, Default)]
 pub(crate) struct ClaimedFile {
-    pub(crate) units: BTreeMap<Keys, Claim>,
+    pub(crate) units: BTreeMap<UnitSite, Claim>,
     pub(crate) containers: BTreeMap<Keys, Container>,
     pub(crate) refused: BTreeMap<Keys, Refusal>,
     pub(crate) text: Option<(Text, Origin)>,
@@ -194,7 +200,10 @@ pub(crate) struct ClaimedFile {
 impl ClaimedFile {
     /// The declared value a unit is, or is an element of.
     pub(crate) fn claim(&self, unit: &UnitPath) -> Option<&Claim> {
-        self.units.get(unit.keys())
+        match unit {
+            UnitPath::Declared(site) => self.units.get(site),
+            UnitPath::Element { list, .. } => self.units.get(&UnitSite::from(list.clone())),
+        }
     }
 
     /// The output declaring a unit, or the whole file; the first one found.
@@ -252,9 +261,9 @@ impl Places {
 pub(crate) enum Overlap {
     Unit {
         file: ProjectFile,
-        unit: Keys,
+        unit: UnitSite,
         origin: Origin,
-        other: Keys,
+        other: UnitSite,
         owner: Origin,
     },
     Whole {
@@ -481,7 +490,7 @@ mod tests {
         };
         let units = units
             .iter()
-            .map(|unit| Ok((Keys::try_from((*unit).to_owned())?, declared())))
+            .map(|unit| Ok((Keys::try_from((*unit).to_owned())?.into(), declared())))
             .collect::<Result<_, Box<dyn Error>>>()?;
         let declaration = FileDeclaration {
             units,
