@@ -589,6 +589,43 @@ rustfmt.toml#hard_tabs = false
   path     local.outputs."rustfmt.toml".hard_tabs, kept in sync
 ```
 
+## Keys that need quotes
+
+An address quotes a key that is not bare, and a value under one keeps its lineage whatever the key
+holds: a bracket, a quote or a backslash.
+
+```scrut
+$ mkdir quoted && cat > quoted/gens.ncl <<'NCL'
+> {
+>   ruff.outputs."ruff.toml".lint.per-file-ignores = {
+>     "tests/[ab]*.py" = ["S101"],
+>     "say \"hi\".py" = ["S102"],
+>     "back\\slash.py" = ["S103"],
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C quoted sync
+ruff.toml#lint.per-file-ignores."tests/[ab]*.py"[="S101"]: created "S101", from no registry entry
+ruff.toml#lint.per-file-ignores.'back\slash.py'[="S103"]: created "S103", from no registry entry
+ruff.toml#lint.per-file-ignores.'say "hi".py'[="S102"]: created "S102", from no registry entry
+```
+
+```scrut
+$ gens -C quoted trace 'ruff.toml#lint.per-file-ignores."tests/[ab]*.py"'
+ruff.toml#lint.per-file-ignores."tests/[ab]*.py": 1 value, as gens wrote it
+  "S101"  from no registry entry
+```
+
+Text that is no address fails, saying how one is written:
+
+```scrut
+$ gens -C quoted trace 'ruff.toml#lint..select' 2>&1 | head -n 1
+error: invalid value 'ruff.toml#lint..select' for '<ADDRESS>': lint..select: a value's address is written `a.b`, a list element's `a.b[="x"]`
+```
+
 ## A value the file already holds
 
 A value the file holds where a package declares the same one is not gens's: gens did not write

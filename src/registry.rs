@@ -24,7 +24,7 @@ use crate::host::{self, Access};
 use crate::init::{self, Entry, Term};
 use crate::nickel::{self, Line, Nickel, Sources};
 use crate::sources::{self, Registry};
-use crate::unit::{Container, Origin, ProjectFile, Provenance, Source, UnitPath};
+use crate::unit::{Container, Keys, Origin, ProjectFile, Provenance, Source};
 use crate::unread;
 
 pub(crate) const DECLARATION: &str = "gens.ncl";
@@ -876,13 +876,10 @@ fn declare(
             .units
             .keys()
             .filter_map(|unit| {
-                let unit_path = unit.as_str();
                 inner
                     .iter()
-                    .filter(|inner| {
-                        unit_path == inner.as_str() || unit_path.ends_with(&format!(".{inner}"))
-                    })
-                    .max_by_key(|inner| inner.len())
+                    .filter(|inner| unit.as_slice().ends_with(inner.as_slice()))
+                    .max_by_key(|inner| inner.as_slice().len())
                     .map(|inner| (unit.clone(), inner.clone()))
             })
             .collect();
@@ -898,16 +895,16 @@ fn declare(
     })
 }
 
-/// Every path inside an evaluated value's records, as unit paths are written.
-fn inner_paths(value: &NickelValue, under: Option<&UnitPath>) -> Vec<String> {
+/// The keys to every value inside an evaluated value's records.
+fn inner_paths(value: &NickelValue, under: Option<&Keys>) -> Vec<Keys> {
     nickel::fields(value)
         .flat_map(|(key, field)| {
-            let path = under.map_or_else(|| UnitPath::top(key), |under| under.child(key));
+            let path = under.map_or_else(|| Keys::top(key), |under| under.child(key));
             let deeper = field
                 .value
                 .as_ref()
                 .map_or_else(Vec::new, |value| inner_paths(value, Some(&path)));
-            std::iter::once(path.as_str().to_owned()).chain(deeper)
+            std::iter::once(path).chain(deeper)
         })
         .collect()
 }
@@ -1057,7 +1054,7 @@ fn files_declared(
             };
             for (key, name, field) in nickel::named_fields(values) {
                 split
-                    .field(UnitPath::top(key), name, field, policy)
+                    .field(Keys::top(key), name, field, policy)
                     .map_err(|error| nickel::within(error, &format!("{file}#")))?;
             }
             Ok((file, split.into))
@@ -1075,13 +1072,7 @@ struct Split<'s, 'n> {
 impl Split<'_, '_> {
     /// Splits a field's value, whose name is written at `name`, under the policy its contracts
     /// mark: `gens.Seed` writes once.
-    fn field(
-        &mut self,
-        path: UnitPath,
-        name: TermPos,
-        field: &Field,
-        policy: &Policy,
-    ) -> Result<()> {
+    fn field(&mut self, path: Keys, name: TermPos, field: &Field, policy: &Policy) -> Result<()> {
         let Some(value) = &field.value else {
             return Ok(());
         };
@@ -1098,7 +1089,7 @@ impl Split<'_, '_> {
     /// did not write.
     fn value(
         &mut self,
-        path: UnitPath,
+        path: Keys,
         name: TermPos,
         expr: &NickelValue,
         policy: &Policy,
@@ -1160,7 +1151,7 @@ impl Split<'_, '_> {
     /// Declares one unit, `declared`, read from `expr`, whose name is written at `name`.
     fn unit(
         &mut self,
-        path: UnitPath,
+        path: Keys,
         name: TermPos,
         expr: &NickelValue,
         declared: Value,
@@ -1256,7 +1247,7 @@ impl Comments<'_> {
 }
 
 /// Reads an evaluated Nickel value, declared at `path`, as a meros value.
-fn value(path: &UnitPath, expr: &NickelValue) -> Result<Value> {
+fn value(path: &Keys, expr: &NickelValue) -> Result<Value> {
     if expr.as_record().is_some() {
         nickel::fields(expr)
             .filter_map(|(key, field)| field.value.as_ref().map(|field| (key, field)))

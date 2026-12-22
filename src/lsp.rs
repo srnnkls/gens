@@ -35,7 +35,7 @@ use crate::nickel::Reported;
 use crate::registry;
 use crate::state;
 use crate::trace::{self, Address, Basis};
-use crate::unit::{ProjectFile, UnitPath};
+use crate::unit::{Keys, ProjectFile, UnitPath};
 
 /// Serves the language server over stdin and stdout until the client shuts it down.
 pub(crate) fn serve() -> Result<()> {
@@ -423,10 +423,10 @@ impl Server<'_> {
         let mut units: Vec<UnitPath> = Vec::new();
         for key in &keys {
             let unit = match (units.last(), &key.step) {
-                (None, Step::Key(name)) => UnitPath::top(name),
-                (Some(above), Step::Key(name)) => above.child(name),
-                (Some(above), Step::Element(literal)) => above.element(literal),
-                (None, Step::Element(_)) => break,
+                (None, Step::Key(name)) => Keys::top(name).into(),
+                (Some(UnitPath::Value(above)), Step::Key(name)) => above.child(name).into(),
+                (Some(UnitPath::Value(above)), Step::Element(literal)) => above.element(literal),
+                (None, Step::Element(_)) | (Some(UnitPath::Element { .. }), _) => break,
             };
             units.push(unit);
         }
@@ -637,7 +637,7 @@ impl Errors<'_> {
         for (file, unit, reason) in refused {
             let message = format!("{file}#{unit}: {reason}");
             let at = declaration
-                .definition(file, Some(unit))
+                .definition(file, Some(&unit.clone().into()))
                 .and_then(|defined| {
                     let text = self.text(&defined.file)?;
                     let range = Lines::new(&text).range(defined.span.clone(), self.encoding);

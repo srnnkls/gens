@@ -17,7 +17,7 @@ use crate::state::{self, State};
 use crate::sync::{self, Changed, Existing};
 use crate::target;
 use crate::text::{self, Planned};
-use crate::unit::{Container, Lineage, ProjectFile, Provenance, Source, UnitPath, short};
+use crate::unit::{Container, Keys, Lineage, ProjectFile, Provenance, Source, UnitPath, short};
 
 mod markdown;
 mod terminal;
@@ -145,7 +145,7 @@ impl FromStr for Address {
 
     fn from_str(text: &str) -> std::result::Result<Self, Self::Err> {
         let (file, unit) = match text.split_once('#') {
-            Some((file, unit)) => (file, Some(UnitPath::try_from(unit.to_owned())?)),
+            Some((file, unit)) => (file, Some(unit.parse()?)),
             None => (text, None),
         };
         Ok(Self {
@@ -218,10 +218,12 @@ impl Held {
                 meros::units(format, bytes, schema)?
                     .into_iter()
                     .filter_map(|unit| match unit.current {
-                        Current::Present(value) => Some((UnitPath::recorded(&unit.key), value)),
+                        Current::Present(value) => {
+                            Some(UnitPath::try_from(&unit.key).map(|unit| (unit, value)))
+                        }
                         _ => None,
                     })
-                    .collect(),
+                    .collect::<std::result::Result<_, _>>()?,
             ),
             None => None,
         };
@@ -239,8 +241,10 @@ impl Held {
         if let Some(value) = units.get(unit) {
             return Some(shown(value, self.format));
         }
-        let keys = unit.keys()?;
-        let value = self.nickel.data_at(&self.path, &keys).ok()??;
+        let UnitPath::Value(keys) = unit else {
+            return None;
+        };
+        let value = self.nickel.data_at(&self.path, keys.as_slice()).ok()??;
         Some(shown(&from_json(value), self.format))
     }
 }
@@ -287,30 +291,21 @@ impl Reader<'_> {
     ) -> Part {
         let format = file.format().ok();
         let claimed = self.declaration.file(file);
-        let claim = claimed.and_then(|claimed| {
-            claimed
-                .units
-                .get_key_value(unit)
-                .or_else(|| claimed.units.get_key_value(&unit.declared()))
-        });
+        let claim = claimed.and_then(|claimed| claimed.claim(unit));
         let written = self.state.get(file);
         let entry = written.and_then(|written| {
+            let text = unit.to_string();
             written
                 .record
                 .entries
                 .iter()
-                .find(|(key, _)| UnitPath::recorded(key) == *unit)
+                .find(|(key, _)| key.as_str() == text)
                 .map(|(_, entry)| entry)
         });
-        let element = unit != &unit.declared();
-        let next = claim.and_then(|(key, claim)| {
-            if element {
-                element_literal(unit).map(str::to_owned)
-            } else if key == unit {
-                format.map(|format| shown(&claim.declared.value, format))
-            } else {
-                None
-            }
+        let element = matches!(unit, UnitPath::Element { .. });
+        let next = claim.and_then(|claim| match unit {
+            UnitPath::Element { literal, .. } => Some(literal.clone()),
+            UnitPath::Value(_) => format.map(|format| shown(&claim.declared.value, format)),
         });
         let standing = match refused {
             Some(reason) => Standing::Blocked(reason.to_owned()),
@@ -322,9 +317,9 @@ impl Reader<'_> {
             _ => next,
         };
         let keeping = match claim {
-            Some((key, claim)) => Some(if claim.declared.policy == Policy::CreateOnly {
+            Some(claim) => Some(if claim.declared.policy == Policy::CreateOnly {
                 Hold::Seeded
-            } else if !element && frozen(&claim.declared.value, claimed, key) {
+            } else if !element && frozen(&claim.declared.value, claimed, unit.keys()) {
                 Hold::Frozen
             } else {
                 Hold::Kept
@@ -338,7 +333,7 @@ impl Reader<'_> {
             .declaration
             .lineage(file, unit)
             .or_else(|| self.state.lineage(file, unit));
-        let (setter, proposed) = if let Some((_, claim)) = claim {
+        let (setter, proposed) = if let Some(claim) = claim {
             let setter = self.setter(claim.source, claim.set_in.as_ref());
             let proposed = self.proposed(claim.proposal.as_ref(), claim.source, element);
             (Some(setter), proposed)
@@ -465,11 +460,7 @@ impl Reader<'_> {
 }
 
 /// Whether a declared value is owned whole: a table, or a list not owned element by element.
-fn frozen(
-    value: &Value,
-    claimed: Option<&crate::declaration::ClaimedFile>,
-    unit: &UnitPath,
-) -> bool {
+fn frozen(value: &Value, claimed: Option<&crate::declaration::ClaimedFile>, unit: &Keys) -> bool {
     match value {
         Value::Map(_) => true,
         Value::List(_) => claimed
@@ -477,13 +468,6 @@ fn frozen(
             .is_none_or(|container| *container != Container::Set),
         _ => false,
     }
-}
-
-/// The literal a list element's address selects it by, as in `licenses.allow[="MIT"]`.
-fn element_literal(unit: &UnitPath) -> Option<&str> {
-    let text = unit.as_str();
-    let start = text.rfind("[=")? + 2;
-    text.get(start..text.len().checked_sub(1)?)
 }
 
 fn standing(outcome: &Outcome, entry: Option<&Entry>, declared: bool) -> Standing {
@@ -572,8 +556,7 @@ fn inline(value: &Value, format: Format, into: &mut String) {
                     into.push_str(", ");
                 }
                 if toml {
-                    into.push_str(UnitPath::top(key).as_str());
-                    into.push_str(" = ");
+                    let _ = write!(into, "{} = ", Keys::top(key));
                 } else {
                     into.push_str(&serde_json::Value::String(key.clone()).to_string());
                     into.push_str(": ");
@@ -668,13 +651,13 @@ pub(crate) fn trace(
             Basis::Evaluated(declaration) => sync::refused(root, declaration, &state)?
                 .into_iter()
                 .filter(|(refused, _, _)| *refused == file)
-                .map(|(_, unit, reason)| (unit.clone(), reason.to_owned()))
+                .map(|(_, unit, reason)| (UnitPath::from(unit.clone()), reason.to_owned()))
                 .collect(),
             Basis::Recorded(_) => BTreeMap::new(),
         };
         let mut parts = Vec::new();
         for (key, outcome) in plan.targets().flat_map(meros::TargetPlan::outcomes) {
-            let unit = UnitPath::recorded(key);
+            let unit = UnitPath::try_from(key)?;
             if address
                 .unit
                 .as_ref()
@@ -718,8 +701,9 @@ fn owned_container(
 ) -> bool {
     let containers = target::containers(declaration.file(file), state.get(file));
     containers
-        .keys()
-        .any(|container| container != unit && container.covers(unit))
+        .into_keys()
+        .map(UnitPath::from)
+        .any(|container| container != *unit && container.covers(unit))
 }
 
 /// How gens came to hold a value as its own: by writing it, or by adopting it as the file held
@@ -1049,26 +1033,18 @@ impl Part {
         let Some(unit) = &self.unit else {
             return (String::new(), Cell::Value(None));
         };
-        let below = |unit: &UnitPath| match address {
-            Some(address) => {
-                let rest = unit
-                    .as_str()
-                    .get(address.as_str().len()..)
-                    .unwrap_or_default();
-                rest.strip_prefix('.').unwrap_or(rest).to_owned()
-            }
-            None => unit.as_str().to_owned(),
+        let below = address.map_or_else(
+            || unit.keys().to_string(),
+            |address| unit.keys().below(address.keys()),
+        );
+        let cell = match unit {
+            UnitPath::Element { literal, .. } => Cell::Element {
+                literal: literal.clone(),
+                present: self.held.is_some(),
+            },
+            UnitPath::Value(_) => Cell::Value(self.held.clone()),
         };
-        match element_literal(unit) {
-            Some(literal) if *unit != unit.declared() => (
-                below(&unit.declared()),
-                Cell::Element {
-                    literal: literal.to_owned(),
-                    present: self.held.is_some(),
-                },
-            ),
-            _ => (below(unit), Cell::Value(self.held.clone())),
-        }
+        (below, cell)
     }
 }
 
@@ -1159,8 +1135,6 @@ impl Error for Untraced {}
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    type TestResult = std::result::Result<(), Box<dyn Error>>;
 
     #[test]
     fn values_show_inline_as_their_file_writes_them() {
@@ -1358,11 +1332,4 @@ resolution, in a trace / ending a sync line
   gens.ncl cannot keep 120, since no override reaches it; to write 100, run gens sync --replace
   --replace replaces it
 "#;
-
-    #[test]
-    fn a_list_element_is_shown_by_its_literal() -> TestResult {
-        let element = UnitPath::try_from(r#"licenses.allow[="MIT"]"#.to_owned())?;
-        assert_eq!(element_literal(&element), Some(r#""MIT""#));
-        Ok(())
-    }
 }
