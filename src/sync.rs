@@ -37,6 +37,8 @@ pub(crate) enum Existing {
     Leave,
     Adopt,
     Replace,
+    /// Leaves values, and merges what the package changes into an edited file written whole.
+    Merge,
     Kept(BTreeSet<(ProjectFile, Option<UnitPath>)>),
 }
 
@@ -45,7 +47,7 @@ impl Existing {
     /// file holds the value the package declares there.
     pub(crate) fn takes(&self, file: &ProjectFile, unit: Option<&UnitPath>, agrees: bool) -> bool {
         match self {
-            Self::Leave => false,
+            Self::Leave | Self::Merge => false,
             Self::Adopt => agrees,
             Self::Replace => true,
             Self::Kept(kept) => agrees || kept.contains(&(file.clone(), unit.cloned())),
@@ -77,7 +79,10 @@ impl Change {
 
     /// Whether the sync left the unit or file as it is.
     pub(crate) fn left(&self) -> bool {
-        matches!(self.changed, Changed::Conflict(..) | Changed::Refused(_))
+        matches!(
+            self.changed,
+            Changed::Conflict(..) | Changed::Refused(_) | Changed::Overlaps
+        )
     }
 }
 
@@ -88,6 +93,12 @@ pub(crate) enum Changed {
     Replaced,
     Removed,
     Released,
+    /// Given what the package changes beside the project's edits.
+    Merged,
+    /// Given both versions of the lines the package and the project change, between markers.
+    Marked,
+    /// Left as it is: the package and the project change the same lines.
+    Overlaps,
     /// Given the execute bits its text is marked with.
     Executable,
     Forced(ValueCause),
@@ -120,6 +131,8 @@ pub(crate) enum Verdict {
     Pending,
     /// An owned value was edited, or a declared unit has no place; nothing was written.
     Conflicted,
+    /// The files are written, some with overlapping changes left to resolve.
+    Marked,
 }
 
 /// What a sync did.
@@ -187,7 +200,7 @@ pub(crate) fn sync(
     }));
     changes.sort_by(|change, other| change.file.cmp(&other.file));
     let verdict = verdict(&changes, action);
-    if action == Action::Apply && verdict == Verdict::Aligned {
+    if action == Action::Apply && matches!(verdict, Verdict::Aligned | Verdict::Marked) {
         let applied = meros::apply(plan)?;
         text::apply(root, &texts)?;
         let mut written = written(root, applied, &declaration, &state, &absent, &unchanged)?;
@@ -421,13 +434,15 @@ fn changes(
 }
 
 fn verdict(changes: &[Change], action: Action) -> Verdict {
-    if changes
-        .iter()
-        .any(|change| matches!(change.changed, Changed::Conflict(..) | Changed::Refused(_)))
-    {
+    if changes.iter().any(Change::left) {
         Verdict::Conflicted
     } else if action == Action::Check && !changes.is_empty() {
         Verdict::Pending
+    } else if changes
+        .iter()
+        .any(|change| change.changed == Changed::Marked)
+    {
+        Verdict::Marked
     } else {
         Verdict::Aligned
     }
@@ -554,12 +569,17 @@ impl fmt::Display for Change {
             (Changed::Removed, Some(held), _) => write!(f, ": removed {held}{by}"),
             (Changed::Removed, None, _) => write!(f, ": removed{by}"),
             (Changed::Released, _, _) => write!(f, ": released to the project{by}"),
+            (Changed::Merged, _, _) => write!(f, ": merged with the project's edits{by}"),
+            (Changed::Marked, _, _) => write!(
+                f,
+                ": merged with the project's edits, which overlap; resolve the marked lines{by}"
+            ),
             (Changed::Executable, _, _) => write!(f, ": made executable{by}"),
             (Changed::Forced(cause), _, _) => write!(f, ": forced, {}{by}", value_cause(*cause)),
-            (Changed::Conflict(..) | Changed::Refused(_), _, _) => {
+            (Changed::Conflict(..) | Changed::Refused(_) | Changed::Overlaps, _, _) => {
                 let (said, flags) = self.part.conflict_said();
                 let by = match self.changed {
-                    Changed::Conflict(Cause::Value(_), _) => by.as_str(),
+                    Changed::Conflict(Cause::Value(_), _) | Changed::Overlaps => by.as_str(),
                     _ => "",
                 };
                 write!(f, ": conflict, {said}{by}")?;

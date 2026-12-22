@@ -127,13 +127,22 @@ Cargo.toml#package.repository = "https://github.com/srnnkls/gens"
 
 gens writes a value only where the file holds what gens last wrote there, or nothing. Where a
 file holds a value gens did not write, set before gens or edited since, or lacks one gens wrote,
-the value is in conflict, and the sync writes nothing until each conflict is resolved, toward one
-side:
+the value is in conflict, and the sync writes nothing until each conflict is resolved:
 
 - `--keep`, toward the file: gens writes the file's value into `gens.ncl` as an override at the
   path the package defines the value at, and records it as its own from then on.
 - `--replace`, toward the package: gens records the value as its own and writes the package's
   value over the file's, or where the file lacks it.
+- `--merge`, toward both, for an edited file gens writes whole: the edits stay, and gens merges
+  what the package changes into the file from then on. Conflicts over values stay.
+
+A merged file takes the package's changes on each sync, as git merges a branch. Where the package
+changes lines the project edited, or lines next to them, the file is in conflict; `--merge` then
+writes both versions into it between markers, the file's as `ours` and the package's as `theirs`,
+and gens syncs again once the markers are gone. To merge, gens needs the text it last wrote: the
+package's while that has not changed, or a version in git's history; with neither, it refuses.
+`.gens/state.ncl` holds the text a file was last merged with, and `--replace` makes the file
+gens's again.
 
 A value the file already holds where the package declares the same one is not gens's either: gens
 did not write it, so it neither updates nor removes it. `--adopt` takes over every such value
@@ -270,7 +279,8 @@ A file only gens writes is data too, when gens can parse it: `".config/mise/conf
 created goes once nothing it wrote is left in it. Text writes a file whole, for formats gens
 cannot edit, like Pkl: `".loqui/hk/rust.pkl" = import "hk.pkl" as 'Text`. gens owns the whole
 text and reports and retracts it like a value: it creates the file, replaces it while it holds
-what gens wrote, conflicts once someone edits it, and removes it when no package writes it.
+what gens wrote, conflicts once someone edits it, unless it [merges](#conflicts) the edits, and
+removes it when no package writes it.
 `gens trace .loqui/hk/rust.pkl` names its source. A template stays a file in its own format,
 with Nickel interpolations where values go, `python = "%{python}"`, and imports as a function of
 those values: `".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) { python = "3.13" }`.

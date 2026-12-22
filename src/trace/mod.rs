@@ -13,7 +13,7 @@ use meros::{Cause, Current, Entry, Force, Format, Outcome, Policy, Schema, Value
 use crate::Result;
 use crate::declaration::{Declaration, Definition, Places, Proposal};
 use crate::nickel::Nickel;
-use crate::state::{self, State};
+use crate::state::{self, Kept, State};
 use crate::sync::{self, Changed, Existing};
 use crate::target;
 use crate::text::{self, Planned};
@@ -80,6 +80,9 @@ pub(crate) enum Standing {
     Released,
     Unexecutable,
     Forced(&'static str),
+    Merged,
+    Merging,
+    Overlapping,
     Edited,
     Foreign,
     Deleted,
@@ -95,6 +98,7 @@ pub(crate) enum Hold {
     Seeded,
     Scaffold,
     Frozen,
+    Merged,
 }
 
 /// Who set a value: a registry's entry; the project, at a place of its own when known; the
@@ -382,11 +386,16 @@ impl Reader<'_> {
             .and_then(|written| written.text.as_ref());
         let changed = planned.and_then(|planned| planned.changed.as_ref());
         let as_written = written.is_some_and(|written| {
-            planned.and_then(|planned| planned.read.as_deref()) == Some(written.hash.as_str())
+            planned.and_then(|planned| planned.read.as_deref()) == Some(&*written.kept.hash())
         });
         let standing = match (changed, written) {
             (Some(changed), _) if self.evaluated => changed_standing(changed),
-            (_, Some(written)) if written.seeded && !as_written => Standing::Seeded,
+            (_, Some(written)) if matches!(written.kept, Kept::Seeded(_)) && !as_written => {
+                Standing::Seeded
+            }
+            (_, Some(written)) if matches!(written.kept, Kept::Merged(_)) && !as_written => {
+                Standing::Merged
+            }
             (None, Some(_)) | (Some(Changed::Removed), _) => Standing::Written,
             (None, None) => Standing::Declared,
             (Some(_), _) => Standing::Edited,
@@ -397,10 +406,10 @@ impl Reader<'_> {
             .or_else(|| self.state.get(file)?.text_lineage());
         let (setter, proposed, hold) = if let Some(text) = declared {
             let setter = self.setter(text.source, text.set_in.as_ref());
-            let hold = if text.policy == Policy::CreateOnly {
-                Hold::Scaffold
-            } else {
-                Hold::Kept
+            let hold = match written.map(|written| &written.kept) {
+                _ if text.policy == Policy::CreateOnly => Hold::Scaffold,
+                Some(Kept::Merged(_)) => Hold::Merged,
+                _ => Hold::Kept,
             };
             let proposed = self.proposed(text.proposal.as_ref(), text.source, false);
             (Some(setter), proposed, Some(hold))
@@ -408,16 +417,14 @@ impl Reader<'_> {
             let setter = lineage
                 .as_ref()
                 .map(|lineage| recorded_setter(lineage.source));
-            let hold = written.map(|written| {
-                if written.seeded {
-                    Hold::Scaffold
-                } else {
-                    Hold::Kept
-                }
+            let hold = written.map(|written| match written.kept {
+                Kept::Seeded(_) => Hold::Scaffold,
+                Kept::Merged(_) => Hold::Merged,
+                Kept::Written(_) | Kept::Adopted(_) => Hold::Kept,
             });
             (setter, Proposed::Unknown, hold)
         };
-        let acquired = if written.is_some_and(|written| written.adopted) {
+        let acquired = if written.is_some_and(|text| matches!(text.kept, Kept::Adopted(_))) {
             Acquired::Adopted
         } else {
             Acquired::Wrote
@@ -536,6 +543,8 @@ fn changed_standing(changed: &Changed) -> Standing {
         Changed::Replaced => Standing::Replaced,
         Changed::Removed => Standing::Dropped,
         Changed::Released => Standing::Released,
+        Changed::Merged => Standing::Merging,
+        Changed::Marked | Changed::Overlaps => Standing::Overlapping,
         Changed::Executable => Standing::Unexecutable,
         Changed::Forced(cause) => Standing::Forced(sync::value_cause(*cause)),
         Changed::Conflict(cause, recorded) => conflict_standing(*cause, *recorded),
@@ -796,6 +805,18 @@ impl Standing {
                 Tone::Pending,
                 format!("{cause}; gens writes {next} over it"),
             ),
+            Self::Merged => (
+                Tone::Settled,
+                "the project's edits, merged with what gens writes".to_owned(),
+            ),
+            Self::Merging => (
+                Tone::Pending,
+                "edited by the project; gens merges what the package changes into it".to_owned(),
+            ),
+            Self::Overlapping => (
+                Tone::Conflict,
+                "the package changes lines the project edited".to_owned(),
+            ),
             Self::Edited => (
                 Tone::Conflict,
                 match held {
@@ -828,6 +849,10 @@ impl Standing {
 pub(crate) enum Resolution {
     Adopt,
     Choose(Keep),
+    /// As `Choose`, or by merging what the package changes into the file.
+    Merge(Keep),
+    /// Marks both versions of the lines both change in the file, or takes the package's.
+    Mark,
     Restore,
 }
 
@@ -852,6 +877,13 @@ impl Resolution {
         match self {
             Self::Adopt => "to have gens keep it in sync, run gens sync --adopt".to_owned(),
             Self::Restore => format!("to write {next} again, run gens sync --replace"),
+            Self::Merge(keep) => format!(
+                "to merge what the package changes into it, run gens sync --merge; {}",
+                Self::Choose(keep.clone()).said(Some(held), Some(next))
+            ),
+            Self::Mark => {
+                format!("to mark both versions in the file, run gens sync --merge; {replace}")
+            }
             Self::Choose(Keep::Flag) => format!("to keep {held}, run gens sync --keep; {replace}"),
             Self::Choose(Keep::Change(place)) => {
                 format!("to keep {held}, change {}; {replace}", plain(place))
@@ -873,6 +905,10 @@ impl Resolution {
         match self {
             Self::Adopt => "--adopt takes it over".to_owned(),
             Self::Restore => "--replace writes it again".to_owned(),
+            Self::Merge(keep) => {
+                format!("--merge merges it, {}", Self::Choose(keep.clone()).flags())
+            }
+            Self::Mark => "--merge marks both versions in it, --replace replaces it".to_owned(),
             Self::Choose(Keep::Flag) => "--keep keeps it, --replace replaces it".to_owned(),
             Self::Choose(Keep::Change(place)) => {
                 format!("change {} to keep it, --replace replaces it", plain(place))
@@ -892,6 +928,7 @@ impl Hold {
             Self::Seeded => "seeded once",
             Self::Scaffold => "seeded, gens's until the project edits it",
             Self::Frozen => "frozen as one value",
+            Self::Merged => "merged with the project's edits",
         }
     }
 }
@@ -909,8 +946,14 @@ impl Part {
         Some(match self.standing {
             Standing::Declared => Resolution::Adopt,
             Standing::Deleted => Resolution::Restore,
+            Standing::Overlapping => Resolution::Mark,
             Standing::Edited | Standing::Foreign => {
-                Resolution::Choose(match (&self.setter, &self.lineage) {
+                let settle = if self.unit.is_none() && self.standing == Standing::Edited {
+                    Resolution::Merge
+                } else {
+                    Resolution::Choose
+                };
+                settle(match (&self.setter, &self.lineage) {
                     _ if self.keepable().is_some() => Keep::Flag,
                     (Some(Setter::Registry), Some(lineage)) if lineage.origin.is_derived() => {
                         Keep::Derived(lineage.origin.to_string())
@@ -1228,6 +1271,9 @@ mod tests {
             Standing::Released,
             Standing::Unexecutable,
             Standing::Forced("holds a comment"),
+            Standing::Merged,
+            Standing::Merging,
+            Standing::Overlapping,
             Standing::Edited,
             Standing::Foreign,
             Standing::Deleted,
@@ -1244,7 +1290,13 @@ mod tests {
             }
         }
         page.push_str("keeping\n");
-        for hold in [Hold::Kept, Hold::Seeded, Hold::Scaffold, Hold::Frozen] {
+        for hold in [
+            Hold::Kept,
+            Hold::Seeded,
+            Hold::Scaffold,
+            Hold::Frozen,
+            Hold::Merged,
+        ] {
             let _ = writeln!(page, "  {hold:?}: {}", hold.said());
         }
     }
@@ -1300,6 +1352,8 @@ mod tests {
             Resolution::Choose(Keep::Derived("github.rulesets".to_owned())),
             Resolution::Choose(Keep::Inputs),
             Resolution::Choose(Keep::Unreachable),
+            Resolution::Merge(Keep::Flag),
+            Resolution::Mark,
         ];
         for resolution in resolutions {
             let _ = writeln!(page, "  {}", resolution.said(HELD, NEXT));
@@ -1332,6 +1386,9 @@ mod tests {
   Released: no package writes it any more; gens leaves it to the project
   Unexecutable: as gens wrote it, but not executable; gens sets its execute bits | adopted: as gens adopted it, but not executable; gens sets its execute bits
   Forced("holds a comment"): holds a comment; gens writes 100 over it
+  Merged: the project's edits, merged with what gens writes
+  Merging: edited by the project; gens merges what the package changes into it
+  Overlapping: the package changes lines the project edited
   Edited: edited to 120 since gens wrote it; gens would write 100 | adopted: edited to 120 since gens adopted it; gens would write 100
   Foreign: 120 set outside gens; gens would write 100
   Deleted: deleted since gens wrote it; gens would write 100 | adopted: deleted since gens adopted it; gens would write 100
@@ -1342,6 +1399,7 @@ keeping
   Seeded: seeded once
   Scaffold: seeded, gens's until the project edits it
   Frozen: frozen as one value
+  Merged: merged with the project's edits
 who set it / the default
   loqui default / 100, loqui 613f0bb rust/rustfmt.toml:2
   set in gens.ncl:5 / none, an input the project sets; loqui 613f0bb
@@ -1366,5 +1424,9 @@ resolution, in a trace / ending a sync line
   --replace replaces it
   gens.ncl cannot keep 120, since no override reaches it; to write 100, run gens sync --replace
   --replace replaces it
+  to merge what the package changes into it, run gens sync --merge; to keep 120, run gens sync --keep; to write 100, run gens sync --replace
+  --merge merges it, --keep keeps it, --replace replaces it
+  to mark both versions in the file, run gens sync --merge; to write 100, run gens sync --replace
+  --merge marks both versions in it, --replace replaces it
 "#;
 }

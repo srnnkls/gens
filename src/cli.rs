@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::error::ErrorKind;
+use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Id, Parser, Subcommand};
 
 use crate::init::Entry;
 use crate::trace::Address;
@@ -62,7 +63,7 @@ pub(crate) struct SyncArgs {
     #[arg(long, conflicts_with = "keep")]
     pub(crate) check: bool,
     #[command(flatten)]
-    pub(crate) settle: Settle,
+    pub(crate) settle: Option<Settle>,
 }
 
 #[derive(Debug, Args)]
@@ -92,7 +93,7 @@ pub(crate) struct InitArgs {
     #[arg(long, requires = "git")]
     pub(crate) rev: Option<String>,
     #[command(flatten)]
-    pub(crate) settle: Settle,
+    pub(crate) settle: Option<Settle>,
     /// Sets a package value in `gens.ncl`, as `go.module=example.com/demo`; the value is a string,
     /// or an environment variable's, as `go.module=@env:MODULE`. `PATH:=TERM` sets a Nickel term,
     /// as `license.terms:='Mit { holder = "Ines Bakker", year = "2024" }`.
@@ -107,24 +108,81 @@ pub(crate) struct InitArgs {
     pub(crate) yes: bool,
 }
 
-/// How a sync settles the values the files hold that gens did not write, or lack though gens
-/// wrote them; one way at most, none leaving them to conflict.
-#[derive(Debug, Args)]
-#[group(multiple = false)]
-pub(crate) struct Settle {
-    /// Settles each conflict toward the file: writes the file's value into `gens.ncl` as an
-    /// override, and records it as gens's; records values that already agree too.
-    #[arg(long)]
-    pub(crate) keep: bool,
-    /// Settles each conflict toward the package: records the value as gens's and writes the
-    /// package's over the file's, or where the file lacks it; records values that already agree
-    /// too.
-    #[arg(long)]
-    pub(crate) replace: bool,
-    /// Records as gens's the values the files already hold where packages declare the same,
-    /// writing nothing; leaves conflicts as they are.
-    #[arg(long)]
-    pub(crate) adopt: bool,
+/// How a sync settles the values the files hold that gens did not write, or lack though it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Settle {
+    Keep,
+    Replace,
+    Adopt,
+    Merge,
+}
+
+impl Settle {
+    const GROUP: &str = "settle";
+
+    const FLAGS: [(Self, &str, &str); 4] = [
+        (
+            Self::Keep,
+            "keep",
+            "Settles each conflict toward the file: writes the file's value into `gens.ncl` as an \
+             override, and records it as gens's; records values that already agree too",
+        ),
+        (
+            Self::Replace,
+            "replace",
+            "Settles each conflict toward the package: records the value as gens's and writes the \
+             package's over the file's, or where the file lacks it; records values that already \
+             agree too",
+        ),
+        (
+            Self::Adopt,
+            "adopt",
+            "Records as gens's the values the files already hold where packages declare the same, \
+             writing nothing; leaves conflicts as they are",
+        ),
+        (
+            Self::Merge,
+            "merge",
+            "Keeps the edits of each file gens writes whole and merges what its package changes \
+             into it, now and from then on; leaves conflicts over values as they are",
+        ),
+    ];
+}
+
+impl Args for Settle {
+    fn group_id() -> Option<Id> {
+        Some(Self::GROUP.into())
+    }
+
+    fn augment_args(command: clap::Command) -> clap::Command {
+        let flag = |(_, name, help)| {
+            Arg::new(name)
+                .long(name)
+                .help(help)
+                .action(ArgAction::SetTrue)
+        };
+        command
+            .args(Self::FLAGS.map(flag))
+            .group(ArgGroup::new(Self::GROUP).args(Self::FLAGS.map(|(_, name, _)| name)))
+    }
+
+    fn augment_args_for_update(command: clap::Command) -> clap::Command {
+        Self::augment_args(command)
+    }
+}
+
+impl FromArgMatches for Settle {
+    fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+        Self::FLAGS
+            .into_iter()
+            .find_map(|(settle, name, _)| matches.get_flag(name).then_some(settle))
+            .ok_or_else(|| clap::Error::new(ErrorKind::MissingRequiredArgument))
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
 }
 
 fn named<T: From<String>>(argument: &str) -> Result<(String, T), String> {
@@ -138,12 +196,34 @@ fn named<T: From<String>>(argument: &str) -> Result<(String, T), String> {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
+    use clap::{CommandFactory, Parser as _};
 
-    use super::Cli;
+    use super::{Cli, Command, Settle};
 
     #[test]
     fn cli_is_well_formed() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn a_sync_settles_one_way_at_most() {
+        let settle = |flags: &[&str]| {
+            let arguments = ["gens", "sync"].iter().chain(flags);
+            match Cli::try_parse_from(arguments).ok()?.command {
+                Command::Sync(sync) => Some(sync.settle),
+                _ => None,
+            }
+        };
+        assert_eq!(settle(&[]), Some(None));
+        for (way, flag) in [
+            (Settle::Keep, "--keep"),
+            (Settle::Replace, "--replace"),
+            (Settle::Adopt, "--adopt"),
+            (Settle::Merge, "--merge"),
+        ] {
+            assert_eq!(settle(&[flag]), Some(Some(way)));
+        }
+        assert_eq!(settle(&["--keep", "--merge"]), None);
+        assert_eq!(settle(&["--check", "--keep"]), None);
     }
 }
