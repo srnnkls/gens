@@ -31,9 +31,9 @@ use crate::Result;
 use crate::declaration::{Declaration, Definition};
 use crate::fetch::Pins;
 use crate::locate::{self, Step};
-use crate::nickel::Reported;
+use crate::nickel::{Nickel, Reported};
 use crate::registry;
-use crate::state;
+use crate::state::{self, Written};
 use crate::trace::{self, Address, Basis};
 use crate::unit::{Keys, ProjectFile, UnitPath, UnitSite};
 
@@ -420,9 +420,9 @@ impl Server<'_> {
             return Ok(None);
         };
         let keys = locate::keys_at(format, &text, offset);
-        let mut units: Vec<UnitPath> = Vec::new();
+        let mut units: Vec<(UnitPath, &locate::Key)> = Vec::new();
         for key in &keys {
-            let unit = match (units.last(), &key.step) {
+            let unit = match (units.last().map(|(unit, _)| unit), &key.step) {
                 (None, Step::Key(name)) => Keys::top(name).into(),
                 (Some(UnitPath::Declared(UnitSite::Value(above))), Step::Key(name)) => {
                     above.child(name).into()
@@ -430,17 +430,22 @@ impl Server<'_> {
                 (Some(UnitPath::Declared(UnitSite::Value(above))), Step::Element(literal)) => {
                     above.element(literal)
                 }
-                (None, Step::Element(_)) | (Some(_), _) => break,
+                (Some(UnitPath::Declared(UnitSite::Value(list))), Step::Item(index)) => {
+                    match table(written, list, *index, &path, &text) {
+                        Some(table) => table,
+                        None => continue,
+                    }
+                }
+                (None, Step::Element(_) | Step::Item(_)) | (Some(_), _) => break,
             };
-            units.push(unit);
+            units.push((unit, key));
         }
         let span = |key: &locate::Key| Some(key.span.clone()).filter(|span| !span.is_empty());
         let found = units
             .iter()
-            .zip(&keys)
             .rev()
             .find(|(unit, _)| written.lineage(unit).is_some());
-        let (unit, units, span) = match (found, units.last().zip(keys.last())) {
+        let (unit, units, span) = match (found, units.last()) {
             (Some((unit, key)), _) => (unit.clone(), vec![unit.clone()], span(key)),
             (None, Some((container, key))) => {
                 let inside = written.origins.keys();
@@ -741,6 +746,34 @@ fn is_nickel(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "ncl")
 }
 
+/// The table gens recorded of a keyed list that a file's `text` holds there at `index`.
+fn table(
+    written: &Written,
+    list: &Keys,
+    index: usize,
+    path: &Path,
+    text: &str,
+) -> Option<UnitPath> {
+    let mut recorded = written
+        .origins
+        .keys()
+        .filter_map(|unit| match unit {
+            UnitPath::Declared(UnitSite::Listed(listed)) if unit.keys() == list => {
+                Some((unit, listed))
+            }
+            _ => None,
+        })
+        .peekable();
+    recorded.peek()?;
+    let mut nickel = Nickel::new([]);
+    nickel.source(path, text.to_owned());
+    let held = nickel.data_at(path, list.as_slice()).ok()??;
+    let held = held.get(index)?;
+    recorded
+        .find(|(_, listed)| listed.names(held))
+        .map(|(unit, _)| unit.clone())
+}
+
 /// The root of the project whose `gens.ncl` a document is.
 fn declaration_root(uri: &Url) -> Option<PathBuf> {
     let path = local(uri)?;
@@ -867,7 +900,7 @@ fn saturate(count: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nickel::{self, Nickel};
+    use crate::nickel;
 
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -1009,6 +1042,54 @@ mod tests {
                 .iter()
                 .any(|related| related.location.uri.path().ends_with("broken.ncl"))
         );
+        Ok(())
+    }
+
+    /// The unit located at the first character of `marker` in a project's `deny.toml`.
+    fn located(root: &Path, text: &str, marker: &str) -> Result<Option<String>> {
+        let (connection, _client) = Connection::memory();
+        let uri = Url::from_file_path(root.join("deny.toml")).map_err(|()| "no file URL")?;
+        let server = Server {
+            connection: &connection,
+            encoding: Encoding::Utf16,
+            documents: HashMap::from([(uri.clone(), text.to_owned())]),
+            projects: HashMap::new(),
+            pending: BTreeSet::new(),
+            due: None,
+        };
+        let offset = text.find(marker).ok_or("no marker")?;
+        let position = Lines::new(text).position(offset, server.encoding);
+        let document = lsp_types::TextDocumentIdentifier { uri };
+        let located = server.locate(&TextDocumentPositionParams::new(document, position))?;
+        Ok(located.and_then(|located| Some(located.unit?.to_string())))
+    }
+
+    #[test]
+    fn a_position_in_a_list_of_tables_is_in_the_table_recorded_or_the_list_owned_whole()
+    -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let root = fs::canonicalize(dir.path())?;
+        fs::create_dir(root.join(".gens"))?;
+        fs::write(root.join("gens.ncl"), "{}")?;
+        fs::write(
+            root.join(".gens/state.ncl"),
+            r#"{ "deny.toml".origins = {
+                "deny[crate=\"redb\"]" = "deny/deny.redb",
+                skip = "deny/deny.skip",
+            } }"#,
+        )?;
+        let text = "[[deny]]\ncrate = \"regex\"\n\n[[deny]] # ours\ncrate = \"redb\"\nwrappers = [\"store\"]\n\n[[skip]]\nname = \"syn\"\n";
+        fs::write(root.join("deny.toml"), text)?;
+        for (marker, unit) in [
+            ("\"regex\"", None),
+            ("[[deny]] # ours", Some(r#"deny[crate="redb"]"#)),
+            ("\"store\"", Some(r#"deny[crate="redb"]"#)),
+            ("[[skip]]", Some("skip")),
+            ("\"syn\"", Some("skip")),
+        ] {
+            let found = located(&root, text, marker)?;
+            assert_eq!(found.as_deref(), unit, "{marker}");
+        }
         Ok(())
     }
 

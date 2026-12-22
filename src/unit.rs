@@ -313,18 +313,21 @@ impl Listed {
         format!("[{}={id}]", Keys::top(&self.by))
     }
 
+    /// Whether a table a file holds in the list is this one.
+    pub(crate) fn names(&self, table: &serde_json::Value) -> bool {
+        table.get(&self.by).is_some_and(|held| match &self.id {
+            Id::Text(text) => held == text,
+            Id::Integer(number) => held == number,
+            Id::Boolean(boolean) => held == boolean,
+        })
+    }
+
     /// The table as a list holds it, without the field telling it apart.
     pub(crate) fn among(&self, list: serde_json::Value) -> Option<serde_json::Value> {
         let serde_json::Value::Array(tables) = list else {
             return None;
         };
-        let mut table = tables.into_iter().find(|table| {
-            table.get(&self.by).is_some_and(|held| match &self.id {
-                Id::Text(text) => held == text,
-                Id::Integer(number) => held == number,
-                Id::Boolean(boolean) => held == boolean,
-            })
-        })?;
+        let mut table = tables.into_iter().find(|table| self.names(table))?;
         table.as_object_mut()?.remove(&self.by);
         Some(table)
     }
