@@ -9,22 +9,22 @@ use std::path::{Path, PathBuf};
 
 use meros::{Declared, Policy, Value};
 
-use crate::unit::{Container, Lineage, Origin, ProjectFile, Provenance, Source, UnitPath};
+use crate::unit::{Container, Keys, Lineage, Origin, ProjectFile, Provenance, Source, UnitPath};
 
 /// What one package output declares for one file: its units, the containers they lie in, each
 /// unit's path inside the output's value, and who set each unit's value where the registry did
 /// not; or the file's whole text.
 #[derive(Debug, Default)]
 pub(crate) struct FileDeclaration {
-    pub(crate) units: BTreeMap<UnitPath, Declared>,
-    pub(crate) containers: BTreeMap<UnitPath, Container>,
-    pub(crate) inner: BTreeMap<UnitPath, String>,
-    pub(crate) sources: BTreeMap<UnitPath, Source>,
-    pub(crate) refused: BTreeMap<UnitPath, Refusal>,
-    pub(crate) defined: BTreeMap<UnitPath, Definition>,
-    pub(crate) own: BTreeMap<UnitPath, Definition>,
-    pub(crate) proposals: BTreeMap<UnitPath, Proposal>,
-    pub(crate) set_in: BTreeMap<UnitPath, Definition>,
+    pub(crate) units: BTreeMap<Keys, Declared>,
+    pub(crate) containers: BTreeMap<Keys, Container>,
+    pub(crate) inner: BTreeMap<Keys, Keys>,
+    pub(crate) sources: BTreeMap<Keys, Source>,
+    pub(crate) refused: BTreeMap<Keys, Refusal>,
+    pub(crate) defined: BTreeMap<Keys, Definition>,
+    pub(crate) own: BTreeMap<Keys, Definition>,
+    pub(crate) proposals: BTreeMap<Keys, Proposal>,
+    pub(crate) set_in: BTreeMap<Keys, Definition>,
     pub(crate) text: Option<Text>,
 }
 
@@ -184,14 +184,19 @@ pub(crate) struct Claim {
 /// registry providing each package.
 #[derive(Debug, Default)]
 pub(crate) struct ClaimedFile {
-    pub(crate) units: BTreeMap<UnitPath, Claim>,
-    pub(crate) containers: BTreeMap<UnitPath, Container>,
-    pub(crate) refused: BTreeMap<UnitPath, Refusal>,
+    pub(crate) units: BTreeMap<Keys, Claim>,
+    pub(crate) containers: BTreeMap<Keys, Container>,
+    pub(crate) refused: BTreeMap<Keys, Refusal>,
     pub(crate) text: Option<(Text, Origin)>,
     pub(crate) registries: BTreeMap<String, Provenance>,
 }
 
 impl ClaimedFile {
+    /// The declared value a unit is, or is an element of.
+    pub(crate) fn claim(&self, unit: &UnitPath) -> Option<&Claim> {
+        self.units.get(unit.keys())
+    }
+
     /// The output declaring a unit, or the whole file; the first one found.
     fn owner(&self) -> Option<&Origin> {
         self.text
@@ -247,9 +252,9 @@ impl Places {
 pub(crate) enum Overlap {
     Unit {
         file: ProjectFile,
-        unit: UnitPath,
+        unit: Keys,
         origin: Origin,
-        other: UnitPath,
+        other: Keys,
         owner: Origin,
     },
     Whole {
@@ -279,9 +284,7 @@ impl Declaration {
                 let mut proposals = declaration.proposals;
                 let mut set_in = declaration.set_in;
                 for (unit, declared) in declaration.units {
-                    let origin = output
-                        .origin
-                        .within(declaration.inner.get(&unit).map(String::as_str));
+                    let origin = output.origin.within(declaration.inner.get(&unit));
                     if let Some((other, claim)) =
                         claimed.units.iter().find(|(other, _)| unit.overlaps(other))
                     {
@@ -327,7 +330,7 @@ impl Declaration {
     }
 
     /// The units a layout refuses to write, and why.
-    pub(crate) fn refused(&self) -> impl Iterator<Item = (&ProjectFile, &UnitPath, &Refusal)> {
+    pub(crate) fn refused(&self) -> impl Iterator<Item = (&ProjectFile, &Keys, &Refusal)> {
         self.files.iter().flat_map(|(file, claimed)| {
             claimed
                 .refused
@@ -365,12 +368,7 @@ impl Declaration {
         let Some(unit) = unit else {
             return claimed.text.as_ref()?.0.defined.as_ref();
         };
-        let units = &claimed.units;
-        units
-            .get(unit)
-            .or_else(|| units.get(&unit.declared()))?
-            .defined
-            .as_ref()
+        claimed.claim(unit)?.defined.as_ref()
     }
 
     /// Where the registries' entries alone write the value of a unit, or of the list it is an
@@ -383,12 +381,7 @@ impl Declaration {
         let claimed = self.files.get(file)?;
         let proposal = match unit {
             None => claimed.text.as_ref()?.0.proposal.as_ref(),
-            Some(unit) => claimed
-                .units
-                .get(unit)
-                .or_else(|| claimed.units.get(&unit.declared()))?
-                .proposal
-                .as_ref(),
+            Some(unit) => claimed.claim(unit)?.proposal.as_ref(),
         };
         proposal?.defined()
     }
@@ -421,7 +414,7 @@ impl Declaration {
                         .units
                         .iter()
                         .filter(|(_, claim)| holds(&claim.defined, &claim.proposal))
-                        .map(|(unit, _)| (written.clone(), Some(unit.clone())));
+                        .map(|(unit, _)| (written.clone(), Some(unit.clone().into())));
                     whole.into_iter().chain(units)
                 })
                 .collect()
@@ -437,15 +430,11 @@ impl Declaration {
     /// Where a unit, or the list it is an element of, comes from.
     pub(crate) fn lineage(&self, file: &ProjectFile, unit: &UnitPath) -> Option<Lineage> {
         let claimed = self.files.get(file)?;
-        let units = &claimed.units;
-        units
-            .get(unit)
-            .or_else(|| units.get(&unit.declared()))
-            .map(|claim| Lineage {
-                origin: claim.origin.clone(),
-                registry: claimed.registries.get(claim.origin.package()).cloned(),
-                source: claim.source,
-            })
+        claimed.claim(unit).map(|claim| Lineage {
+            origin: claim.origin.clone(),
+            registry: claimed.registries.get(claim.origin.package()).cloned(),
+            source: claim.source,
+        })
     }
 }
 
@@ -492,7 +481,7 @@ mod tests {
         };
         let units = units
             .iter()
-            .map(|unit| Ok((UnitPath::try_from((*unit).to_owned())?, declared())))
+            .map(|unit| Ok((Keys::try_from((*unit).to_owned())?, declared())))
             .collect::<Result<_, Box<dyn Error>>>()?;
         let declaration = FileDeclaration {
             units,
@@ -523,7 +512,7 @@ mod tests {
         let outputs = vec![output("a", &["lints"])?, output("b", &["profile"])?];
         let declaration = Declaration::combine(outputs)?;
         let file = ProjectFile::parse("Cargo.toml")?;
-        let lineage = declaration.lineage(&file, &UnitPath::top("profile"));
+        let lineage = declaration.lineage(&file, &Keys::top("profile").into());
         assert_eq!(
             lineage.map(|lineage| lineage.origin),
             Some(Origin::new("b", "b.out"))

@@ -297,7 +297,7 @@ impl fmt::Display for Kept {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.file)?;
         if let Some(unit) = &self.unit {
-            write!(f, "#{}", unit.as_str())?;
+            write!(f, "#{unit}")?;
         }
         write!(f, ": kept in gens.ncl as {}", self.at)
     }
@@ -326,12 +326,12 @@ pub(crate) fn keep<'a>(
                 file.under(root),
             )?)),
             Some(unit) => {
-                let Some(keys) = unit.keys() else {
+                let UnitPath::Value(keys) = unit else {
                     continue;
                 };
                 let data = nickel
-                    .data_at(&file.under(root), &keys)?
-                    .ok_or_else(|| format!("{file}#{}: no value", unit.as_str()))?;
+                    .data_at(&file.under(root), keys.as_slice())?
+                    .ok_or_else(|| format!("{file}#{unit}: no value"))?;
                 Term::Data(data)
             }
         };

@@ -4,8 +4,9 @@ use std::cmp::Ordering;
 use std::error::Error;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
+use std::str::FromStr;
 
-use meros::{Format, Identity, UnitKey};
+use meros::{Format, Identity, Segment, UnitKey};
 use serde::{Deserialize, Serialize};
 
 /// A file inside the project, by its path relative to the root, and the format meros edits it
@@ -126,134 +127,250 @@ impl fmt::Display for FileError {
 
 impl Error for FileError {}
 
-/// A unit's address in its file, as meros path text: keys, quoted where not bare, then the
-/// selector meros adds for a list element, as in `a.b[="x"]`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// The keys leading from a file's root to a value, at least one: where a declared value or its
+/// container lies. Written as meros writes them, quoted where not bare, as in `a."b.c"`, and
+/// ordered by that text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub(crate) struct UnitPath(String);
+pub(crate) struct Keys(Vec<String>);
 
-/// An empty unit address.
+/// A unit's address in its file, written as meros writes a unit key and ordered by that text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub(crate) enum UnitPath {
+    /// The value at its keys, as `a.b`.
+    Value(Keys),
+    /// The element of the list at its keys that `literal`, canonical JSON, writes, as `a.b[="x"]`.
+    Element { list: Keys, literal: String },
+}
+
+/// Text that addresses no unit gens declares.
 #[derive(Debug)]
-pub(crate) struct EmptyUnit;
+pub(crate) struct MalformedUnit(String);
 
-impl UnitPath {
-    /// The unit at a top-level key.
+impl Keys {
+    /// The top-level key.
     pub(crate) fn top(key: &str) -> Self {
-        let mut text = String::new();
-        push_key(&mut text, key);
-        Self(text)
+        Self(vec![key.to_owned()])
     }
 
-    /// The unit at `key` inside this one.
+    /// `key` inside the value at these keys.
     pub(crate) fn child(&self, key: &str) -> Self {
-        let mut text = self.0.clone();
-        text.push('.');
-        push_key(&mut text, key);
-        Self(text)
+        Self(self.0.iter().cloned().chain([key.to_owned()]).collect())
     }
 
-    /// The element of this list whose value is `literal`, a meros selector literal.
-    pub(crate) fn element(&self, literal: &str) -> Self {
-        Self(format!("{}[={literal}]", self.0))
+    /// The keys of the table holding the value, unless that is the file's root.
+    pub(crate) fn parent(&self) -> Option<Self> {
+        let (_, parent) = self.0.split_last()?;
+        (!parent.is_empty()).then(|| Self(parent.to_vec()))
     }
 
-    /// The unit meros records under `key`.
-    pub(crate) fn recorded(key: &UnitKey) -> Self {
-        Self(key.as_str().to_owned())
+    /// The element `literal` writes of the list at these keys.
+    pub(crate) fn element(&self, literal: &str) -> UnitPath {
+        UnitPath::Element {
+            list: self.clone(),
+            literal: literal.to_owned(),
+        }
     }
 
-    /// The declared unit an address lies in: the address before its first selector.
-    pub(crate) fn declared(&self) -> Self {
-        Self(self.0[..self.0.find('[').unwrap_or(self.0.len())].to_owned())
+    /// The keys leading on from `outer`, as text; none where these do not lie below it.
+    pub(crate) fn below(&self, outer: &Self) -> String {
+        joined(self.0.strip_prefix(outer.0.as_slice()).unwrap_or_default())
     }
 
-    /// Whether `other` is this unit or lies inside it.
+    pub(crate) fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+
+    /// Whether `other` leads to the same value or to one inside it.
     pub(crate) fn covers(&self, other: &Self) -> bool {
-        other
-            .0
-            .strip_prefix(&self.0)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.') || rest.starts_with('['))
+        other.0.starts_with(&self.0)
     }
 
-    /// Whether two units are the same or one lies inside the other.
+    /// Whether two values are the same or one lies inside the other.
     pub(crate) fn overlaps(&self, other: &Self) -> bool {
         self.covers(other) || other.covers(self)
     }
 
+    /// The Nickel path these keys write below a record.
+    pub(crate) fn nickel(&self) -> String {
+        let bare = |key: &str| {
+            !key.is_empty()
+                && key
+                    .chars()
+                    .all(|char| char.is_ascii_alphanumeric() || char == '_' || char == '-')
+        };
+        let names: Vec<String> = self
+            .0
+            .iter()
+            .map(|key| match key {
+                key if bare(key) => key.clone(),
+                key => serde_json::Value::String(key.clone()).to_string(),
+            })
+            .collect();
+        names.join(".")
+    }
+
     pub(crate) fn to_meros(&self) -> Result<meros::Path, meros::PathError> {
-        meros::Path::parse(&self.0)
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// The keys leading to the unit, unless it selects a list element.
-    pub(crate) fn keys(&self) -> Option<Vec<String>> {
-        let mut text = self.0.as_str();
-        let mut keys = Vec::new();
-        loop {
-            if text.starts_with('"') {
-                let mut stream = serde_json::Deserializer::from_str(text).into_iter::<String>();
-                keys.push(stream.next()?.ok()?);
-                text = &text[stream.byte_offset()..];
-            } else {
-                let end = text.find(['.', '[']).unwrap_or(text.len());
-                keys.push(text[..end].to_owned());
-                text = &text[end..];
-            }
-            match text.strip_prefix('.') {
-                Some(rest) => text = rest,
-                None if text.is_empty() => return Some(keys),
-                None => return None,
-            }
-        }
+        meros::Path::parse(&self.to_string())
     }
 }
 
-fn push_key(text: &mut String, key: &str) {
-    let bare = !key.is_empty()
-        && key
-            .chars()
-            .all(|char| char.is_ascii_alphanumeric() || char == '_' || char == '-');
-    if bare {
-        text.push_str(key);
-    } else {
-        text.push_str(&serde_json::Value::String(key.to_owned()).to_string());
+fn joined(keys: &[String]) -> String {
+    let keys: Vec<String> = keys
+        .iter()
+        .map(|key| toml_edit::Key::new(key).display_repr().into_owned())
+        .collect();
+    keys.join(".")
+}
+
+impl UnitPath {
+    /// The keys of the declared value the unit is or, for an element, is part of.
+    pub(crate) fn keys(&self) -> &Keys {
+        match self {
+            Self::Value(keys) | Self::Element { list: keys, .. } => keys,
+        }
+    }
+
+    /// Whether `other` is this unit or lies inside it.
+    pub(crate) fn covers(&self, other: &Self) -> bool {
+        match self {
+            Self::Value(keys) => keys.covers(other.keys()),
+            Self::Element { .. } => self == other,
+        }
+    }
+
+    fn from_segments(segments: &[Segment]) -> Option<Self> {
+        let (keys, literal) = match segments {
+            [keys @ .., Segment::Element(literal)] => (keys, Some(literal)),
+            keys => (keys, None),
+        };
+        let keys = keys
+            .iter()
+            .map(|segment| match segment {
+                Segment::Key(key) => Some(key.clone()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .filter(|keys| !keys.is_empty())
+            .map(Keys)?;
+        Some(match literal {
+            Some(literal) => keys.element(literal),
+            None => Self::Value(keys),
+        })
+    }
+}
+
+impl From<Keys> for UnitPath {
+    fn from(keys: Keys) -> Self {
+        Self::Value(keys)
+    }
+}
+
+impl TryFrom<&UnitKey> for UnitPath {
+    type Error = MalformedUnit;
+
+    fn try_from(key: &UnitKey) -> Result<Self, MalformedUnit> {
+        Self::from_segments(key.segments()).ok_or_else(|| MalformedUnit(key.as_str().to_owned()))
+    }
+}
+
+impl FromStr for UnitPath {
+    type Err = MalformedUnit;
+
+    /// Reads a unit key, or keys written in any form TOML allows.
+    fn from_str(text: &str) -> Result<Self, MalformedUnit> {
+        let unit = match UnitKey::try_from(text.to_owned()) {
+            Ok(key) => Self::from_segments(key.segments()),
+            Err(_) => meros::Path::parse(text)
+                .ok()
+                .and_then(|path| Self::from_segments(path.segments())),
+        };
+        unit.ok_or_else(|| MalformedUnit(text.to_owned()))
     }
 }
 
 impl TryFrom<String> for UnitPath {
-    type Error = EmptyUnit;
+    type Error = MalformedUnit;
 
-    fn try_from(text: String) -> Result<Self, EmptyUnit> {
-        if text.is_empty() {
-            Err(EmptyUnit)
-        } else {
-            Ok(Self(text))
+    fn try_from(text: String) -> Result<Self, MalformedUnit> {
+        text.parse()
+    }
+}
+
+impl TryFrom<String> for Keys {
+    type Error = MalformedUnit;
+
+    fn try_from(text: String) -> Result<Self, MalformedUnit> {
+        match text.parse()? {
+            UnitPath::Value(keys) => Ok(keys),
+            UnitPath::Element { .. } => Err(MalformedUnit(text)),
         }
+    }
+}
+
+impl From<Keys> for String {
+    fn from(keys: Keys) -> Self {
+        keys.to_string()
     }
 }
 
 impl From<UnitPath> for String {
     fn from(unit: UnitPath) -> Self {
-        unit.0
+        unit.to_string()
+    }
+}
+
+impl PartialOrd for Keys {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Keys {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.to_string().cmp(&other.to_string())
+    }
+}
+
+impl PartialOrd for UnitPath {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for UnitPath {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.to_string().cmp(&other.to_string())
+    }
+}
+
+impl fmt::Display for Keys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&joined(&self.0))
     }
 }
 
 impl fmt::Display for UnitPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            Self::Value(keys) => write!(f, "{keys}"),
+            Self::Element { list, literal } => write!(f, "{list}[={literal}]"),
+        }
     }
 }
 
-impl fmt::Display for EmptyUnit {
+impl fmt::Display for MalformedUnit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a unit address is not empty")
+        write!(
+            f,
+            "{}: a value's address is written `a.b`, a list element's `a.b[=\"x\"]`",
+            self.0
+        )
     }
 }
 
-impl Error for EmptyUnit {}
+impl Error for MalformedUnit {}
 
 /// How a declared table or list is owned: each member, or each element, on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -346,10 +463,10 @@ impl Origin {
     }
 
     /// The origin of a value inside this one, `inner` its path there.
-    pub(crate) fn within(&self, inner: Option<&str>) -> Self {
+    pub(crate) fn within(&self, inner: Option<&Keys>) -> Self {
         match inner {
             Some(inner) => Self {
-                path: format!("{}.{inner}", self.path),
+                path: format!("{}.{}", self.path, inner.nickel()),
                 ..self.clone()
             },
             None => self.clone(),
@@ -432,31 +549,89 @@ impl Error for MalformedOrigin {}
 mod tests {
     use super::*;
 
-    fn unit(text: &str) -> UnitPath {
-        UnitPath(text.to_owned())
+    type TestResult = Result<(), Box<dyn Error>>;
+
+    fn keys(names: &[&str]) -> Keys {
+        Keys(names.iter().map(|&name| name.to_owned()).collect())
     }
 
     #[test]
-    fn unit_paths_quote_keys_that_are_not_bare() {
-        let path = UnitPath::top("lint")
-            .child("per-file-ignores")
-            .child("test_*.py");
-        assert_eq!(path.as_str(), r#"lint.per-file-ignores."test_*.py""#);
+    fn an_address_reads_back_as_written_whatever_its_keys_hold() -> TestResult {
+        let list = keys(&["lint", "per-file-ignores"]);
+        for (key, text) in [
+            ("plain", "lint.per-file-ignores.plain"),
+            ("test_*.py", r#"lint.per-file-ignores."test_*.py""#),
+            ("tests/[ab].py", r#"lint.per-file-ignores."tests/[ab].py""#),
+            (r#"[="x"]"#, r#"lint.per-file-ignores.'[="x"]'"#),
+            (r"back\slash", r"lint.per-file-ignores.'back\slash'"),
+            ("", r#"lint.per-file-ignores."""#),
+        ] {
+            let value = UnitPath::from(list.child(key));
+            let element = list.child(key).element(r#""a.b]""#);
+            assert_eq!(value.to_string(), text);
+            assert_eq!(text.parse::<UnitPath>()?, value);
+            assert_eq!(element.to_string().parse::<UnitPath>()?, element);
+            assert_eq!(
+                UnitPath::try_from(&UnitKey::try_from(element.to_string())?)?,
+                element
+            );
+        }
+        Ok(())
     }
 
     #[test]
-    fn units_overlap_when_equal_or_nested() {
-        assert!(unit("lints").overlaps(&unit("lints")));
-        assert!(unit("lints.workspace").overlaps(&unit("lints")));
-        assert!(unit("lints").overlaps(&unit("lints.workspace")));
-        assert!(!unit("lints").overlaps(&unit("lints_extra")));
-        assert!(!unit("workspace.lints").overlaps(&unit("lints")));
+    fn an_address_quoted_another_way_is_the_same() -> TestResult {
+        let unit = UnitPath::from(keys(&["a", r#"b"c"#]));
+        assert_eq!(r#"a."b\"c""#.parse::<UnitPath>()?, unit);
+        assert_eq!(r#""a".'b"c'"#.parse::<UnitPath>()?, unit);
+        Ok(())
     }
 
     #[test]
-    fn a_recorded_element_lies_in_its_declared_list() {
-        assert_eq!(unit(r#"members[="a"]"#).declared(), unit("members"));
-        assert_eq!(unit("lints.rust").declared(), unit("lints.rust"));
+    fn text_addressing_no_unit_is_refused() {
+        for text in ["", "a.", "a..b", "a[]", "a[0]", r#"a[id="x"]"#, r#"[="x"]"#] {
+            assert!(text.parse::<UnitPath>().is_err(), "{text}");
+        }
+        assert!(Keys::try_from(r#"a[="x"]"#.to_owned()).is_err());
+    }
+
+    #[test]
+    fn values_overlap_when_equal_or_nested() {
+        let lints = keys(&["lints"]);
+        assert!(lints.overlaps(&lints));
+        assert!(lints.child("workspace").overlaps(&lints));
+        assert!(lints.overlaps(&lints.child("workspace")));
+        assert!(!lints.overlaps(&keys(&["lints_extra"])));
+        assert!(!keys(&["workspace", "lints"]).overlaps(&lints));
+    }
+
+    #[test]
+    fn a_list_covers_its_elements_and_an_element_only_itself() {
+        let members = keys(&["members"]);
+        let element = members.element(r#""a""#);
+        assert_eq!(element.keys(), &members);
+        assert!(UnitPath::from(members.clone()).covers(&element));
+        assert!(element.covers(&element));
+        assert!(!element.covers(&members.clone().into()));
+        assert!(!element.covers(&members.element(r#""b""#)));
+    }
+
+    #[test]
+    fn a_nickel_path_quotes_only_keys_that_are_not_bare() {
+        assert_eq!(
+            keys(&["pedantic", "priority", r#"say "hi""#]).nickel(),
+            r#"pedantic.priority."say \"hi\"""#
+        );
+    }
+
+    #[test]
+    fn addresses_order_by_their_text() {
+        let mut ordered = [keys(&["a", "b"]), keys(&["a-b"]), keys(&["a", "b c"])];
+        ordered.sort();
+        assert_eq!(
+            ordered.map(|keys| keys.to_string()),
+            ["a-b", r#"a."b c""#, "a.b"]
+        );
     }
 
     #[test]

@@ -19,7 +19,7 @@ use crate::state::{self, State, Written};
 use crate::target;
 use crate::text;
 use crate::trace::{Held, Part, Reader, Texts};
-use crate::unit::{Lineage, ProjectFile, Source, UnitPath};
+use crate::unit::{Keys, Lineage, ProjectFile, Source, UnitPath};
 
 /// What a sync does with its plan: write it, or only report it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,18 +256,20 @@ fn take(
         let file = ProjectFile::within(root, &target.file)?;
         let claimed = declaration.file(&file);
         let declared = |unit: &UnitPath, value: Option<&Value>| {
-            let units = &claimed?.units;
-            if let Some(claim) = units.get(unit) {
-                return Some(value == Some(&claim.declared.value));
-            }
-            let list = &units.get(&unit.declared())?.declared.value;
-            Some(
-                matches!((list, value), (Value::List(items), Some(value)) if items.contains(value)),
-            )
+            let declared = &claimed?.claim(unit)?.declared.value;
+            Some(match unit {
+                UnitPath::Value(_) => value == Some(declared),
+                UnitPath::Element { .. } => matches!(
+                    (declared, value),
+                    (Value::List(items), Some(value)) if items.contains(value)
+                ),
+            })
         };
         let takes = |key: &meros::UnitKey, value: Option<&Value>| {
-            let unit = UnitPath::recorded(key);
-            declared(&unit, value).is_some_and(|agrees| existing.takes(&file, Some(&unit), agrees))
+            UnitPath::try_from(key).is_ok_and(|unit| {
+                declared(&unit, value)
+                    .is_some_and(|agrees| existing.takes(&file, Some(&unit), agrees))
+            })
         };
         target.record = meros::adopt(&snapshot, &target.file, |key, value| {
             takes(key, Some(value)).then_some(Policy::Enforce)
@@ -285,7 +287,7 @@ pub(crate) fn refused<'a>(
     root: &Path,
     declaration: &'a Declaration,
     state: &State,
-) -> Result<Vec<(&'a ProjectFile, &'a UnitPath, &'a str)>> {
+) -> Result<Vec<(&'a ProjectFile, &'a Keys, &'a str)>> {
     let mut nickel = Nickel::new([]);
     let mut refused = Vec::new();
     for (file, unit, refusal) in declaration.refused() {
@@ -301,40 +303,32 @@ fn crowded(
     nickel: &mut Nickel,
     root: &Path,
     file: &ProjectFile,
-    unit: &UnitPath,
+    unit: &Keys,
     state: &State,
 ) -> Result<bool> {
     let path = file.under(root);
-    let Some(mut parents) = unit.keys() else {
+    let Some(parent) = unit.parent().filter(|_| path.is_file()) else {
         return Ok(false);
     };
-    parents.pop();
-    if !path.is_file() {
-        return Ok(false);
-    }
-    let Some(table) = nickel.data_at(&path, &parents)? else {
-        return Ok(false);
-    };
-    let Some(parent) = parents.split_first().map(|(first, rest)| {
-        rest.iter()
-            .fold(UnitPath::top(first), |path, key| path.child(key))
-    }) else {
+    let Some(table) = nickel.data_at(&path, parent.as_slice())? else {
         return Ok(false);
     };
     let recorded: Vec<UnitPath> = state
         .get(file)
         .into_iter()
-        .flat_map(|written| written.record.entries.keys().map(UnitPath::recorded))
-        .collect();
+        .flat_map(|written| written.record.entries.keys().map(UnitPath::try_from))
+        .collect::<std::result::Result<_, _>>()?;
     let mut leaves = Vec::new();
     leaves_of(parent, &table, &mut leaves);
     Ok(leaves
         .iter()
-        .any(|leaf| leaf != unit && !recorded.iter().any(|written| written.covers(leaf))))
+        .filter(|leaf| *leaf != unit)
+        .map(|leaf| UnitPath::from(leaf.clone()))
+        .any(|leaf| !recorded.iter().any(|written| written.covers(&leaf))))
 }
 
 /// The paths of a value's leaves: what is not a table.
-fn leaves_of(path: UnitPath, value: &serde_json::Value, into: &mut Vec<UnitPath>) {
+fn leaves_of(path: Keys, value: &serde_json::Value, into: &mut Vec<Keys>) {
     match value.as_object() {
         Some(table) => {
             for (key, value) in table {
@@ -351,7 +345,7 @@ fn changes(
     root: &Path,
     plan: &Plan,
     schemas: &BTreeMap<PathBuf, (Format, Schema)>,
-    refused: &[(&ProjectFile, &UnitPath, &str)],
+    refused: &[(&ProjectFile, &Keys, &str)],
     reader: &mut Reader<'_>,
 ) -> Result<Vec<Change>> {
     let mut reported = Vec::new();
@@ -361,23 +355,27 @@ fn changes(
             .state
             .get(&file)
             .map(|written| &written.record.entries);
-        let refusals: BTreeMap<&UnitPath, &str> = refused
+        let refusals: BTreeMap<UnitPath, &str> = refused
             .iter()
             .filter(|(refused, _, _)| **refused == file)
-            .map(|(_, unit, reason)| (*unit, *reason))
+            .map(|(_, unit, reason)| ((*unit).clone().into(), *reason))
             .collect();
         let changed: Vec<(UnitPath, Changed, &Outcome)> = target
             .outcomes()
             .iter()
             .filter_map(|(key, outcome)| {
-                let unit = UnitPath::recorded(key);
-                if let Some(reason) = refusals.get(&unit) {
-                    return Some((unit, Changed::Refused((*reason).to_owned()), outcome));
-                }
+                let unit = match UnitPath::try_from(key) {
+                    Ok(unit) => unit,
+                    Err(error) => return Some(Err(error)),
+                };
                 let recorded = entries.is_some_and(|entries| entries.contains_key(key));
-                Some((unit, Changed::of(outcome, recorded)?, outcome))
+                let changed = match refusals.get(&unit) {
+                    Some(reason) => Changed::Refused((*reason).to_owned()),
+                    None => Changed::of(outcome, recorded)?,
+                };
+                Some(Ok((unit, changed, outcome)))
             })
-            .collect();
+            .collect::<std::result::Result<_, _>>()?;
         if changed.is_empty() {
             continue;
         }
@@ -398,14 +396,15 @@ fn changes(
         }
     }
     for (file, unit, reason) in refused {
+        let unit = UnitPath::from((*unit).clone());
         let reported_already = reported
             .iter()
-            .any(|change| change.file == **file && change.unit.as_ref() == Some(*unit));
+            .any(|change| change.file == **file && change.unit.as_ref() == Some(&unit));
         if !reported_already {
             reported.push(Change {
-                part: reader.part(file, unit, &Outcome::Unchanged, None, Some(reason)),
+                part: reader.part(file, &unit, &Outcome::Unchanged, None, Some(reason)),
                 file: (*file).clone(),
-                unit: Some((*unit).clone()),
+                unit: Some(unit),
                 changed: Changed::Refused((*reason).to_owned()),
             });
         }
@@ -462,14 +461,17 @@ fn written(
             continue;
         }
         let containers = target::containers(declaration.file(&file), before.get(&file));
-        let lineages: Vec<(UnitPath, Lineage)> = target
+        let recorded: Vec<(UnitPath, &meros::UnitKey, &meros::Entry)> = target
             .record
             .entries
-            .keys()
-            .map(UnitPath::recorded)
-            .filter_map(|unit| {
-                let lineage = lineage(&file, &unit, declaration, before)?;
-                Some((unit, lineage))
+            .iter()
+            .map(|(key, entry)| Ok((UnitPath::try_from(key)?, key, entry)))
+            .collect::<Result<_>>()?;
+        let lineages: Vec<(UnitPath, Lineage)> = recorded
+            .iter()
+            .filter_map(|(unit, ..)| {
+                let lineage = lineage(&file, unit, declaration, before)?;
+                Some((unit.clone(), lineage))
             })
             .collect();
         let sources = lineages
@@ -485,20 +487,16 @@ fn written(
             })
             .collect();
         let last = before.get(&file);
-        let adopted = target
-            .record
-            .entries
+        let adopted = recorded
             .iter()
-            .filter(|(key, entry)| {
-                let unit = UnitPath::recorded(key);
+            .filter(|(unit, key, entry)| {
                 matches!(entry, meros::Entry::Owned { .. })
                     && unchanged.contains(&(target.file.clone(), (*key).clone()))
                     && last.is_none_or(|last| {
-                        last.adopted.contains(&unit)
-                            || last.record.entries.get(*key) != Some(*entry)
+                        last.adopted.contains(unit) || last.record.entries.get(*key) != Some(*entry)
                     })
             })
-            .map(|(key, _)| UnitPath::recorded(key))
+            .map(|(unit, ..)| unit.clone())
             .collect();
         let written = Written {
             record: target.record,

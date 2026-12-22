@@ -8,7 +8,7 @@ use meros::{Schema, Target};
 use crate::Result;
 use crate::declaration::{ClaimedFile, Declaration};
 use crate::state::{State, Written};
-use crate::unit::{Container, ProjectFile, UnitPath};
+use crate::unit::{Container, Keys, ProjectFile};
 
 /// Pairs each file's declared units with what was last written there; a file that is only
 /// recorded gets an empty declaration, so the units still mine are removed. Files written whole
@@ -59,7 +59,7 @@ pub(crate) fn targets(
 pub(crate) fn containers(
     declared: Option<&ClaimedFile>,
     last: Option<&Written>,
-) -> BTreeMap<UnitPath, Container> {
+) -> BTreeMap<Keys, Container> {
     let mut containers = last.map_or_default(|last| last.containers.clone());
     if let Some(declared) = declared {
         containers.retain(|path, _| !declared.units.keys().any(|unit| unit.covers(path)));

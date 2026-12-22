@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::data;
-use crate::unit::{Container, Lineage, Origin, ProjectFile, Provenance, Source, UnitPath};
+use crate::unit::{Container, Keys, Lineage, Origin, ProjectFile, Provenance, Source, UnitPath};
 
 const STATE: &str = ".gens/state.ncl";
 const HEADER: &str =
@@ -30,7 +30,7 @@ pub(crate) struct Written {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) sources: BTreeMap<UnitPath, Source>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) containers: BTreeMap<UnitPath, Container>,
+    pub(crate) containers: BTreeMap<Keys, Container>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) adopted: BTreeSet<UnitPath>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,13 +70,14 @@ impl Written {
 
     /// Where a written unit, or the list it is an element of, came from.
     pub(crate) fn lineage(&self, unit: &UnitPath) -> Option<Lineage> {
-        let (unit, origin) = [unit.clone(), unit.declared()]
-            .into_iter()
-            .find_map(|unit| self.origins.get(&unit).map(|origin| (unit, origin)))?;
+        let (unit, origin) = self.origins.get_key_value(unit).or_else(|| {
+            self.origins
+                .get_key_value(&UnitPath::from(unit.keys().clone()))
+        })?;
         Some(Lineage {
             origin: origin.clone(),
             registry: self.registries.get(origin.package()).cloned(),
-            source: self.sources.get(&unit).copied().unwrap_or_default(),
+            source: self.sources.get(unit).copied().unwrap_or_default(),
         })
     }
 }
