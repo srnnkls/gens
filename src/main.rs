@@ -14,6 +14,7 @@
 #![expect(clippy::print_stdout, reason = "binary: prints what a command reports")]
 
 mod ask;
+mod cache;
 mod cli;
 mod corelib;
 mod data;
@@ -25,6 +26,7 @@ mod graph;
 mod host;
 mod init;
 mod locate;
+mod lock;
 mod lsp;
 mod merge;
 mod nickel;
@@ -39,7 +41,7 @@ mod trace;
 mod unit;
 mod unread;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::io::IsTerminal as _;
@@ -47,6 +49,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
+use gens_registries::{Dir, Pins, RegistryName};
 
 use crate::ask::Prompts;
 use crate::cli::{Cli, Command, InitArgs, Settle, SyncArgs};
@@ -62,13 +65,9 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
             registries,
         } => {
             let root = fs::canonicalize(project)?;
-            let registries = registries
-                .into_iter()
-                .map(|(name, dir)| Ok((name, fs::canonicalize(dir)?)))
-                .collect::<std::io::Result<_>>()?;
+            let registries = replaced(registries)?;
             let drafts = registry::Drafts::new();
-            let evaluated =
-                registry::declaration(&root, &registries, &fetch::Pins::Offline, &drafts);
+            let evaluated = registry::declaration(&root, &registries, Pins::Offline, &drafts);
             let basis = match &evaluated {
                 Ok(declaration) => trace::Basis::Evaluated(declaration),
                 Err(error) => trace::Basis::Recorded(error.to_string()),
@@ -85,9 +84,8 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
         }
         Command::Update { registries } => {
             let root = fs::canonicalize(project)?;
-            let names: BTreeSet<String> = registries.into_iter().collect();
-            let names = (!names.is_empty()).then_some(&names);
-            for moved in graph::update(&root, &registry::registries(&root)?, names)? {
+            let names = registries.into_iter().map(RegistryName::from).collect();
+            for moved in graph::update(&root, registry::registries(&root)?, names)? {
                 println!("{moved}");
             }
             Ok(ExitCode::SUCCESS)
@@ -114,10 +112,7 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
             if !check {
                 resolve::register();
             }
-            let registries: BTreeMap<String, PathBuf> = registries
-                .into_iter()
-                .map(|(name, dir)| Ok((name, fs::canonicalize(dir)?)))
-                .collect::<std::io::Result<_>>()?;
+            let registries = replaced(registries)?;
             let root = fs::canonicalize(project)?;
             if settle != Some(Settle::Keep) {
                 let synced = sync::sync(&root, &registries, action, &existing(settle))?;
@@ -139,6 +134,14 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
             }
         }
     }
+}
+
+/// The local directories `--registry` puts in place of registries `gens.ncl` declares.
+fn replaced(registries: Vec<(String, PathBuf)>) -> Result<BTreeMap<RegistryName, Dir>> {
+    registries
+        .into_iter()
+        .map(|(name, dir)| Ok((name.into(), graph::dir(&fs::canonicalize(dir)?)?)))
+        .collect()
 }
 
 /// The project's root: as given, or the nearest directory holding `gens.ncl` from the current
@@ -216,7 +219,7 @@ fn report(synced: &sync::Synced) -> ExitCode {
 fn sync_keeping(
     root: &std::path::Path,
     declaration: &std::path::Path,
-    registries: &BTreeMap<String, PathBuf>,
+    registries: &BTreeMap<RegistryName, Dir>,
     existing: &Existing,
     keep: bool,
 ) -> Result<(sync::Synced, Vec<init::Kept>)> {
@@ -325,7 +328,7 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
     });
     let root = fs::canonicalize(project)?;
     let declaration = root.join(registry::DECLARATION);
-    let lock = root.join(fetch::LOCK);
+    let lock = root.join(lock::LOCK);
     let held = [held(&declaration)?, held(&lock)?];
     let name = match &declared {
         Some(declared) => {

@@ -46,6 +46,12 @@ impl Graph {
         self.registries.iter()
     }
 
+    /// The registry with a key.
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<&Found> {
+        self.registries.get(key)
+    }
+
     /// The directory of gens's core library.
     #[must_use]
     pub fn core(&self) -> &Dir {

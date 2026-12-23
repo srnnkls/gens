@@ -1,0 +1,109 @@
+//! `gens.lock`: the commit each git registry a project uses is pinned to.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use gens_registries::{GitUrl, Inside, Lock, LockChange, Pin, RegistryKey, Revision, Source};
+use serde::{Deserialize, Serialize};
+
+use crate::Result;
+use crate::data;
+
+pub(crate) const LOCK: &str = "gens.lock";
+const HEADER: &str =
+    "Written by gens: the commit each git registry is pinned to. `gens update` moves pins.";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct LockRecord {
+    registries: BTreeMap<String, PinRecord>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PinRecord {
+    git: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rev: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dir: Option<String>,
+    commit: String,
+}
+
+impl From<&Pin> for PinRecord {
+    fn from(pin: &Pin) -> Self {
+        let Pin { source, commit } = pin;
+        let (mut branch, mut tag, mut rev) = (None, None, None);
+        match &source.revision {
+            Revision::Default => {}
+            Revision::Branch(name) => branch = Some(name.clone()),
+            Revision::Tag(name) => tag = Some(name.clone()),
+            Revision::Commit(commit) => rev = Some(commit.to_string()),
+        }
+        Self {
+            git: source.url.to_string(),
+            branch,
+            tag,
+            rev,
+            dir: source.dir.as_ref().map(Inside::to_string),
+            commit: commit.to_string(),
+        }
+    }
+}
+
+impl PinRecord {
+    /// The pinned source, unless no `gens.ncl` can declare it.
+    fn source(&self) -> Option<Source> {
+        let Self {
+            git,
+            branch,
+            tag,
+            rev,
+            dir,
+            commit: _,
+        } = self;
+        Some(Source {
+            url: GitUrl::from(git.clone()),
+            revision: Revision::named(branch.clone(), tag.clone(), rev.clone()).ok()?,
+            dir: dir.clone().map(Inside::try_from).transpose().ok()?,
+        })
+    }
+}
+
+/// A project's pins, or nothing when it has no `gens.lock`.
+pub(crate) fn read(root: &Path) -> Result<Option<Lock>> {
+    let Some(LockRecord { registries }) = data::read(&root.join(LOCK))? else {
+        return Ok(None);
+    };
+    let pins = registries.into_iter().filter_map(|(key, record)| {
+        let source = record.source()?;
+        let pin = record.commit.parse().map(|commit| Pin { source, commit });
+        Some(match pin {
+            Ok(pin) => Ok((RegistryKey::from(key), pin)),
+            Err(why) => Err(format!(
+                "{LOCK}: registry {key}: {why}; delete its entry there, and a sync pins it anew"
+            )
+            .into()),
+        })
+    });
+    Ok(Some(pins.collect::<Result<_>>()?))
+}
+
+/// Carries out what becomes of a project's `gens.lock`.
+pub(crate) fn change(root: &Path, change: &LockChange) -> Result<()> {
+    let path = root.join(LOCK);
+    match change {
+        LockChange::Keep => Ok(()),
+        LockChange::Remove => Ok(fs::remove_file(path)?),
+        LockChange::Replace(lock) => {
+            let registries = lock
+                .iter()
+                .map(|(key, pin)| (key.to_string(), pin.into()))
+                .collect();
+            data::write(&path, HEADER, &LockRecord { registries })
+        }
+    }
+}

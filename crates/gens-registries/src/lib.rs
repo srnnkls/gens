@@ -24,7 +24,7 @@ pub use lock::{Lock, Moved, NotGit, Pin, Pins, Scope};
 pub use manifest::{Contents, Entries, Manifest};
 pub use name::{CORE, GENERATED, MIN_VERSION, RegistryKey, RegistryName, Reserved};
 pub use path::{Dir, Inside, LocalPath, NotAbsolute, Outside};
-pub use source::{Forges, GitUrl, NotAUrl, Registry, Revision, Source};
+pub use source::{Forges, GitUrl, NotARevision, NotAUrl, Registry, Revision, Source};
 pub use version::{MinVersion, NeedsNewer, NotAVersion};
 pub use walk::{
     CheckingOut, LockChange, LookingUp, Project, Reading, Resolved, Resolving, Roots, Step,

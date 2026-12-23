@@ -910,6 +910,7 @@ dependencies = [
  "codespan-reporting",
  "diffy",
  "dirs",
+ "gens-registries",
  "glob",
  "ignore",
  "inquire",

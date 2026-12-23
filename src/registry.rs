@@ -3,6 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use gens_registries::{
+    CORE, Commit, Dir, Graph, MIN_VERSION, MinVersion, Pins, Registry, RegistryName,
+};
 use meros::{Comment, Declared, Policy, Slot, Value, Within};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::{FieldDef, FieldPathElem};
@@ -20,13 +23,12 @@ use crate::declaration::{
     Declaration, Definition, FileDeclaration, OutputDeclaration, Places, Refusal, Text,
 };
 use crate::defaults;
-use crate::fetch::Pins;
 use crate::files;
-use crate::graph::{self, CORE};
+use crate::graph;
 use crate::host::{self, Access};
 use crate::init::{self, Entry, Term};
 use crate::nickel::{self, Line, Nickel, Sources};
-use crate::sources::{self, Registry};
+use crate::sources;
 use crate::unit::{Container, Keys, Origin, ProjectFile, Provenance, Source, UnitSite};
 use crate::unread;
 
@@ -45,8 +47,8 @@ const INIT: &str = "Init";
 /// move; `drafts` stands in for the text of the Nickel files an editor holds.
 pub(crate) fn declaration(
     root: &Path,
-    overrides: &BTreeMap<String, PathBuf>,
-    pins: &Pins,
+    overrides: &BTreeMap<RegistryName, Dir>,
+    pins: Pins,
     drafts: &Drafts,
 ) -> Result<Declaration> {
     let Loaded {
@@ -65,7 +67,7 @@ pub(crate) fn declaration(
     }
     let absent: Vec<&Unset> = absent.iter().collect();
     let declaration = without(&mut nickel, root, "absent.ncl", declaration, &absent)?;
-    let place = placement(&mut nickel, &declaration, &graph.dirs[CORE])?;
+    let place = placement(&mut nickel, &declaration, graph::path(graph.core()))?;
     let declared = packages(&mut nickel, declaration.clone(), &place, Evaluation::Whole)?;
     for (name, package) in &declared {
         if let Some(required) = package
@@ -79,10 +81,9 @@ pub(crate) fn declaration(
         }
     }
     let registries: BTreeMap<String, PathBuf> = graph
-        .dirs
         .iter()
-        .filter(|(key, _)| graph.declared.contains(*key))
-        .map(|(key, dir)| (key.clone(), dir.clone()))
+        .filter(|(key, _)| graph.declares(key))
+        .map(|(key, found)| (key.to_string(), graph::path(&found.dir).to_owned()))
         .collect();
     let merged = merged(root, drafts)?;
     let (proposed, providers) = proposals(&mut nickel, &registries, &merged, &declaration)?;
@@ -98,7 +99,10 @@ pub(crate) fn declaration(
             .flat_map(|package| package.outputs)
             .collect();
     let generated = project_dir(root)?;
-    let mut dirs = graph.dirs.clone();
+    let mut dirs: BTreeMap<String, PathBuf> = graph
+        .iter()
+        .map(|(key, found)| (key.to_string(), graph::path(&found.dir).to_owned()))
+        .collect();
     if let Some(core) = dirs.remove(CORE) {
         dirs.insert("core".to_owned(), core);
     }
@@ -107,7 +111,7 @@ pub(crate) fn declaration(
         files::GLOB,
         files::PATHS,
         host::HOST,
-        graph::MIN_VERSION,
+        MIN_VERSION,
     ] {
         dirs.insert(name.to_owned(), generated.join(name));
     }
@@ -125,7 +129,10 @@ pub(crate) fn declaration(
                     output.note_project_values(&proposed, &packaged);
                     output.registry = Some(Provenance {
                         registry: registry.clone(),
-                        commit: graph.commits.get(registry).cloned(),
+                        commit: graph
+                            .get(registry)
+                            .and_then(|found| found.commit.as_ref())
+                            .map(Commit::to_string),
                     });
                 }
                 None => output.note_unregistered(),
@@ -146,11 +153,11 @@ pub(crate) type Drafts = BTreeMap<PathBuf, String>;
 /// and the host.
 pub(crate) struct Imports {
     pub(crate) nickel: Nickel,
-    pub(crate) graph: graph::Graph,
+    pub(crate) graph: Graph,
     /// The directory each name finds from the files gens loads.
     pub(crate) top_level: BTreeMap<String, PathBuf>,
     /// The directory each name finds from a package's files, by the package's directory.
-    pub(crate) packages: BTreeMap<(PathBuf, String), PathBuf>,
+    pub(crate) packages: graph::Packages,
     pub(crate) generated: Vec<Generated>,
     /// The project's files the generated packages hold.
     pub(crate) read: BTreeSet<String>,
@@ -168,37 +175,38 @@ pub(crate) struct Generated {
 /// from their unsaved text.
 pub(crate) fn imports(
     root: &Path,
-    overrides: &BTreeMap<String, PathBuf>,
-    pins: &Pins,
+    overrides: &BTreeMap<RegistryName, Dir>,
+    pins: Pins,
     access: Access,
     drafts: &Drafts,
 ) -> Result<Imports> {
     let (declared, oldest) = declared(root, drafts)?;
-    let graph = graph::resolve(root, &declared, overrides, pins.clone())?;
+    let graph = graph::resolve(root, declared, overrides.clone(), pins)?;
     let mut nickel = Nickel::new([]);
     for (path, text) in drafts {
         if path.extension().is_some_and(|extension| extension == "ncl") {
             nickel.source(path, text.clone());
         }
     }
-    for (dir, entries) in &graph.indexes {
+    for (dir, entries) in graph::indexed(&graph) {
         nickel.source(&dir.join(graph::INDEX), graph::index(entries)?);
     }
     let mut sources = vec![root.join(DECLARATION)];
-    for dir in graph.dirs.values() {
-        sources.extend(defaults::sources(dir)?);
+    for (_, found) in &graph {
+        sources.extend(defaults::sources(graph::path(&found.dir))?);
     }
     let served = files::serve(&mut nickel, root, &sources)?;
     let host = host::serve(root, access)?;
     let dir = project_dir(root)?;
+    let needed = graph.iter().filter_map(|(_, found)| found.gens.as_ref());
     let generated: Vec<Generated> = served
         .packages
         .into_iter()
         .chain([
             (host::HOST, host),
             (
-                graph::MIN_VERSION,
-                graph::min_version(oldest.iter().chain(graph.gens.values()))?,
+                MIN_VERSION,
+                graph::min_version(MinVersion::newest(oldest.iter().chain(needed)))?,
             ),
         ])
         .map(|(name, text)| Generated {
@@ -207,8 +215,8 @@ pub(crate) fn imports(
             text,
         })
         .collect();
-    let (mut top_level, mut packages) = graph.package_map();
-    let core = graph.dirs[CORE].clone();
+    let (mut top_level, mut packages) = graph::package_map(&graph);
+    let core = graph::path(graph.core()).to_owned();
     for package in &generated {
         nickel.source(&package.dir.join(graph::INDEX), package.text.clone());
         top_level.insert(package.name.to_owned(), package.dir.clone());
@@ -228,12 +236,12 @@ pub(crate) fn imports(
 /// The project's directory in gens's cache, which holds what gens writes for it.
 pub(crate) fn project_dir(root: &Path) -> Result<PathBuf> {
     let digest = crate::text::hash(root.as_os_str().as_encoded_bytes());
-    Ok(crate::fetch::cache()?.join("projects").join(&digest[..16]))
+    Ok(crate::cache::dir()?.join("projects").join(&digest[..16]))
 }
 
 struct Loaded {
     nickel: Nickel,
-    graph: graph::Graph,
+    graph: Graph,
     declaration: NickelValue,
     read: BTreeSet<String>,
 }
@@ -242,8 +250,8 @@ struct Loaded {
 /// their packages read.
 fn load(
     root: &Path,
-    overrides: &BTreeMap<String, PathBuf>,
-    pins: &Pins,
+    overrides: &BTreeMap<RegistryName, Dir>,
+    pins: Pins,
     access: Access,
     drafts: &Drafts,
 ) -> Result<Loaded> {
@@ -253,9 +261,9 @@ fn load(
         read,
         ..
     } = imports(root, overrides, pins, access, drafts)?;
-    for (key, dir) in &graph.dirs {
-        if graph.declared.contains(key) {
-            defaults::keep_marks(&mut nickel, key, dir)?;
+    for (key, found) in &graph {
+        if graph.declares(key) {
+            defaults::keep_marks(&mut nickel, key.as_str(), graph::path(&found.dir))?;
         }
     }
     let declaration = nickel
@@ -361,7 +369,7 @@ pub(crate) fn captured(root: &Path, prompts: Option<&mut dyn Prompts>) -> Result
     } = load(
         root,
         &BTreeMap::new(),
-        &Pins::Keep,
+        Pins::Keep,
         Access::Init,
         &Drafts::new(),
     )?;
@@ -473,13 +481,16 @@ fn source_text(ast: &Ast<'_>, text: &str) -> Option<String> {
 }
 
 /// The registries the project's `gens.ncl` declares, read without evaluating it.
-pub(crate) fn registries(root: &Path) -> Result<BTreeMap<String, Registry>> {
+pub(crate) fn registries(root: &Path) -> Result<BTreeMap<RegistryName, Registry>> {
     Ok(declared(root, &Drafts::new())?.0)
 }
 
 /// The registries `gens.ncl` declares and the oldest gens it allows, read from its unsaved text
 /// when `drafts` holds it, once the running gens is at least that one.
-fn declared(root: &Path, drafts: &Drafts) -> Result<(BTreeMap<String, Registry>, Option<String>)> {
+fn declared(
+    root: &Path,
+    drafts: &Drafts,
+) -> Result<(BTreeMap<RegistryName, Registry>, Option<MinVersion>)> {
     let path = root.join(DECLARATION);
     let mut nickel = Nickel::new([]);
     let read = |ast: &Ast<'_>| Ok((sources::project(ast)?, sources::manifest(ast)?.gens));
@@ -488,8 +499,14 @@ fn declared(root: &Path, drafts: &Drafts) -> Result<(BTreeMap<String, Registry>,
         None => nickel.parse(&path, read),
     }
     .map_err(nickel::of_declaration)?;
+    let oldest: Option<MinVersion> = oldest
+        .map(|oldest: String| oldest.parse())
+        .transpose()
+        .map_err(|error| format!("this project: {error}"))?;
     if let Some(oldest) = &oldest {
-        graph::check_version("this project", oldest)?;
+        oldest
+            .admit(&graph::running()?)
+            .map_err(|error| format!("this project {error}"))?;
     }
     Ok((registries, oldest))
 }

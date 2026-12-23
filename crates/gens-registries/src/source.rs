@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::{Commit, Inside, LocalPath};
+use crate::{Commit, Inside, LocalPath, NotACommit};
 
 /// Where a registry comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,37 @@ pub enum Revision {
     Tag(String),
     /// One commit.
     Commit(Commit),
+}
+
+/// Why the fields of a declaration name no revision.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NotARevision {
+    /// More than one of them is set.
+    #[error("set one of `branch`, `tag` and `rev`")]
+    Several,
+    /// The commit is none.
+    #[error(transparent)]
+    Commit(#[from] NotACommit),
+}
+
+impl Revision {
+    /// The revision the fields `branch`, `tag` and `rev` of a declaration name.
+    ///
+    /// # Errors
+    /// More than one is set, or `rev` is no commit's full id.
+    pub fn named(
+        branch: Option<String>,
+        tag: Option<String>,
+        rev: Option<String>,
+    ) -> Result<Self, NotARevision> {
+        match (branch, tag, rev) {
+            (None, None, None) => Ok(Self::Default),
+            (Some(branch), None, None) => Ok(Self::Branch(branch)),
+            (None, Some(tag), None) => Ok(Self::Tag(tag)),
+            (None, None, Some(rev)) => Ok(Self::Commit(rev.parse()?)),
+            _ => Err(NotARevision::Several),
+        }
+    }
 }
 
 impl fmt::Display for Revision {
@@ -145,6 +176,24 @@ mod tests {
         let url = GitUrl::expand("hub:srnnkls/loqui", &forges()).unwrap();
         assert_eq!(url.as_str(), "https://hub.example/srnnkls/loqui.git");
         assert_eq!(url.repository(), "loqui");
+    }
+
+    #[test]
+    fn a_declaration_names_one_revision() {
+        let [a, b] = ["a", "b"].map(|name| Some(name.to_owned()));
+        assert_eq!(
+            Revision::named(a.clone(), None, None),
+            Ok(Revision::Branch("a".to_owned()))
+        );
+        assert_eq!(
+            Revision::named(a, b.clone(), None),
+            Err(NotARevision::Several)
+        );
+        let refused = Revision::named(None, None, b).unwrap_err();
+        assert_eq!(
+            format!("{refused}"),
+            "`b` is not a commit id, 40 or 64 hex digits"
+        );
     }
 
     #[test]

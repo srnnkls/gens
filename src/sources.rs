@@ -4,14 +4,16 @@
 //! fields name the registry, its entries and the registries it imports.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
 
+pub(crate) use gens_registries::Manifest;
+use gens_registries::{GitUrl, Inside, LocalPath, Registry, RegistryName, Revision, Source};
 use meros::Value;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Node, StringChunk};
 
 use crate::Result;
+use crate::fetch;
 
 /// The field that declares registries.
 pub(crate) const FIELD: &str = "registries";
@@ -26,32 +28,9 @@ pub(crate) const FIELDS: [&str; 4] = [FIELD, GENS, NAME, PACKAGES];
 /// The file at a registry's root declaring what the registry is and needs.
 pub(crate) const MANIFEST: &str = "gens.ncl";
 
-/// Where a registry comes from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Registry {
-    /// A git repository, at a branch, tag or revision, or at its default branch; the registry is
-    /// the repository's root directory or the directory `dir` names inside it.
-    Git {
-        url: String,
-        revision: Revision,
-        dir: Option<String>,
-    },
-    /// A directory, relative to the declaring file's.
-    Path(PathBuf),
-}
-
-/// The revision of a git registry gens.ncl asks for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Revision {
-    Default,
-    Branch(String),
-    Tag(String),
-    Commit(String),
-}
-
 /// The registries the top-level records of a parsed `gens.ncl` declare. They are found through
 /// `let` bodies and both sides of `&`, and must be literal data.
-pub(crate) fn declared(ast: &Ast<'_>) -> Result<BTreeMap<String, Registry>> {
+pub(crate) fn declared(ast: &Ast<'_>) -> Result<BTreeMap<RegistryName, Registry>> {
     let mut found = BTreeMap::new();
     collect(ast, &[FIELD], &mut found)?;
     registries(found.remove(FIELD))
@@ -59,7 +38,7 @@ pub(crate) fn declared(ast: &Ast<'_>) -> Result<BTreeMap<String, Registry>> {
 
 /// The registries a project's parsed `gens.ncl` declares, and the project itself when its
 /// manifest names entries, under its own name.
-pub(crate) fn project(ast: &Ast<'_>) -> Result<BTreeMap<String, Registry>> {
+pub(crate) fn project(ast: &Ast<'_>) -> Result<BTreeMap<RegistryName, Registry>> {
     let mut registries = declared(ast)?;
     if let Manifest {
         name: Some(name),
@@ -70,20 +49,9 @@ pub(crate) fn project(ast: &Ast<'_>) -> Result<BTreeMap<String, Registry>> {
     {
         registries
             .entry(name)
-            .or_insert_with(|| Registry::Path(PathBuf::new()));
+            .or_insert_with(|| Registry::Path("".into()));
     }
     Ok(registries)
-}
-
-/// What a registry needs, from its manifest: the registries it imports, and the oldest gens it
-/// works with.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Manifest {
-    pub(crate) name: Option<String>,
-    /// Each entry's directory, relative to the registry's root.
-    pub(crate) packages: BTreeMap<String, PathBuf>,
-    pub(crate) gens: Option<String>,
-    pub(crate) registries: BTreeMap<String, Registry>,
 }
 
 /// The manifest a parsed `gens.ncl` holds.
@@ -97,18 +65,24 @@ pub(crate) fn manifest(ast: &Ast<'_>) -> Result<Manifest> {
     };
     let name = match found.remove(NAME) {
         None => None,
-        Some(Value::String(name)) => Some(name),
+        Some(Value::String(name)) => Some(name.into()),
         Some(_) => return Err(format!("`{NAME}` is a string, as in \"loqui\"").into()),
     };
     let packages = match found.remove(PACKAGES) {
         None => BTreeMap::new(),
         Some(Value::Map(packages)) => packages
             .into_iter()
-            .map(|(entry, dir)| match dir {
-                Value::String(dir) if inside(Path::new(&dir)) => Ok((entry, PathBuf::from(dir))),
-                _ => Err(format!(
-                    "`{PACKAGES}.{entry}` is a directory inside the registry"
-                )),
+            .map(|(entry, dir)| {
+                let inside = match dir {
+                    Value::String(dir) => Inside::try_from(dir).ok(),
+                    _ => None,
+                };
+                match inside {
+                    Some(dir) => Ok((entry, dir)),
+                    None => Err(format!(
+                        "`{PACKAGES}.{entry}` is a directory inside the registry"
+                    )),
+                }
             })
             .collect::<std::result::Result<_, _>>()?,
         Some(_) => return Err(format!("`{PACKAGES}` maps entries to directories").into()),
@@ -121,7 +95,7 @@ pub(crate) fn manifest(ast: &Ast<'_>) -> Result<Manifest> {
     })
 }
 
-fn registries(found: Option<Value>) -> Result<BTreeMap<String, Registry>> {
+fn registries(found: Option<Value>) -> Result<BTreeMap<RegistryName, Registry>> {
     let Some(Value::Map(registries)) = found else {
         return Ok(BTreeMap::new());
     };
@@ -129,7 +103,7 @@ fn registries(found: Option<Value>) -> Result<BTreeMap<String, Registry>> {
         .into_iter()
         .map(|(name, spec)| {
             let registry = registry(&name, spec)?;
-            Ok((name, registry))
+            Ok((name.into(), registry))
         })
         .collect()
 }
@@ -145,71 +119,30 @@ fn registry(name: &str, spec: Value) -> Result<Registry> {
     };
     let path = text("path")?;
     let url = text("git")?
-        .map(|url| expand(&url))
+        .map(|url| GitUrl::expand(&url, &fetch::forges()))
         .transpose()
         .map_err(|error| format!("registry {name}: {error}"))?;
     let dir = text("dir")?;
-    let revisions = [
-        text("branch")?.map(Revision::Branch),
-        text("tag")?.map(Revision::Tag),
-        text("rev")?.map(Revision::Commit),
-    ];
+    let [branch, tag, rev] = [text("branch")?, text("tag")?, text("rev")?];
     if let Some(key) = fields.keys().next() {
         return Err(format!("registry {name}: unknown field `{key}`").into());
     }
-    let mut revisions = revisions.into_iter().flatten();
-    let revision = revisions.next().unwrap_or(Revision::Default);
-    if revisions.next().is_some() {
-        return Err(format!("registry {name}: set one of `branch`, `tag` and `rev`").into());
-    }
-    if let Some(dir) = &dir
-        && !inside(Path::new(dir))
-    {
-        return Err(format!("registry {name}: `dir` is a directory inside the repository").into());
-    }
+    let revision =
+        Revision::named(branch, tag, rev).map_err(|error| format!("registry {name}: {error}"))?;
+    let dir = dir
+        .map(Inside::try_from)
+        .transpose()
+        .map_err(|_| format!("registry {name}: `dir` is a directory inside the repository"))?;
     match (url, path) {
-        (Some(url), None) => Ok(Registry::Git { url, revision, dir }),
+        (Some(url), None) => Ok(Registry::Git(Source { url, revision, dir })),
         (None, Some(_)) if dir.is_some() => {
             Err(format!("registry {name}: a `path` has no `dir`").into())
         }
-        (None, Some(path)) if revision == Revision::Default => Ok(Registry::Path(path.into())),
+        (None, Some(path)) if revision == Revision::Default => {
+            Ok(Registry::Path(LocalPath::from(path)))
+        }
         (None, Some(_)) => Err(format!("registry {name}: a `path` has no revision").into()),
         _ => Err(format!("registry {name}: set one of `git` and `path`").into()),
-    }
-}
-
-/// Whether a path names a directory below the one it is relative to.
-pub(crate) fn inside(path: &Path) -> bool {
-    path.components().next().is_some()
-        && path
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
-}
-
-/// A git URL, written out from a forge's short form, as `github:srnnkls/loqui`; any other URL
-/// as it is.
-pub(crate) fn expand(url: &str) -> std::result::Result<String, String> {
-    let Some((forge, path)) = url.split_once(':') else {
-        return Ok(url.to_owned());
-    };
-    let forges = phora::config::builtin_forges();
-    match forges
-        .get(forge)
-        .and_then(|host| host.remote.as_ref()?.https_template())
-    {
-        Some(template) if !path.is_empty() && !path.starts_with('/') => {
-            Ok(phora::config::fill_template(template, path))
-        }
-        _ if path.starts_with("//") || forge.contains(['.', '@', '/']) => Ok(url.to_owned()),
-        _ => Err(format!(
-            "`{url}` is neither a URL nor a forge's short form, as `github:owner/repo`; the \
-             forges are {}",
-            forges
-                .keys()
-                .map(|forge| format!("`{forge}:`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
     }
 }
 
@@ -322,7 +255,7 @@ mod tests {
 
     type TestResult = std::result::Result<(), Box<dyn Error>>;
 
-    fn declared_in(source: &str) -> Result<BTreeMap<String, Registry>> {
+    fn declared_in(source: &str) -> Result<BTreeMap<RegistryName, Registry>> {
         let mut sources = SourceCache::new();
         let path = SourcePath::Path("gens.ncl".into(), InputFormat::Nickel);
         let file = sources.add_string(path, source.to_owned());
@@ -344,14 +277,14 @@ mod tests {
         assert_eq!(
             declared,
             BTreeMap::from([
-                ("local".to_owned(), Registry::Path("../local".into())),
+                ("local".into(), Registry::Path("../local".into())),
                 (
-                    "loqui".to_owned(),
-                    Registry::Git {
-                        url: "https://example.com/loqui".to_owned(),
+                    "loqui".into(),
+                    Registry::Git(Source {
+                        url: "https://example.com/loqui".to_owned().into(),
                         revision: Revision::Tag("v1".to_owned()),
                         dir: None,
-                    },
+                    }),
                 ),
             ])
         );
@@ -364,24 +297,6 @@ mod tests {
             r#"let branch = "main" in { registries.loqui = { git = "u", branch = branch } }"#,
         );
         assert!(declared.is_err_and(|error| error.to_string().contains("literal data only")));
-    }
-
-    #[test]
-    fn a_forge_short_form_is_written_out() -> TestResult {
-        assert_eq!(
-            expand("github:srnnkls/loqui")?,
-            "https://github.com/srnnkls/loqui.git"
-        );
-        for url in [
-            "https://example.com/loqui",
-            "git@github.com:srnnkls/loqui.git",
-            "/srv/git/loqui",
-            "file:///srv/git/loqui",
-        ] {
-            assert_eq!(expand(url)?, url);
-        }
-        assert!(expand("gitea:srnnkls/loqui").is_err_and(|error| error.contains("`github:")));
-        Ok(())
     }
 
     #[test]

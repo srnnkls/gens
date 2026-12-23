@@ -13,7 +13,7 @@ wrappers = ["gens"]
 
 [[bans.deny]]
 crate = "gens-registries"
-wrappers = ["gens-registries"]
+wrappers = ["gens"]
 
 [graph]
 all-features = true

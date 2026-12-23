@@ -2415,6 +2415,43 @@ error: registry loqui is not pinned in gens.lock; a sync pins it
 $ mv gens.lock.keep fetched/gens.lock
 ```
 
+A damaged pin is refused with the entry to delete, and nothing is fetched in its place.
+
+```scrut
+$ cp fetched/gens.lock gens.lock.keep && perl -pi -e 's/(commit = "[0-9a-f]{7})[0-9a-f]+/$1/' fetched/gens.lock && cp fetched/gens.lock damaged.lock
+```
+
+```scrut
+$ gens -C fetched sync 2>&1
+error: gens\.lock: registry loqui: `[0-9a-f]{7}` is not a commit id, 40 or 64 hex digits; delete its entry there, and a sync pins it anew (regex)
+[1]
+```
+
+```scrut
+$ cmp fetched/gens.lock damaged.lock
+```
+
+```scrut
+$ perl -0pi -e 's/ *loqui = \{.*?\},\n//s' fetched/gens.lock && gens -C fetched sync && cmp fetched/gens.lock gens.lock.keep
+```
+
+A `rev` is a commit's full id.
+
+```scrut
+$ cp fetched/gens.ncl gens.ncl.keep && perl -pi -e 's/(registries\.loqui)\.git = (".*?")/$1 = { git = $2, rev = "main" }/' fetched/gens.ncl && gens -C fetched sync 2>&1
+error: registry loqui: `main` is not a commit id, 40 or 64 hex digits
+[1]
+```
+
+```scrut
+$ perl -pi -e "s/rev = \"main\"/rev = \"$(git -C loqui-git rev-parse HEAD)\"/" fetched/gens.ncl && gens -C fetched sync && grep -c "$(git -C loqui-git rev-parse HEAD)" fetched/gens.lock
+2
+```
+
+```scrut
+$ mv gens.ncl.keep fetched/gens.ncl && gens -C fetched sync && cmp fetched/gens.lock gens.lock.keep
+```
+
 ## A registry's own registries
 
 A registry's manifest, its `gens.ncl`, declares the registries it imports under names of its

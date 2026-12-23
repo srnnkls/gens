@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use codespan_reporting::diagnostic::Diagnostic as CodespanDiagnostic;
+use gens_registries::Pins;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
@@ -29,7 +30,6 @@ use serde::de::DeserializeOwned;
 
 use crate::Result;
 use crate::declaration::{Declaration, Definition};
-use crate::fetch::Pins;
 use crate::locate::{self, Step};
 use crate::nickel::{Nickel, Reported};
 use crate::registry;
@@ -502,7 +502,7 @@ impl Server<'_> {
         let encoding = self.encoding;
         let project = self.projects.entry(root.to_owned()).or_default();
         if project.evaluated.is_none() {
-            let evaluated = registry::declaration(root, &BTreeMap::new(), &Pins::Offline, &drafts);
+            let evaluated = registry::declaration(root, &BTreeMap::new(), Pins::Offline, &drafts);
             let errors = Errors {
                 declaration: root.join(registry::DECLARATION),
                 drafts: &drafts,

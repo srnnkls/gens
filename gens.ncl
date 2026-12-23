@@ -32,7 +32,7 @@ let loqui = import loqui in
       publish = false,
     },
     crates = {
-      gens = {},
+      gens.dependencies.gens-registries = {},
       gens-registries = {},
     },
   },

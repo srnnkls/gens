@@ -200,6 +200,14 @@ error: `gitea:srnnkls/loqui` is neither a URL nor a forge's short form, as `gith
 [1]
 ```
 
+A `--rev` is a commit's full id.
+
+```scrut
+$ gens -C bare init --git "$PWD/loqui-git" --rev main rust 2>&1
+error: `main` is not a commit id, 40 or 64 hex digits
+[1]
+```
+
 A registry whose manifest gives no name is refused.
 
 ```scrut

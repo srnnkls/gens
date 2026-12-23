@@ -10,6 +10,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
+use gens_registries::Inside;
 use glob::{MatchOptions, Pattern};
 use ignore::{DirEntry, Walk, WalkBuilder};
 use nickel_lang_core::ast::primop::PrimOp;
@@ -20,7 +21,6 @@ use serde::Serialize;
 use crate::Result;
 use crate::data;
 use crate::nickel::Nickel;
-use crate::sources::inside;
 
 /// The packages serving the fields of gens's core library that read the project.
 pub(crate) const FILES: &str = "files";
@@ -60,7 +60,7 @@ pub(crate) fn serve(
     }
     let mut files = BTreeMap::new();
     for name in &reads.files {
-        if !inside(Path::new(name)) {
+        if Inside::try_from(name.clone()).is_err() {
             return Err(
                 format!("`files.\"{name}\"`: gens reads files inside the project only").into(),
             );
