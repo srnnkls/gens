@@ -144,6 +144,14 @@ local data = ###"""
     }
   },
   "heavy": {
+    "core-target": {
+      "check": "rustup target add wasm32v1-none && cargo build -p gens-registries --target wasm32v1-none",
+      "glob": [
+        "crates/gens-registries/**",
+        "Cargo.toml",
+        "Cargo.lock"
+      ]
+    },
     "rust-deny": {
       "check": "cargo deny --all-features check",
       "glob": [
@@ -165,6 +173,7 @@ local data = ###"""
       "glob": [
         "src/**/*.rs",
         "core/**",
+        "crates/**",
         "registry/**",
         "tests/scrut/**",
         "Cargo.lock"

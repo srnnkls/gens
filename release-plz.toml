@@ -3,4 +3,11 @@ changelog_config = "cliff.toml"
 git_release_enable = false
 git_tag_name = "v{{ version }}"
 release_always = false
+
+[[package]]
+name = "gens"
 git_only = true
+
+[[package]]
+name = "gens-registries"
+release = false

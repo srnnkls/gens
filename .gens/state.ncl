@@ -1,11 +1,39 @@
 # Written by gens sync: what it wrote into each file, and where each value came from.
 {
+  ".github/jactionlint.yaml" = {
+    record = {
+      scheme = 'meros-1,
+      entries = {
+        "self-hosted-runner.labels[=\"mini\"]" = { owned = "0e35b86da19b45127d398a2df0b018e4e8277d948ac61dd23bebc374ce698592" },
+      },
+    },
+    origins = {
+      "self-hosted-runner.labels[=\"mini\"]" = "jactionlint/jactionlint.outputs.\".github/jactionlint.yaml\".self-hosted-runner.labels",
+    },
+    registries = {
+      jactionlint = {
+        registry = "loqui",
+        commit = "3c663a12c761309f4d587d876e10068c2eac8e5b",
+      },
+    },
+    sources = {
+      "self-hosted-runner.labels[=\"mini\"]" = 'project,
+    },
+    containers = {
+      self-hosted-runner = 'Members,
+      "self-hosted-runner.labels" = 'Set,
+    },
+    adopted = [
+      "self-hosted-runner.labels[=\"mini\"]",
+    ],
+  },
   ".github/settings.yml" = {
     record = {
       scheme = 'meros-1,
       entries = {
         "actions.can_approve_pull_request_reviews" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "actions.default_workflow_permissions" = { owned = "6f3658822a73dc4c1d09ba64a062d0d1ef89fb250f5f5923c3a1755c2f63b1db" },
+        rulesets = { owned = "a920e78c0d2a6056500d006a4aa81ede8dda5744d66a8d3b0995b9748e61ca69" },
         version = { owned = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
       },
       containers = [
@@ -15,6 +43,7 @@
     origins = {
       "actions.can_approve_pull_request_reviews" = "gh-settings/gh-settings.outputs.\".github/settings.yml\".actions.can_approve_pull_request_reviews",
       "actions.default_workflow_permissions" = "gh-settings/gh-settings.outputs.\".github/settings.yml\".actions.default_workflow_permissions",
+      rulesets = "gh-settings/gh-settings.outputs.\".github/settings.yml\".rulesets",
       version = "gh-settings/gh-settings.outputs.\".github/settings.yml\".version",
     },
     registries = {
@@ -26,6 +55,9 @@
     containers = {
       actions = 'Members,
     },
+    adopted = [
+      "rulesets",
+    ],
     created = true,
   },
   ".github/workflows/ci.yml" = {
@@ -39,6 +71,7 @@
         "jobs.gate.env.MISE_LOCKED_SCOPES" = { owned = "471cacee86a419f75111098ba664eeb1e7db51b9436a9821c23851df5ed52c15" },
         "jobs.gate.runs-on" = { owned = "143aa7b7add26b5b9dac6a97b3c390d5c93105c52bf6bb961bd28bc38176114a" },
         "jobs.gate.steps" = { owned = "c156579c770891e95969c963b78a66417f8c86767eaac7778c58b290848d30dd" },
+        "jobs.gate.strategy" = { owned = "374cdd68982bd66d31a13c4a339c6e2ed382affc8dab5c95ccdf65ad1e418890" },
         "jobs.gate.timeout-minutes" = { owned = "624b60c58c9d8bfb6ff1886c2fd605d2adeb6ea4da576068201b6c6958ce93f4" },
         name = { owned = "ef173e6ef1eadabebf697a84c0c819b54cd6176f87a2d15098eb6316e5d84b12" },
         on = { owned = "8a324c0626f6d862860cca96e075031faea73ddbc51d230f2c6ea2d54088c164" },
@@ -76,6 +109,7 @@
       "jobs.gate.env.MISE_LOCKED_SCOPES" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.env.MISE_LOCKED_SCOPES",
       "jobs.gate.runs-on" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.runs-on",
       "jobs.gate.steps" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.steps",
+      "jobs.gate.strategy" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.strategy",
       "jobs.gate.timeout-minutes" = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".jobs.gate.timeout-minutes",
       name = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".name",
       on = "github-actions/github-actions.outputs.\".github/workflows/ci.yml\".on",
@@ -87,6 +121,9 @@
         commit = "3c663a12c761309f4d587d876e10068c2eac8e5b",
       },
     },
+    sources = {
+      "jobs.gate.strategy" = 'project,
+    },
     containers = {
       concurrency = 'Members,
       jobs = 'Members,
@@ -94,6 +131,9 @@
       "jobs.gate.env" = 'Members,
       permissions = 'Members,
     },
+    adopted = [
+      "jobs.gate.strategy",
+    ],
   },
   ".github/workflows/release-plz.yml" = {
     registries = {
@@ -112,42 +152,54 @@
     record = {
       scheme = 'meros-1,
       entries = {
-        "lints.clippy.allow_attributes" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
-        "lints.clippy.allow_attributes_without_reason" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
-        "lints.clippy.dbg_macro" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
-        "lints.clippy.disallowed_methods" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
-        "lints.clippy.disallowed_types" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
-        "lints.clippy.expect_used" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
-        "lints.clippy.mem_forget" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
-        "lints.clippy.multiple_unsafe_ops_per_block" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
-        "lints.clippy.pedantic.level" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
-        "lints.clippy.pedantic.priority" = { owned = "1bad6b8cf97131fceab8543e81f7757195fbb1d36b376ee994ad1cf17699c464" },
-        "lints.clippy.print_stderr" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
-        "lints.clippy.print_stdout" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
-        "lints.clippy.todo" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
-        "lints.clippy.undocumented_unsafe_blocks" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
-        "lints.clippy.unimplemented" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
-        "lints.clippy.unwrap_used" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
-        "lints.rust.elided_lifetimes_in_paths" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
-        "lints.rust.missing_docs" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
-        "lints.rust.trivial_numeric_casts" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
-        "lints.rust.unnameable_types" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
-        "lints.rust.unreachable_pub" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
-        "lints.rust.unsafe_op_in_unsafe_fn" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
-        "lints.rust.unused_qualifications" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
-        "package.edition" = { owned = "8f3008b4f18b0c7f7c8ebb754933773996fb7208aca1aedeb00ad8e5c64e776f" },
-        "package.license" = { owned = "c3b7d36a1a47df223bb6eac2b61a595661b9ac318cacbe008fc942607d4c508b" },
-        "package.repository" = { owned = "226bc58b0d86bfa9e9c21c9552753fa93d061a66c4119368437dd7f4b4e5f4c0" },
-        "package.rust-version" = { owned = "b0d0981e40d03a77329c5b6dc54e513949d86789461d8c3c0353e491aa7435fc" },
+        "lints.workspace" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "package.edition" = { owned = "66b487bd2acc775df18863f99a8ea0b1f67ed3b0d16be7d8fa06e2a4dc9e24e5" },
+        "package.license" = { owned = "66b487bd2acc775df18863f99a8ea0b1f67ed3b0d16be7d8fa06e2a4dc9e24e5" },
+        "package.publish" = { owned = "66b487bd2acc775df18863f99a8ea0b1f67ed3b0d16be7d8fa06e2a4dc9e24e5" },
+        "package.repository" = { owned = "66b487bd2acc775df18863f99a8ea0b1f67ed3b0d16be7d8fa06e2a4dc9e24e5" },
+        "package.rust-version" = { owned = "66b487bd2acc775df18863f99a8ea0b1f67ed3b0d16be7d8fa06e2a4dc9e24e5" },
         "profile.dist.inherits" = { owned = "847dbd914599c4e12e39663e80a07a220b686f10c6d24132ba1c964980541456" },
         "profile.dist.lto" = { owned = "a33d36a7f9de58090eccb7d54fa9cad26d0fea0e4707b0894db01b774b944476" },
+        "workspace.lints.clippy.allow_attributes" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
+        "workspace.lints.clippy.allow_attributes_without_reason" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
+        "workspace.lints.clippy.dbg_macro" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
+        "workspace.lints.clippy.disallowed_methods" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
+        "workspace.lints.clippy.disallowed_types" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
+        "workspace.lints.clippy.expect_used" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
+        "workspace.lints.clippy.mem_forget" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
+        "workspace.lints.clippy.multiple_unsafe_ops_per_block" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
+        "workspace.lints.clippy.pedantic.level" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
+        "workspace.lints.clippy.pedantic.priority" = { owned = "1bad6b8cf97131fceab8543e81f7757195fbb1d36b376ee994ad1cf17699c464" },
+        "workspace.lints.clippy.print_stderr" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
+        "workspace.lints.clippy.print_stdout" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
+        "workspace.lints.clippy.todo" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
+        "workspace.lints.clippy.undocumented_unsafe_blocks" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
+        "workspace.lints.clippy.unimplemented" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
+        "workspace.lints.clippy.unwrap_used" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
+        "workspace.lints.rust.elided_lifetimes_in_paths" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
+        "workspace.lints.rust.missing_docs" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
+        "workspace.lints.rust.trivial_numeric_casts" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
+        "workspace.lints.rust.unnameable_types" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
+        "workspace.lints.rust.unreachable_pub" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
+        "workspace.lints.rust.unsafe_op_in_unsafe_fn" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
+        "workspace.lints.rust.unused_qualifications" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
+        "workspace.package.edition" = { owned = "8f3008b4f18b0c7f7c8ebb754933773996fb7208aca1aedeb00ad8e5c64e776f" },
+        "workspace.package.license" = { owned = "c3b7d36a1a47df223bb6eac2b61a595661b9ac318cacbe008fc942607d4c508b" },
+        "workspace.package.publish" = { owned = "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa" },
+        "workspace.package.repository" = { owned = "226bc58b0d86bfa9e9c21c9552753fa93d061a66c4119368437dd7f4b4e5f4c0" },
+        "workspace.package.rust-version" = { owned = "b0d0981e40d03a77329c5b6dc54e513949d86789461d8c3c0353e491aa7435fc" },
+        "workspace.resolver" = { owned = "a4aab3f1f08004e907d2357fafe74cab56359bcb32e23f52e7eb1d3a9c0a2ad3" },
       },
       containers = [
         "profile",
         "profile.dist",
+        "workspace.lints",
+        "workspace.lints.clippy",
+        "workspace.lints.clippy.pedantic",
+        "workspace.lints.rust",
       ],
       comments = {
-        "lints.clippy.disallowed_methods" = [
+        "workspace.lints.clippy.disallowed_methods" = [
           {
             within = [],
             slot = "above",
@@ -157,35 +209,43 @@
       },
     },
     origins = {
-      "lints.clippy.allow_attributes" = "cargo/cargo.lints.clippy.allow_attributes",
-      "lints.clippy.allow_attributes_without_reason" = "cargo/cargo.lints.clippy.allow_attributes_without_reason",
-      "lints.clippy.dbg_macro" = "cargo/cargo.lints.clippy.dbg_macro",
-      "lints.clippy.disallowed_methods" = "cargo/cargo.lints.clippy.disallowed_methods",
-      "lints.clippy.disallowed_types" = "cargo/cargo.lints.clippy.disallowed_types",
-      "lints.clippy.expect_used" = "cargo/cargo.lints.clippy.expect_used",
-      "lints.clippy.mem_forget" = "cargo/cargo.lints.clippy.mem_forget",
-      "lints.clippy.multiple_unsafe_ops_per_block" = "cargo/cargo.lints.clippy.multiple_unsafe_ops_per_block",
-      "lints.clippy.pedantic.level" = "cargo/cargo.lints.clippy.pedantic.level",
-      "lints.clippy.pedantic.priority" = "cargo/cargo.lints.clippy.pedantic.priority",
-      "lints.clippy.print_stderr" = "cargo/cargo.lints.clippy.print_stderr",
-      "lints.clippy.print_stdout" = "cargo/cargo.lints.clippy.print_stdout",
-      "lints.clippy.todo" = "cargo/cargo.lints.clippy.todo",
-      "lints.clippy.undocumented_unsafe_blocks" = "cargo/cargo.lints.clippy.undocumented_unsafe_blocks",
-      "lints.clippy.unimplemented" = "cargo/cargo.lints.clippy.unimplemented",
-      "lints.clippy.unwrap_used" = "cargo/cargo.lints.clippy.unwrap_used",
-      "lints.rust.elided_lifetimes_in_paths" = "cargo/cargo.lints.rust.elided_lifetimes_in_paths",
-      "lints.rust.missing_docs" = "cargo/cargo.lints.rust.missing_docs",
-      "lints.rust.trivial_numeric_casts" = "cargo/cargo.lints.rust.trivial_numeric_casts",
-      "lints.rust.unnameable_types" = "cargo/cargo.lints.rust.unnameable_types",
-      "lints.rust.unreachable_pub" = "cargo/cargo.lints.rust.unreachable_pub",
-      "lints.rust.unsafe_op_in_unsafe_fn" = "cargo/cargo.lints.rust.unsafe_op_in_unsafe_fn",
-      "lints.rust.unused_qualifications" = "cargo/cargo.lints.rust.unused_qualifications",
+      "lints.workspace" = "cargo/cargo.lints",
       "package.edition" = "cargo/cargo.package.edition",
       "package.license" = "cargo/cargo.package.license",
+      "package.publish" = "cargo/cargo.package.publish",
       "package.repository" = "cargo/cargo.package.repository",
       "package.rust-version" = "cargo/cargo.package.rust-version",
       "profile.dist.inherits" = "cargo/cargo.profile.dist.inherits",
       "profile.dist.lto" = "cargo/cargo.profile.dist.lto",
+      "workspace.lints.clippy.allow_attributes" = "cargo/cargo.lints.clippy.allow_attributes",
+      "workspace.lints.clippy.allow_attributes_without_reason" = "cargo/cargo.lints.clippy.allow_attributes_without_reason",
+      "workspace.lints.clippy.dbg_macro" = "cargo/cargo.lints.clippy.dbg_macro",
+      "workspace.lints.clippy.disallowed_methods" = "cargo/cargo.lints.clippy.disallowed_methods",
+      "workspace.lints.clippy.disallowed_types" = "cargo/cargo.lints.clippy.disallowed_types",
+      "workspace.lints.clippy.expect_used" = "cargo/cargo.lints.clippy.expect_used",
+      "workspace.lints.clippy.mem_forget" = "cargo/cargo.lints.clippy.mem_forget",
+      "workspace.lints.clippy.multiple_unsafe_ops_per_block" = "cargo/cargo.lints.clippy.multiple_unsafe_ops_per_block",
+      "workspace.lints.clippy.pedantic.level" = "cargo/cargo.lints.clippy.pedantic.level",
+      "workspace.lints.clippy.pedantic.priority" = "cargo/cargo.lints.clippy.pedantic.priority",
+      "workspace.lints.clippy.print_stderr" = "cargo/cargo.lints.clippy.print_stderr",
+      "workspace.lints.clippy.print_stdout" = "cargo/cargo.lints.clippy.print_stdout",
+      "workspace.lints.clippy.todo" = "cargo/cargo.lints.clippy.todo",
+      "workspace.lints.clippy.undocumented_unsafe_blocks" = "cargo/cargo.lints.clippy.undocumented_unsafe_blocks",
+      "workspace.lints.clippy.unimplemented" = "cargo/cargo.lints.clippy.unimplemented",
+      "workspace.lints.clippy.unwrap_used" = "cargo/cargo.lints.clippy.unwrap_used",
+      "workspace.lints.rust.elided_lifetimes_in_paths" = "cargo/cargo.lints.rust.elided_lifetimes_in_paths",
+      "workspace.lints.rust.missing_docs" = "cargo/cargo.lints.rust.missing_docs",
+      "workspace.lints.rust.trivial_numeric_casts" = "cargo/cargo.lints.rust.trivial_numeric_casts",
+      "workspace.lints.rust.unnameable_types" = "cargo/cargo.lints.rust.unnameable_types",
+      "workspace.lints.rust.unreachable_pub" = "cargo/cargo.lints.rust.unreachable_pub",
+      "workspace.lints.rust.unsafe_op_in_unsafe_fn" = "cargo/cargo.lints.rust.unsafe_op_in_unsafe_fn",
+      "workspace.lints.rust.unused_qualifications" = "cargo/cargo.lints.rust.unused_qualifications",
+      "workspace.package.edition" = "cargo/cargo.package.edition",
+      "workspace.package.license" = "cargo/cargo.package.license",
+      "workspace.package.publish" = "cargo/cargo.package.publish",
+      "workspace.package.repository" = "cargo/cargo.package.repository",
+      "workspace.package.rust-version" = "cargo/cargo.package.rust-version",
+      "workspace.resolver" = "cargo/cargo.workspace.resolver",
     },
     registries = {
       cargo = {
@@ -194,9 +254,12 @@
       },
     },
     sources = {
-      "package.repository" = 'project,
+      "package.publish" = 'project,
+      "workspace.package.publish" = 'project,
+      "workspace.package.repository" = 'project,
     },
     containers = {
+      dependencies = 'Members,
       lints = 'Members,
       "lints.clippy" = 'Members,
       "lints.clippy.pedantic" = 'Members,
@@ -204,7 +267,26 @@
       package = 'Members,
       profile = 'Members,
       "profile.dist" = 'Members,
+      workspace = 'Members,
+      "workspace.lints" = 'Members,
+      "workspace.lints.clippy" = 'Members,
+      "workspace.lints.clippy.pedantic" = 'Members,
+      "workspace.lints.rust" = 'Members,
+      "workspace.package" = 'Members,
     },
+    adopted = [
+      "package.edition",
+      "package.license",
+      "package.publish",
+      "package.repository",
+      "package.rust-version",
+      "workspace.package.edition",
+      "workspace.package.license",
+      "workspace.package.publish",
+      "workspace.package.repository",
+      "workspace.package.rust-version",
+      "workspace.resolver",
+    ],
   },
   LICENSE-APACHE = {
     registries = {
@@ -555,6 +637,48 @@
       disallowed-types = 'Set,
     },
   },
+  "crates/gens-registries/Cargo.toml" = {
+    record = {
+      scheme = 'meros-1,
+      entries = {
+        "lints.workspace" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "package.edition" = { owned = "66b487bd2acc775df18863f99a8ea0b1f67ed3b0d16be7d8fa06e2a4dc9e24e5" },
+        "package.license" = { owned = "66b487bd2acc775df18863f99a8ea0b1f67ed3b0d16be7d8fa06e2a4dc9e24e5" },
+        "package.publish" = { owned = "66b487bd2acc775df18863f99a8ea0b1f67ed3b0d16be7d8fa06e2a4dc9e24e5" },
+        "package.repository" = { owned = "66b487bd2acc775df18863f99a8ea0b1f67ed3b0d16be7d8fa06e2a4dc9e24e5" },
+        "package.rust-version" = { owned = "66b487bd2acc775df18863f99a8ea0b1f67ed3b0d16be7d8fa06e2a4dc9e24e5" },
+      },
+    },
+    origins = {
+      "lints.workspace" = "cargo/cargo.lints",
+      "package.edition" = "cargo/cargo.package.edition",
+      "package.license" = "cargo/cargo.package.license",
+      "package.publish" = "cargo/cargo.package.publish",
+      "package.repository" = "cargo/cargo.package.repository",
+      "package.rust-version" = "cargo/cargo.package.rust-version",
+    },
+    registries = {
+      cargo = {
+        registry = "loqui",
+        commit = "3c663a12c761309f4d587d876e10068c2eac8e5b",
+      },
+    },
+    sources = {
+      "package.publish" = 'project,
+    },
+    containers = {
+      lints = 'Members,
+      package = 'Members,
+    },
+    adopted = [
+      "lints.workspace",
+      "package.edition",
+      "package.license",
+      "package.publish",
+      "package.repository",
+      "package.rust-version",
+    ],
+  },
   "deny.toml" = {
     record = {
       scheme = 'meros-1,
@@ -562,6 +686,8 @@
         "advisories.unmaintained" = { owned = "1871de04d1a88117af90b3e8bb6f40ad1047eadb38e21078e89c0913d8d8807b" },
         "advisories.yanked" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
         "bans.allow-wildcard-paths" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "bans.deny[crate=\"gens\"]" = { owned = "8909507c0bd9995d2988cf65369f8224956c8cd25bbffc9a47d298365705019c" },
+        "bans.deny[crate=\"gens-registries\"]" = { owned = "33aaed680bdbc912e028827a1b5efd59524a1f4a047e1f2af59cc5511db2b851" },
         "bans.multiple-versions" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
         "bans.wildcards" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
         "graph.all-features" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
@@ -583,6 +709,7 @@
       containers = [
         "advisories",
         "bans",
+        "bans.deny",
         "graph",
         "licenses",
         "licenses.allow",
@@ -596,6 +723,8 @@
       "advisories.unmaintained" = "cargo-deny/cargo-deny.advisories.unmaintained",
       "advisories.yanked" = "cargo-deny/cargo-deny.advisories.yanked",
       "bans.allow-wildcard-paths" = "cargo-deny/cargo-deny.bans.allow-wildcard-paths",
+      "bans.deny[crate=\"gens\"]" = "cargo-deny/cargo-deny.bans.deny.gens",
+      "bans.deny[crate=\"gens-registries\"]" = "cargo-deny/cargo-deny.bans.deny.gens-registries",
       "bans.multiple-versions" = "cargo-deny/cargo-deny.bans.multiple-versions",
       "bans.wildcards" = "cargo-deny/cargo-deny.bans.wildcards",
       "graph.all-features" = "cargo-deny/cargo-deny.graph.all-features",
@@ -635,6 +764,7 @@
     containers = {
       advisories = 'Members,
       bans = 'Members,
+      "bans.deny" = { Keyed = "crate" },
       graph = 'Members,
       licenses = 'Members,
       "licenses.allow" = 'Set,
@@ -653,6 +783,7 @@
         "dist.ci" = { seeded = "aea85016c1ec0c25487f5fc1a3aad9e545bf2bda98f28a375945114a9920f5fb" },
         "dist.create-release" = { seeded = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "dist.dispatch-releases" = { seeded = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "dist.dist" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "dist.github-attestations" = { seeded = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "dist.github-custom-runners.aarch64-apple-darwin" = { seeded = "5552ac75c12b17f4903fffa7d507fcd988c4c97d7b6ac703088037e6fc77bc97" },
         "dist.github-custom-runners.aarch64-unknown-linux-gnu" = { seeded = "7151c2408d684822245fa92a519a3067ef76eb383b68be8414da1e33e0909e6d" },
@@ -681,6 +812,7 @@
       "dist.ci" = "cargo-dist/cargo-dist.dist.ci",
       "dist.create-release" = "cargo-dist/cargo-dist.dist.create-release",
       "dist.dispatch-releases" = "cargo-dist/cargo-dist.dist.dispatch-releases",
+      "dist.dist" = "cargo-dist/cargo-dist.dist.dist",
       "dist.github-attestations" = "cargo-dist/cargo-dist.dist.github-attestations",
       "dist.github-custom-runners.aarch64-apple-darwin" = "cargo-dist/cargo-dist.dist.github-custom-runners.aarch64-apple-darwin",
       "dist.github-custom-runners.aarch64-unknown-linux-gnu" = "cargo-dist/cargo-dist.dist.github-custom-runners.aarch64-unknown-linux-gnu",
@@ -701,6 +833,9 @@
         commit = "3c663a12c761309f4d587d876e10068c2eac8e5b",
       },
     },
+    sources = {
+      "dist.dist" = 'project,
+    },
     containers = {
       dist = 'Members,
       "dist.github-custom-runners" = 'Members,
@@ -710,6 +845,19 @@
       "workspace.members" = 'Set,
     },
     created = true,
+  },
+  "hk.pkl" = {
+    registries = {
+      hk = {
+        registry = "loqui",
+        commit = "3c663a12c761309f4d587d876e10068c2eac8e5b",
+      },
+    },
+    text = {
+      hash = "42de81b6f066a4962c9c516952dc1792c48bddf044d75d4f7a436fa6167f6fdf",
+      origin = "hk/hk.outputs.\"hk.pkl\"",
+      source = 'project,
+    },
   },
   "mise.toml" = {
     record = {
@@ -798,6 +946,7 @@
     record = {
       scheme = 'meros-1,
       entries = {
+        package = { seeded = "9b66a62b61ec211fe7fd06ac459c138175da18e4a29e3aedca37bed014e65ecb" },
         "workspace.changelog_config" = { seeded = "918ceba2eb81cc6aba814ddcbe2f8545c3616c4e91345388787823ecc3d69fe1" },
         "workspace.git_only" = { seeded = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "workspace.git_release_enable" = { seeded = "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa" },
@@ -809,6 +958,7 @@
       ],
     },
     origins = {
+      package = "release-plz/release-plz.outputs.\"release-plz.toml\".package",
       "workspace.changelog_config" = "release-plz/release-plz.outputs.\"release-plz.toml\".workspace.changelog_config",
       "workspace.git_only" = "release-plz/release-plz.outputs.\"release-plz.toml\".workspace.git_only",
       "workspace.git_release_enable" = "release-plz/release-plz.outputs.\"release-plz.toml\".workspace.git_release_enable",

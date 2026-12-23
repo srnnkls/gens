@@ -11,8 +11,12 @@ let loqui = import loqui in
 & {
   license.terms = 'MitOrApache2 { holder = "Sören Nikolaus", year = "2026" },
   hk.layers.gens.heavy.scrut = {
-    glob = ["src/**/*.rs", "core/**", "registry/**", "tests/scrut/**", "Cargo.lock"],
+    glob = ["src/**/*.rs", "core/**", "crates/**", "registry/**", "tests/scrut/**", "Cargo.lock"],
     check = "mise run test:scrut",
+  },
+  hk.layers.gens-registries.heavy.core-target = {
+    glob = ["crates/gens-registries/**", "Cargo.toml", "Cargo.lock"],
+    check = "rustup target add wasm32v1-none && cargo build -p gens-registries --target wasm32v1-none",
   },
 }
 & loqui.ci
@@ -22,7 +26,16 @@ let loqui = import loqui in
 }
 & loqui.rust
 & {
-  cargo.package.repository = "https://github.com/srnnkls/gens",
+  cargo = {
+    package = {
+      repository = "https://github.com/srnnkls/gens",
+      publish = false,
+    },
+    crates = {
+      gens = {},
+      gens-registries = {},
+    },
+  },
   cargo-deny = {
     licenses.allow = [
       "Apache-2.0",
