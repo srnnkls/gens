@@ -54,6 +54,11 @@ dbg_macro = "warn"
 mem_forget = "warn"
 unwrap_used = "warn"
 expect_used = "warn"
+# I/O: a crate that performs it says so with `#![expect(…, reason = "…")]`.
+disallowed_methods = "deny"
+disallowed_types = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
 
 [patch.crates-io]
 # Until nickel-lang/nickel#2736 (TOML imports panic on merge, nickel#2653), #2738

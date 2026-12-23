@@ -1,5 +1,12 @@
 //! The command line: what `gens` accepts, parsed into typed arguments.
 
+#![deny(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::print_stdout,
+    clippy::print_stderr
+)]
+
 use std::path::PathBuf;
 
 use clap::error::ErrorKind;

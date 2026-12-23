@@ -2,6 +2,17 @@
 //! package reads project files and declares values for them; meros writes those values into
 //! the files the user also edits, and each owned value keeps the package output it came from.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "binary: reads and writes project files, the environment and the clock"
+)]
+#![expect(
+    clippy::disallowed_types,
+    reason = "binary: walks directories, runs git, prompts, and serves a language client"
+)]
+#![expect(clippy::print_stderr, reason = "binary: reports progress and errors")]
+#![expect(clippy::print_stdout, reason = "binary: prints what a command reports")]
+
 mod ask;
 mod cli;
 mod corelib;
