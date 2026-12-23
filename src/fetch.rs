@@ -313,7 +313,9 @@ impl Store {
     }
 }
 
-fn request(name: &str, url: &str, revision: RevisionSpec) -> Result<ResolveRequest> {
+/// What to ask git for. phora refuses a `/` in a source's name, which a registry's key may hold.
+fn request(key: &str, url: &str, revision: RevisionSpec) -> Result<ResolveRequest> {
+    let name = key.rsplit_once('/').map_or(key, |(_, name)| name);
     Ok(ResolveRequest {
         name: name.parse::<SourceName>()?,
         location: SourceLocation::Git {

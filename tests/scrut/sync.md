@@ -2512,6 +2512,142 @@ error: registry extra: `gens` is gens's core library, which every registry impor
 [1]
 ```
 
+## A git registry's own git registry
+
+A registry's manifest declares a git registry as `gens.ncl` does. Here `bolts` takes a size from
+`threads`, each in a repository of its own.
+
+```scrut
+$ mkdir threads bolts shelf && echo '{ size = 4 }' > threads/main.ncl
+```
+
+```scrut
+$ git -C threads init -q -b main && git -C threads add . && git -C threads commit -qm threads && git -C threads tag v1
+```
+
+```scrut
+$ echo "{ registries.threads.git = \"$PWD/threads\" }" > bolts/gens.ncl
+```
+
+```scrut
+$ echo 'let threads = import threads in { bolts = { bolts = { size | default = threads.size, outputs = { "bolts.toml" = { size = bolts.size } } } } }' > bolts/main.ncl
+```
+
+```scrut
+$ git -C bolts init -q -b main && git -C bolts add . && git -C bolts commit -qm bolts
+```
+
+```scrut
+$ cat > shelf/gens.ncl <<NCL
+> let bolts = import bolts in
+> { registries.bolts.git = "$PWD/bolts" }
+> & bolts.bolts
+> NCL
+```
+
+```scrut
+$ gens -C shelf sync
+bolts.toml#size: created 4, bolts default
+```
+
+The lock pins it under the path of names leading to it.
+
+```scrut
+$ sed -n '/registries/,$p' shelf/gens.lock
+  registries = {
+    bolts = {
+      git = "*/bolts", (glob)
+      commit = "[0-9a-f]{40}", (regex)
+    },
+    "bolts/threads" = {
+      git = "*/threads", (glob)
+      commit = "[0-9a-f]{40}", (regex)
+    },
+  },
+}
+```
+
+```scrut
+$ gens -C shelf sync --check
+```
+
+A sync keeps that pin too, and updating `bolts` moves the pins of the registries it imports.
+
+```scrut
+$ echo '{ size = 5 }' > threads/main.ncl && git -C threads commit -qam wider && gens -C shelf sync
+```
+
+```scrut
+$ gens -C shelf update bolts
+bolts: [0-9a-f]{7} is current (regex)
+bolts/threads: [0-9a-f]{7} → [0-9a-f]{7} (regex)
+```
+
+```scrut
+$ gens -C shelf sync
+bolts.toml#size: 4 → 5, bolts default
+```
+
+One source is fetched once, so two registries asking for it at different revisions conflict.
+
+```scrut
+$ mkdir nuts rack && echo "{ registries.threads = { git = \"$PWD/threads\", tag = \"v1\" } }" > nuts/gens.ncl
+```
+
+```scrut
+$ sed 's/bolts/nuts/g' bolts/main.ncl > nuts/main.ncl
+```
+
+```scrut
+$ cat > rack/gens.ncl <<NCL
+> let bolts = import bolts in
+> let nuts = import nuts in
+> { registries = { bolts.git = "$PWD/bolts", nuts.path = "../nuts" } }
+> & bolts.bolts
+> & nuts.nuts
+> NCL
+```
+
+```scrut
+$ gens -C rack sync 2>&1
+error: registries bolts/threads and nuts/threads are one source at different revisions, the default branch and tag v1
+[1]
+```
+
+A registry `gens.ncl` declares serves every registry importing its source.
+
+```scrut
+$ perl -pi -e "s{nuts.path}{threads = { git = \"$PWD/threads\", tag = \"v1\" }, nuts.path}" rack/gens.ncl && gens -C rack sync
+bolts.toml#size: created 4, bolts default
+nuts.toml#size: created 4, nuts default
+```
+
+```scrut
+$ grep -E '^    [^ }]' rack/gens.lock
+    bolts = {
+    threads = {
+```
+
+Two registries may import each other.
+
+```scrut
+$ echo "{ registries.bolts.git = \"$PWD/bolts\" }" > threads/gens.ncl && git -C threads add gens.ncl && git -C threads commit -qm bolts
+```
+
+```scrut
+$ gens -C shelf update && gens -C shelf sync
+bolts: [0-9a-f]{7} is current (regex)
+bolts/threads: [0-9a-f]{7} → [0-9a-f]{7} (regex)
+```
+
+A `path` in a git registry stays inside its repository.
+
+```scrut
+$ echo '{ registries.nuts.path = "../nuts" }' > threads/gens.ncl && git -C threads commit -qam nuts && gens -C shelf update 2>&1
+error: registry bolts/threads/nuts: `path` leaves the repository; a `git` registry names another
+[1]
+```
+
 ## Outputs beyond a literal record
 
 gens reads which value an output writes from the record literal defining `outputs`. A file another
