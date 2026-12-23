@@ -1629,6 +1629,288 @@ $ cat > strict/strict.ncl <<'NCL'
 $ gens -C own sync --check
 ```
 
+## A write that fails
+
+A sync stops at the first file it cannot write, names it, and records what it wrote before, so
+the next sync goes on from there. In `stopped`, `out` is a link to nowhere: gens can make no
+directory of it.
+
+```scrut
+$ mkdir kit stopped && ln -s nowhere stopped/out
+```
+
+```scrut
+$ cat > kit/main.ncl <<'NCL'
+> {
+>   kit = {
+>     kit = { size | default = 1, note | default = "hi\n" },
+>     kit.outputs = { "a.toml" = { x = kit.size }, "out/b.txt" = kit.note },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ cat > stopped/gens.ncl <<'NCL'
+> let kit = import kit in
+> { registries.kit.path = "../kit" }
+> & kit.kit
+> NCL
+```
+
+```scrut
+$ gens -C stopped sync 2>&1
+error: out/b.txt: File exists (os error 17)
+[1]
+```
+
+```scrut
+$ cat stopped/a.toml
+x = 1
+```
+
+```scrut
+$ rm stopped/out && gens -C stopped sync
+out/b.txt: created, kit default
+```
+
+```scrut
+$ perl -pi -e 's/default = 1/default = 2/' kit/main.ncl
+```
+
+```scrut
+$ gens -C stopped sync
+a.toml#x: 1 → 2, kit default
+```
+
+A file the sync did not get to keeps its last record: here `in/c.txt` comes before `out/b.txt`.
+
+```scrut
+$ ln -s nowhere stopped/in && cat > kit/main.ncl <<'NCL'
+> {
+>   kit = {
+>     kit = { size | default = 3, note | default = "bye\n" },
+>     kit.outputs = {
+>       "a.toml" = { x = kit.size },
+>       "in/c.txt" = kit.note,
+>       "out/b.txt" = kit.note,
+>       "z.toml" = { x = kit.size },
+>     },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C stopped sync 2>&1
+error: in/c.txt: File exists (os error 17)
+[1]
+```
+
+```scrut
+$ cat stopped/a.toml stopped/out/b.txt stopped/z.toml
+x = 3
+hi
+x = 3
+```
+
+```scrut
+$ rm stopped/in && gens -C stopped sync
+in/c.txt: created, kit default
+out/b.txt: replaced, kit default
+```
+
+So it is with a file gens writes values into. The new one's name is so long that no file can be
+written beside it.
+
+```scrut
+$ long="n$(printf '%0244d' 0).toml" && cat > kit/main.ncl <<NCL
+> {
+>   kit = {
+>     kit = { size | default = 4, note | default = "ciao\n" },
+>     kit.outputs = {
+>       "a.toml" = { x = kit.size },
+>       "in/c.txt" = kit.note,
+>       "$long" = { x = kit.size },
+>       "z.toml" = { x = kit.size },
+>     },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ (set -o pipefail; gens -C stopped sync 2>&1 | sed "s/$long/LONG/")
+error: LONG: File name too long \(os error \d+\) (regex)
+[1]
+```
+
+```scrut
+$ cat stopped/a.toml stopped/in/c.txt stopped/out/b.txt stopped/z.toml
+x = 4
+bye
+bye
+x = 3
+```
+
+```scrut
+$ grep -v "$long" kit/main.ncl > kit/short.ncl && mv kit/short.ncl kit/main.ncl
+```
+
+```scrut
+$ gens -C stopped sync
+in/c.txt: replaced, kit default
+out/b.txt: removed, kit default
+z.toml#x: 3 → 4, kit default
+```
+
+A `gens sync --keep` or `gens init` that stops so leaves its change of `gens.ncl`: what gens
+recorded is declared there, so the next sync leaves the project's values alone.
+
+```scrut
+$ mkdir suite keeping adopting && echo '{ name = "suite" }' > suite/gens.ncl
+```
+
+```scrut
+$ cat > suite/main.ncl <<'NCL'
+> { suite = { suite.size | default = 1, suite.outputs = { "a.toml" = { x = suite.size } } } }
+> NCL
+```
+
+```scrut
+$ gens -C keeping init suite --path ../suite | tail -n 1
+a.toml#x: created 1, suite default
+```
+
+```scrut
+$ echo 'x = 9' > keeping/a.toml && echo 'x = 1' > adopting/a.toml
+```
+
+```scrut
+$ ln -s nowhere keeping/in && ln -s nowhere adopting/in && cat > suite/main.ncl <<'NCL'
+> {
+>   suite = {
+>     suite = { size | default = 1, note | default = "hi\n" },
+>     suite.outputs = { "a.toml" = { x = suite.size }, "in/c.txt" = suite.note },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C keeping sync --keep 2>&1
+error: in/c.txt: File exists (os error 17)
+gens.ncl keeps the change; `gens sync --keep` finishes it
+[1]
+```
+
+```scrut
+$ gens -C adopting init suite --path ../suite --adopt 2>&1
+error: in/c.txt: File exists (os error 17)
+gens.ncl keeps the change; `gens sync --adopt` finishes it
+[1]
+```
+
+```scrut
+$ rm keeping/in adopting/in && gens -C keeping sync && gens -C adopting sync
+in/c.txt: created, suite default
+in/c.txt: created, suite default
+```
+
+```scrut
+$ cat keeping/a.toml adopting/a.toml
+x = 9
+x = 1
+```
+
+A sync that recorded nothing leaves nothing to declare, and `gens.ncl` goes back.
+
+```scrut
+$ mkdir memo bare && ln -s nowhere bare/in && echo '{ name = "memo" }' > memo/gens.ncl
+```
+
+```scrut
+$ cat > memo/main.ncl <<'NCL'
+> { memo = { memo.note | default = "hi\n", memo.outputs = { "in/c.txt" = memo.note } } }
+> NCL
+```
+
+```scrut
+$ gens -C bare init memo --path ../memo 2>&1
+error: in/c.txt: File exists (os error 17)
+gens.ncl is left as it was
+[1]
+```
+
+```scrut
+$ ls -A bare
+in
+```
+
+## A value that cannot be kept beside others that can
+
+`--keep` records each value it sets in `gens.ncl`, also when another conflicts that no override
+reaches. It writes no file then: `z.toml` waits for the sync that settles them all.
+
+```scrut
+$ mkdir studio partial && echo '{ name = "studio" }' > studio/gens.ncl
+```
+
+```scrut
+$ cat > studio/main.ncl <<'NCL'
+> {
+>   studio = {
+>     studio = { size | default = 1, name | default = "ada", note | default = "hi\n" },
+>     studio.outputs = {
+>       "a.toml" = { x = studio.size },
+>       "b.toml" = { y = std.string.uppercase studio.name },
+>       "n.txt" = studio.note,
+>       "z.toml" = { x = studio.size },
+>     },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C partial init studio --path ../studio | grep -c ': created'
+5
+```
+
+```scrut
+$ echo 'x = 9' > partial/a.toml && echo 'y = "mine"' > partial/b.toml && echo bye > partial/n.txt
+```
+
+```scrut
+$ gens -C partial sync --keep
+a.toml#x: kept in gens.ncl as studio.size
+n.txt: kept in gens.ncl as studio.note
+b.toml#y: conflict, edited to "mine" since gens wrote it; gens would write "ADA", studio default; set studio.name to keep it, --replace replaces it
+z.toml#x: 1 → 9, set in gens.ncl:14
+[1]
+```
+
+```scrut
+$ cat partial/a.toml partial/b.toml partial/n.txt partial/z.toml
+x = 9
+y = "mine"
+bye
+x = 1
+```
+
+What `gens.ncl` sets is gens's from then on, and changes with it.
+
+```scrut
+$ echo 'y = "ADA"' > partial/b.toml && perl -pi -e 's/size = 9/size = 8/; s/bye/ciao/' partial/gens.ncl
+```
+
+```scrut
+$ gens -C partial sync
+a.toml#x: 9 → 8, set in gens.ncl:14
+n.txt: replaced, set in gens.ncl:13
+z.toml#x: 1 → 8, set in gens.ncl:14
+```
+
 ## A git registry
 
 A git registry is fetched into a store every project shares, one read-only directory per

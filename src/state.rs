@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use meros::Record;
+use meros::{Record, UnitKey};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
@@ -68,6 +68,30 @@ impl Written {
         })
     }
 
+    /// Records the units of `more` too, each in place of those recorded at or inside it.
+    fn absorb(&mut self, more: Self) {
+        let inside = |key: &UnitKey| {
+            let mut around = more.record.entries.keys();
+            around.any(|around| key.segments().starts_with(around.segments()))
+        };
+        self.record.entries.retain(|key, _| !inside(key));
+        self.record.comments.retain(|key, _| !inside(key));
+        let covered = |unit: &UnitPath| more.origins.keys().any(|around| around.covers(unit));
+        self.origins.retain(|unit, _| !covered(unit));
+        self.sources.retain(|unit, _| !covered(unit));
+        self.adopted.retain(|unit| !covered(unit));
+
+        self.record.scheme = more.record.scheme;
+        self.record.entries.extend(more.record.entries);
+        self.record.comments.extend(more.record.comments);
+        self.origins.extend(more.origins);
+        self.registries.extend(more.registries);
+        self.sources.extend(more.sources);
+        self.containers.extend(more.containers);
+        self.adopted.extend(more.adopted);
+        self.text = None;
+    }
+
     /// Where a written unit, or the value it was written in, came from.
     pub(crate) fn lineage(&self, unit: &UnitPath) -> Option<Lineage> {
         let (unit, origin) = self
@@ -83,7 +107,7 @@ impl Written {
 }
 
 /// What was last written, per file.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct State(BTreeMap<ProjectFile, Written>);
 
@@ -100,9 +124,31 @@ impl State {
         self.0.insert(file, written);
     }
 
+    /// Records the units `more` holds of a file beside those recorded there.
+    pub(crate) fn absorb(&mut self, file: ProjectFile, more: Written) {
+        self.0.entry(file).or_default().absorb(more);
+    }
+
+    /// Holds of a file what `before` did.
+    pub(crate) fn revert(&mut self, file: &ProjectFile, before: &Self) {
+        self.0.remove(file);
+        if let Some(written) = before.get(file) {
+            self.insert(file.clone(), written.clone());
+        }
+    }
+
     /// Where a written unit, or the value it was written in, came from.
     pub(crate) fn lineage(&self, file: &ProjectFile, unit: &UnitPath) -> Option<Lineage> {
         self.0.get(file)?.lineage(unit)
+    }
+}
+
+impl IntoIterator for State {
+    type Item = (ProjectFile, Written);
+    type IntoIter = std::collections::btree_map::IntoIter<ProjectFile, Written>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
     }
 }
 
@@ -118,4 +164,9 @@ pub(crate) fn load(root: &Path) -> Result<State> {
 
 pub(crate) fn save(root: &Path, state: &State) -> Result<()> {
     data::write(&root.join(STATE), HEADER, state)
+}
+
+/// Whether two states are stored as the same text.
+pub(crate) fn same(state: &State, other: &State) -> Result<bool> {
+    Ok(data::print(state)? == data::print(other)?)
 }
