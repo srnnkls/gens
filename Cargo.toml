@@ -10,6 +10,10 @@ repository = "https://github.com/srnnkls/gens"
 rust-version = "1.100"
 publish = false
 
+[workspace.dependencies]
+semver = { version = "1.0.28", default-features = false }
+thiserror = { version = "2.0.24", default-features = false }
+
 [workspace.lints.clippy]
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
