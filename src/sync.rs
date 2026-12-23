@@ -2,12 +2,14 @@
 //! state they leave out.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use meros::{
-    Applied, Cause, Force, Outcome, Plan, Policy, Record, Target, UnitKey, Value, ValueCause,
+    AppliedTarget, ApplyError, Cause, Force, Outcome, Plan, Policy, Record, Target, UnitKey, Value,
+    ValueCause,
 };
 
 use crate::Result;
@@ -15,9 +17,9 @@ use crate::declaration::{ClaimedFile, Declaration};
 use crate::fetch::Pins;
 use crate::nickel::Nickel;
 use crate::registry::{self, Drafts};
-use crate::state::{self, State, Written};
+use crate::state::{self, State, Written, WrittenText};
 use crate::target;
-use crate::text;
+use crate::text::{self, Planned};
 use crate::trace::{Held, Part, Reader, Texts};
 use crate::unit::{Keys, Lineage, ProjectFile, Source, UnitPath};
 
@@ -142,6 +144,47 @@ pub(crate) struct Synced {
     pub(crate) verdict: Verdict,
 }
 
+/// Why a sync stopped before it wrote every file: the one it could not write, and the reason.
+#[derive(Debug)]
+pub(crate) struct Stop {
+    file: ProjectFile,
+    why: String,
+}
+
+impl Stop {
+    const CHANGED: &str = "changed while gens was syncing";
+
+    pub(crate) fn at(file: ProjectFile, why: &impl ToString) -> Self {
+        let why = why.to_string();
+        Self { file, why }
+    }
+
+    pub(crate) fn changed(file: ProjectFile) -> Self {
+        Self::at(file, &Self::CHANGED)
+    }
+}
+
+impl fmt::Display for Stop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.file, self.why)
+    }
+}
+
+impl Error for Stop {}
+
+/// A sync that stopped after the state recorded other files as gens's: `gens.ncl` has to go on
+/// declaring them.
+#[derive(Debug)]
+pub(crate) struct Recorded(Stop);
+
+impl fmt::Display for Recorded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Error for Recorded {}
+
 pub(crate) fn sync(
     root: &Path,
     registries: &BTreeMap<String, PathBuf>,
@@ -165,6 +208,10 @@ pub(crate) fn sync(
         .filter(|target| fs::symlink_metadata(&target.file).is_err())
         .map(|target| ProjectFile::within(root, &target.file))
         .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+    let records: Vec<(PathBuf, Record)> = targets
+        .iter()
+        .map(|target| (target.file.clone(), target.record.clone()))
+        .collect();
     let plan = meros::plan(&meros::read(targets)?, &Force::Off)?;
     let unchanged: BTreeSet<(PathBuf, UnitKey)> = plan
         .targets()
@@ -196,34 +243,11 @@ pub(crate) fn sync(
     }));
     changes.sort_by(|change, other| change.file.cmp(&other.file));
     let verdict = verdict(&changes, action);
+    let untouched = Untouched { unchanged, taken };
     if action == Action::Apply && matches!(verdict, Verdict::Aligned | Verdict::Marked) {
-        let applied = meros::apply(plan)?;
-        text::apply(root, &texts)?;
-        let mut written = written(
-            root,
-            applied,
-            &declaration,
-            &state,
-            &absent,
-            &Untouched { unchanged, taken },
-        )?;
-        for planned in texts {
-            let Some(text) = planned.written else {
-                continue;
-            };
-            let registries = declaration
-                .text_lineage(&planned.file)
-                .and_then(|lineage| Some((text.origin.package().to_owned(), lineage.registry?)))
-                .into_iter()
-                .collect();
-            let file = Written {
-                text: Some(text),
-                registries,
-                ..Written::default()
-            };
-            written.insert(planned.file, file);
-        }
-        state::save(root, &written)?;
+        write(root, plan, texts, &declaration, &state, &absent, &untouched)?;
+    } else if verdict == Verdict::Conflicted && matches!(existing, Existing::Kept(_)) {
+        keep(root, records, texts, &declaration, &state, &untouched)?;
     }
     Ok(Synced { changes, verdict })
 }
@@ -234,6 +258,141 @@ pub(crate) fn held(root: &Path, file: &ProjectFile) -> Result<Option<Vec<u8>>> {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!("{file}: {error}").into()),
+    }
+}
+
+/// Writes what a sync planned and records it. A write that fails stops the sync: the files written
+/// by then are recorded, and each other file keeps its last record.
+fn write(
+    root: &Path,
+    plan: Plan,
+    texts: Vec<Planned>,
+    declaration: &Declaration,
+    before: &State,
+    absent: &BTreeSet<ProjectFile>,
+    untouched: &Untouched,
+) -> Result<()> {
+    let mut unsettled = plan
+        .targets()
+        .map(|target| ProjectFile::within(root, target.file()))
+        .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+    let whole: Vec<ProjectFile> = texts.iter().map(|planned| planned.file.clone()).collect();
+    let (values, stopped) = apply(root, plan)?;
+    let (texts, mut stopped) = text::apply(root, texts, stopped);
+
+    let mut records = BTreeMap::new();
+    for target in values {
+        let file = ProjectFile::within(root, &target.file)?;
+        let created =
+            absent.contains(&file) || before.get(&file).is_some_and(|written| written.created);
+        if created
+            && target.record.entries.is_empty()
+            && let Err(why) = remove_empty(root, &target.file)
+        {
+            stopped.get_or_insert_with(|| Stop::at(file, &why));
+            continue;
+        }
+        unsettled.remove(&file);
+        records.insert(file, (target.record, created));
+    }
+    let settled: BTreeSet<&ProjectFile> = texts.iter().map(|planned| &planned.file).collect();
+    unsettled.extend(whole.into_iter().filter(|file| !settled.contains(file)));
+
+    let mut state = written(root, records, declaration, before, untouched)?;
+    for planned in texts {
+        if let Some(text) = planned.written {
+            let written = written_whole(text, &planned.file, declaration);
+            state.insert(planned.file, written);
+        }
+    }
+    for file in &unsettled {
+        state.revert(file, before);
+    }
+    match stopped {
+        Some(stop) if state::same(&state, before)? => Err(stop.into()),
+        Some(stop) => {
+            state::save(root, &state)?;
+            Err(Recorded(stop).into())
+        }
+        None => state::save(root, &state),
+    }
+}
+
+/// Records what `--keep` set in `gens.ncl`, though other values conflict and the sync writes
+/// nothing: each value and whole file it takes whose file holds already what gens would write.
+fn keep(
+    root: &Path,
+    records: Vec<(PathBuf, Record)>,
+    texts: Vec<Planned>,
+    declaration: &Declaration,
+    before: &State,
+    untouched: &Untouched,
+) -> Result<()> {
+    let records = records
+        .into_iter()
+        .map(|(path, mut record)| {
+            let file = ProjectFile::within(root, &path)?;
+            record.entries.retain(|key, _| untouched.takes(&path, key));
+            record.comments.retain(|key, _| untouched.takes(&path, key));
+            record.containers.clear();
+            Ok((file, (record, false)))
+        })
+        .collect::<Result<_>>()?;
+    let mut state = before.clone();
+    for (file, kept) in written(root, records, declaration, before, untouched)? {
+        state.absorb(file, kept);
+    }
+    for planned in texts {
+        let recorded = before
+            .get(&planned.file)
+            .and_then(|last| last.text.as_ref());
+        if let Some(text) = planned.written
+            && planned.read.as_deref() == Some(&*text.kept.hash())
+            && recorded.is_none_or(|recorded| recorded.kept.hash() != text.kept.hash())
+        {
+            let written = written_whole(text, &planned.file, declaration);
+            state.insert(planned.file, written);
+        }
+    }
+    state::save(root, &state)
+}
+
+/// What the state holds of a file written whole.
+fn written_whole(text: WrittenText, file: &ProjectFile, declaration: &Declaration) -> Written {
+    let registries = declaration
+        .text_lineage(file)
+        .and_then(|lineage| Some((text.origin.package().to_owned(), lineage.registry?)))
+        .into_iter()
+        .collect();
+    Written {
+        text: Some(text),
+        registries,
+        ..Written::default()
+    }
+}
+
+/// Writes the values a sync planned. Returns the files that hold what was planned, those that
+/// needed no write among them, and why the sync stopped.
+fn apply(root: &Path, plan: Plan) -> Result<(Vec<AppliedTarget>, Option<Stop>)> {
+    match meros::apply(plan) {
+        Ok(applied) => Ok((applied.targets, None)),
+        Err(ApplyError::Io {
+            file,
+            source,
+            settled,
+        }) => {
+            let stop = Stop::at(ProjectFile::within(root, &file)?, &source);
+            Ok((settled, Some(stop)))
+        }
+        Err(ApplyError::Changed { file, settled }) => {
+            let stop = Stop::changed(ProjectFile::within(root, &file)?);
+            Ok((settled, Some(stop)))
+        }
+        Err(
+            error @ (ApplyError::InMemory { .. }
+            | ApplyError::Conflicted { .. }
+            | ApplyError::Unverified { .. }),
+        ) => Err(error.into()),
     }
 }
 
@@ -497,6 +656,12 @@ struct Untouched {
 }
 
 impl Untouched {
+    /// Whether the sync takes a unit for the project's flags and leaves it as the file holds it.
+    fn takes(&self, file: &Path, key: &UnitKey) -> bool {
+        let at = (file.to_owned(), key.clone());
+        self.unchanged.contains(&at) && self.taken.contains(&at)
+    }
+
     /// Whether gens holds a unit as the file held it: taken now, or lying in or around one
     /// `adopted` before.
     fn adopts(&self, file: &Path, key: &UnitKey, unit: &UnitPath, adopted: &[&UnitPath]) -> bool {
@@ -507,31 +672,23 @@ impl Untouched {
 }
 
 /// The state an applied plan leaves: per file still holding owned units, its record, the
-/// lineage of each unit, the containers they lie in, and the units adopted as the file held
-/// them and left so since. A file gens created that it no longer writes into is removed once
-/// empty.
+/// lineage of each unit, the containers they lie in, the units adopted as the file held them and
+/// left so since, and whether gens created it.
 fn written(
     root: &Path,
-    applied: Applied,
+    records: BTreeMap<ProjectFile, (Record, bool)>,
     declaration: &Declaration,
     before: &State,
-    absent: &BTreeSet<ProjectFile>,
     untouched: &Untouched,
 ) -> Result<State> {
     let mut state = State::default();
-    for target in applied.targets {
-        let file = ProjectFile::within(root, &target.file)?;
-        let created =
-            absent.contains(&file) || before.get(&file).is_some_and(|written| written.created);
-        if target.record.entries.is_empty() {
-            if created {
-                remove_empty(root, &target.file)?;
-            }
+    for (file, (record, created)) in records {
+        if record.entries.is_empty() {
             continue;
         }
+        let path = file.under(root);
         let containers = target::containers(declaration.file(&file), before.get(&file));
-        let recorded: Vec<(UnitPath, &UnitKey, &meros::Entry)> = target
-            .record
+        let recorded: Vec<(UnitPath, &UnitKey, &meros::Entry)> = record
             .entries
             .iter()
             .map(|(key, entry)| Ok((UnitPath::try_from(key)?, key, entry)))
@@ -564,12 +721,12 @@ fn written(
             .iter()
             .filter(|(unit, key, entry)| {
                 matches!(entry, meros::Entry::Owned { .. })
-                    && untouched.adopts(&target.file, key, unit, &before)
+                    && untouched.adopts(&path, key, unit, &before)
             })
             .map(|(unit, ..)| unit.clone())
             .collect();
         let written = Written {
-            record: target.record,
+            record,
             adopted,
             registries,
             origins: lineages
@@ -586,7 +743,8 @@ fn written(
     Ok(state)
 }
 
-/// Removes a file holding nothing: no value, no comment.
+/// Removes a file holding nothing: no value, no comment. gens created it, and no longer writes
+/// into it.
 fn remove_empty(root: &Path, path: &Path) -> Result<()> {
     match fs::read_to_string(path) {
         Ok(text) if matches!(text.trim(), "" | "{}") => text::remove(root, path),

@@ -122,8 +122,8 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
                     Ok(report(&synced))
                 }
                 Err(error) => {
-                    fs::write(&declaration, held)?;
-                    Err(format!("{error}\ngens.ncl is left as it was").into())
+                    let before = (declaration.as_path(), Some(held));
+                    Err(undo(&*error, before, None, Settle::command(settle))?.into())
                 }
             }
         }
@@ -265,6 +265,31 @@ fn restore(file: &std::path::Path, held: Option<String>) -> std::io::Result<()> 
     }
 }
 
+/// A file and the text it held before gens changed it, none where there was no file.
+type Before<'a> = (&'a std::path::Path, Option<String>);
+
+/// Ends a failed change of `gens.ncl`: puts it and `lock` back, unless the sync recorded values
+/// as gens's that only the changed `gens.ncl` sets. Says which, and what finishes the change.
+fn undo(
+    error: &(dyn Error + 'static),
+    declaration: Before<'_>,
+    lock: Option<Before<'_>>,
+    finish: &str,
+) -> Result<String> {
+    let (file, text) = declaration;
+    if !error.is::<sync::Recorded>() {
+        restore(file, text)?;
+        if let Some((file, text)) = lock {
+            restore(file, text)?;
+        }
+    } else if held(file)? != text {
+        return Ok(format!(
+            "{error}\ngens.ncl keeps the change; `{finish}` finishes it"
+        ));
+    }
+    Ok(format!("{error}\ngens.ncl is left as it was"))
+}
+
 fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
     let InitArgs {
         entries,
@@ -358,10 +383,10 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
             Ok(report(&synced))
         }
         Err(error) => {
-            for (file, held) in [&declaration, &lock].into_iter().zip(held) {
-                restore(file, held)?;
-            }
-            Err(format!("{error}\ngens.ncl is left as it was").into())
+            let [declared, pinned] = held;
+            let before = (declaration.as_path(), declared);
+            let lock = Some((lock.as_path(), pinned));
+            Err(undo(&*error, before, lock, Settle::command(settle))?.into())
         }
     }
 }

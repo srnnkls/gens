@@ -17,7 +17,7 @@ use crate::Result;
 use crate::declaration::{Declaration, Text};
 use crate::merge::{self, Merged};
 use crate::state::{Kept, State, WrittenText};
-use crate::sync::{self, Changed, Existing};
+use crate::sync::{self, Changed, Existing, Stop};
 use crate::unit::ProjectFile;
 
 /// What a sync does to one file written whole, and the record it leaves.
@@ -245,30 +245,53 @@ fn declared_text(
     }
 }
 
-/// Writes the planned files, each only if it still holds what was read.
-pub(crate) fn apply(root: &Path, planned: &[Planned]) -> Result<()> {
+/// Writes the planned files, each only if it still holds what was read, up to the first that
+/// fails, or none when the sync `stopped` before. Returns the files that hold what was planned,
+/// those that needed no write among them, and why the sync stopped.
+pub(crate) fn apply(
+    root: &Path,
+    planned: Vec<Planned>,
+    mut stopped: Option<Stop>,
+) -> (Vec<Planned>, Option<Stop>) {
+    let mut settled = Vec::with_capacity(planned.len());
     for planned in planned {
-        if planned.write == Write::Keep {
-            continue;
+        if planned.write != Write::Keep {
+            if stopped.is_some() {
+                continue;
+            }
+            if let Err(stop) = write(root, &planned) {
+                stopped = Some(stop);
+                continue;
+            }
+            if planned.executable
+                && planned.write != Write::Delete
+                && let Err(why) = execute(&planned.path)
+            {
+                stopped = Some(Stop::at(planned.file.clone(), &why));
+            }
         }
-        let now = match fs::read(&planned.path) {
-            Ok(bytes) => Some(hash(&bytes)),
-            Err(error) if error.kind() == ErrorKind::NotFound => None,
-            Err(error) => return Err(error.into()),
-        };
-        if now != planned.read {
-            return Err(format!("{}: changed while gens was syncing", planned.file).into());
-        }
-        match &planned.write {
-            Write::Keep | Write::Execute => {}
-            Write::Delete => remove(root, &planned.path)?,
-            Write::Put(text) => put(&planned.path, text)?,
-        }
-        if planned.executable && planned.write != Write::Delete {
-            execute(&planned.path)?;
-        }
+        settled.push(planned);
     }
-    Ok(())
+    (settled, stopped)
+}
+
+/// Writes one planned file's text, or removes the file.
+fn write(root: &Path, planned: &Planned) -> std::result::Result<(), Stop> {
+    let file = || planned.file.clone();
+    let now = match fs::read(&planned.path) {
+        Ok(bytes) => Some(hash(&bytes)),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(Stop::at(file(), &error)),
+    };
+    if now != planned.read {
+        return Err(Stop::changed(file()));
+    }
+    let written = match &planned.write {
+        Write::Keep | Write::Execute => Ok(()),
+        Write::Delete => remove(root, &planned.path),
+        Write::Put(text) => put(&planned.path, text),
+    };
+    written.map_err(|why| Stop::at(file(), &why))
 }
 
 /// Removes a file, and the directories below `root` it leaves empty.
