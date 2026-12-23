@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use codespan_reporting::diagnostic::Diagnostic;
 use codespan_reporting::term::termcolor::NoColor;
 use nickel_lang_core::ast::primop::PrimOp;
-use nickel_lang_core::ast::record::FieldPathElem;
+use nickel_lang_core::ast::record::{FieldDef, FieldPathElem, Record};
 use nickel_lang_core::ast::{Ast, AstAlloc, Node};
 use nickel_lang_core::cache::{CacheHub, InputFormat, SourcePath};
 use nickel_lang_core::closurize::Closurize;
@@ -164,6 +164,29 @@ impl Nickel {
         name: TermPos,
         read: impl FnOnce(&Ast<'_>, &str) -> T,
     ) -> Result<Option<T>> {
+        self.source_of(name, |ast, name, text| {
+            defined(ast, name).map(|value| read(value, text))
+        })
+    }
+
+    /// What a field and the values below it are defined as in the record writing the field at
+    /// `name`, `outputs = {}` and `outputs."a.toml" = {}` both.
+    pub(crate) fn parts<T>(
+        &mut self,
+        name: TermPos,
+        read: impl FnOnce(&[Part<'_>], &str) -> T,
+    ) -> Result<Option<T>> {
+        self.source_of(name, |ast, name, text| {
+            parts(ast, name).map(|parts| read(&parts, text))
+        })
+    }
+
+    /// Reads the parsed file a position lies in, with the file's text.
+    fn source_of<T>(
+        &mut self,
+        name: TermPos,
+        read: impl FnOnce(&Ast<'_>, RawSpan, &str) -> Option<T>,
+    ) -> Result<Option<T>> {
         let (TermPos::Original(span) | TermPos::Inherited(span)) = name else {
             return Ok(None);
         };
@@ -173,7 +196,7 @@ impl Nickel {
             .parse_nickel(&alloc, span.src_id)
             .map_err(|errors| self.report(errors.into()))?;
         let text = sources.files().source(span.src_id);
-        Ok(defined(&ast, span).map(|value| read(value, text)))
+        Ok(read(&ast, span, text))
     }
 
     /// A file parsed in the format its extension names, Nickel when it names none.
@@ -505,25 +528,68 @@ fn body(comment: &str) -> &str {
     comment.strip_prefix(' ').unwrap_or(comment).trim_end()
 }
 
-/// The value a field defines whose name is written at `name`, found through `let` bodies,
-/// records, functions and operators.
+/// The value a field defines whose name is written at `name`.
 fn defined<'ast>(ast: &'ast Ast<'ast>, name: RawSpan) -> Option<&'ast Ast<'ast>> {
+    searched(ast, &|record| {
+        let named = |def: &&FieldDef<'_>| def.path.last().is_some_and(|last| written(last, name));
+        record.field_defs.iter().find(named)?.value.as_ref()
+    })
+}
+
+/// A definition of a field or of a value below it, under the names `below` the field.
+pub(crate) struct Part<'ast> {
+    pub(crate) below: &'ast [FieldPathElem<'ast>],
+    pub(crate) def: &'ast FieldDef<'ast>,
+}
+
+/// The parts of the field whose name is written at `name`, in the record writing it.
+fn parts<'ast>(ast: &'ast Ast<'ast>, name: RawSpan) -> Option<Vec<Part<'ast>>> {
+    searched(ast, &|record| {
+        let field = record.field_defs.iter().find_map(|def| {
+            let last = def.path.iter().position(|part| written(part, name))?;
+            def.path.get(..=last)
+        })?;
+        let below = |def: &'ast FieldDef<'ast>| {
+            let (above, below) = def.path.split_at_checked(field.len())?;
+            let same = above.iter().zip(field).all(|(part, name)| {
+                part.try_as_ident()
+                    .is_some_and(|part| Some(part) == name.try_as_ident())
+            });
+            same.then_some(Part { below, def })
+        };
+        Some(record.field_defs.iter().filter_map(below).collect())
+    })
+}
+
+/// Whether a name in a field's path is the one written at `name`.
+fn written(part: &FieldPathElem<'_>, name: RawSpan) -> bool {
+    matches!(part, FieldPathElem::Ident(ident) if ident.pos == TermPos::Original(name))
+}
+
+/// The first of the records of an expression, found through `let` bodies, records, functions and
+/// operators, that `find` finds something in.
+fn searched<'ast, T>(
+    ast: &'ast Ast<'ast>,
+    find: &impl Fn(&'ast Record<'ast>) -> Option<T>,
+) -> Option<T> {
     match &ast.node {
         Node::Let { bindings, body, .. } => bindings
             .iter()
-            .find_map(|binding| defined(&binding.value, name))
-            .or_else(|| defined(body, name)),
-        Node::Record(record) => record.field_defs.iter().find_map(|def| {
-            let names = matches!(def.path.last(), Some(FieldPathElem::Ident(ident)) if ident.pos == TermPos::Original(name));
-            let value = def.value.as_ref()?;
-            if names { Some(value) } else { defined(value, name) }
+            .find_map(|binding| searched(&binding.value, find))
+            .or_else(|| searched(body, find)),
+        Node::Record(record) => find(record).or_else(|| {
+            let mut values = record
+                .field_defs
+                .iter()
+                .filter_map(|def| def.value.as_ref());
+            values.find_map(|value| searched(value, find))
         }),
-        Node::Fun { body, .. } => defined(body, name),
-        Node::PrimOpApp { args, .. } => args.iter().find_map(|arg| defined(arg, name)),
+        Node::Fun { body, .. } => searched(body, find),
+        Node::PrimOpApp { args, .. } => args.iter().find_map(|arg| searched(arg, find)),
         Node::App { head, args } => std::iter::once(*head)
             .chain(args.iter())
-            .find_map(|arg| defined(arg, name)),
-        Node::Annotated { inner, .. } => defined(inner, name),
+            .find_map(|arg| searched(arg, find)),
+        Node::Annotated { inner, .. } => searched(inner, find),
         _ => None,
     }
 }
