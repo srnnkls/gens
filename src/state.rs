@@ -127,3 +127,8 @@ pub(crate) fn load(root: &Path) -> Result<State> {
 pub(crate) fn save(root: &Path, state: &State) -> Result<()> {
     data::write(&root.join(STATE), HEADER, state)
 }
+
+/// Whether two states are stored as the same text.
+pub(crate) fn same(state: &State, other: &State) -> Result<bool> {
+    Ok(data::print(state)? == data::print(other)?)
+}

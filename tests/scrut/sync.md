@@ -1764,6 +1764,89 @@ out/b.txt: removed, kit default
 z.toml#x: 3 → 4, kit default
 ```
 
+A `gens sync --keep` or `gens init` that stops so leaves its change of `gens.ncl`: what gens
+recorded is declared there, so the next sync leaves the project's values alone.
+
+```scrut
+$ mkdir suite keeping adopting && echo '{ name = "suite" }' > suite/gens.ncl
+```
+
+```scrut
+$ cat > suite/main.ncl <<'NCL'
+> { suite = { suite.size | default = 1, suite.outputs = { "a.toml" = { x = suite.size } } } }
+> NCL
+```
+
+```scrut
+$ gens -C keeping init suite --path ../suite | tail -n 1
+a.toml#x: created 1, suite default
+```
+
+```scrut
+$ echo 'x = 9' > keeping/a.toml && echo 'x = 1' > adopting/a.toml
+```
+
+```scrut
+$ ln -s nowhere keeping/in && ln -s nowhere adopting/in && cat > suite/main.ncl <<'NCL'
+> {
+>   suite = {
+>     suite = { size | default = 1, note | default = "hi\n" },
+>     suite.outputs = { "a.toml" = { x = suite.size }, "in/c.txt" = suite.note },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C keeping sync --keep 2>&1
+error: in/c.txt: File exists (os error 17)
+gens.ncl keeps the change; `gens sync --keep` finishes it
+[1]
+```
+
+```scrut
+$ gens -C adopting init suite --path ../suite --adopt 2>&1
+error: in/c.txt: File exists (os error 17)
+gens.ncl keeps the change; `gens sync --adopt` finishes it
+[1]
+```
+
+```scrut
+$ rm keeping/in adopting/in && gens -C keeping sync && gens -C adopting sync
+in/c.txt: created, suite default
+in/c.txt: created, suite default
+```
+
+```scrut
+$ cat keeping/a.toml adopting/a.toml
+x = 9
+x = 1
+```
+
+A sync that recorded nothing leaves nothing to declare, and `gens.ncl` goes back.
+
+```scrut
+$ mkdir memo bare && ln -s nowhere bare/in && echo '{ name = "memo" }' > memo/gens.ncl
+```
+
+```scrut
+$ cat > memo/main.ncl <<'NCL'
+> { memo = { memo.note | default = "hi\n", memo.outputs = { "in/c.txt" = memo.note } } }
+> NCL
+```
+
+```scrut
+$ gens -C bare init memo --path ../memo 2>&1
+error: in/c.txt: File exists (os error 17)
+gens.ncl is left as it was
+[1]
+```
+
+```scrut
+$ ls -A bare
+in
+```
+
 ## A git registry
 
 A git registry is fetched into a store every project shares, one read-only directory per

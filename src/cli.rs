@@ -127,6 +127,21 @@ pub(crate) struct Settle {
     pub(crate) adopt: bool,
 }
 
+impl Settle {
+    /// The `gens sync` settling values the same way.
+    pub(crate) fn command(&self) -> &'static str {
+        if self.keep {
+            "gens sync --keep"
+        } else if self.replace {
+            "gens sync --replace"
+        } else if self.adopt {
+            "gens sync --adopt"
+        } else {
+            "gens sync"
+        }
+    }
+}
+
 fn named<T: From<String>>(argument: &str) -> Result<(String, T), String> {
     match argument.split_once('=') {
         Some((name, value)) if !name.is_empty() && !value.is_empty() => {

@@ -159,6 +159,19 @@ impl fmt::Display for Stop {
 
 impl Error for Stop {}
 
+/// A sync that stopped after the state recorded other files as gens's: `gens.ncl` has to go on
+/// declaring them.
+#[derive(Debug)]
+pub(crate) struct Recorded(Stop);
+
+impl fmt::Display for Recorded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Error for Recorded {}
+
 pub(crate) fn sync(
     root: &Path,
     registries: &BTreeMap<String, PathBuf>,
@@ -286,10 +299,13 @@ fn write(
     for file in &unsettled {
         state.revert(file, before);
     }
-    state::save(root, &state)?;
     match stopped {
-        Some(stop) => Err(stop.into()),
-        None => Ok(()),
+        Some(stop) if state::same(&state, before)? => Err(stop.into()),
+        Some(stop) => {
+            state::save(root, &state)?;
+            Err(Recorded(stop).into())
+        }
+        None => state::save(root, &state),
     }
 }
 
