@@ -32,7 +32,7 @@ pub use declaration::{
     Claim, ClaimedFile, ClaimedText, ClaimedValues, Claims, Declaration, Overlap,
 };
 pub use file::{DataFormat, FileError, NoFormat, ProjectFile};
-pub use held::HeldFile;
+pub use held::{HeldFile, held_value};
 pub use origin::{Lineage, MalformedOrigin, Origin, PackageName, Provenance, Reach, Source};
 pub use output::{
     Definition, Holds, Output, OutputFile, OutputUnit, OutputValues, Proposal, Provider, Refusal,

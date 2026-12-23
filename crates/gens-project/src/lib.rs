@@ -25,4 +25,4 @@ pub use entry::{Entry, NoRegistry, Requested};
 pub use kept::{Held, Kept, keep};
 pub use nickel::{field_name, string, tag_name};
 pub use path::{FieldPath, MalformedPath};
-pub use term::{Overlaps, Settings, Term};
+pub use term::{Overlaps, Settings, Term, Unwritable};

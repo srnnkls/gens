@@ -277,6 +277,39 @@ $ tail -n 8 existing/gens.ncl
 }
 ```
 
+A `.jsonc` file's comments and trailing commas do not keep its values from being kept.
+
+```scrut
+$ mkdir -p tidy/editor noted && echo '{ name = "tidy", packages.editor = "editor" }' > tidy/gens.ncl
+```
+
+```scrut
+$ echo '{ editor = { ruler | default = 80, outputs = { "settings.jsonc" = { ruler = editor.ruler } } } }' > tidy/editor/main.ncl
+```
+
+```scrut
+$ printf '{\n  // as the team agreed\n  "ruler": 100,\n}\n' > noted/settings.jsonc
+```
+
+```scrut
+$ gens -C noted init --path ../tidy editor --keep
+gens.ncl: created
+settings.jsonc#ruler: kept in gens.ncl as editor.ruler
+```
+
+```scrut
+$ tail -n 5 noted/gens.ncl && cat noted/settings.jsonc
+& {
+  editor = {
+    ruler = 100,
+  },
+}
+{
+  // as the team agreed
+  "ruler": 100,
+}
+```
+
 ## A registry that is a project too
 
 A `gens.ncl` naming its registry and entries is a registry's manifest and, evaluated, a project's

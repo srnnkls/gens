@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry as Slot;
 use std::fmt;
 
-use serde_json::{Number, Value};
+use serde_json::Number;
 
 use crate::nickel::{field_name, string, tag_name};
 use crate::path::FieldPath;
@@ -30,21 +30,59 @@ pub enum Term {
     Source(String),
 }
 
-impl From<Value> for Term {
-    fn from(data: Value) -> Self {
+impl From<serde_json::Value> for Term {
+    fn from(data: serde_json::Value) -> Self {
         match data {
-            Value::Null => Self::Null,
-            Value::Bool(boolean) => Self::Boolean(boolean),
-            Value::Number(number) => Self::Number(number),
-            Value::String(text) => Self::Text(text),
-            Value::Array(items) => Self::Array(items.into_iter().map(Self::from).collect()),
-            Value::Object(fields) => Self::Record(
+            serde_json::Value::Null => Self::Null,
+            serde_json::Value::Bool(boolean) => Self::Boolean(boolean),
+            serde_json::Value::Number(number) => Self::Number(number),
+            serde_json::Value::String(text) => Self::Text(text),
+            serde_json::Value::Array(items) => {
+                Self::Array(items.into_iter().map(Self::from).collect())
+            }
+            serde_json::Value::Object(fields) => Self::Record(
                 fields
                     .into_iter()
                     .map(|(name, value)| (name, value.into()))
                     .collect(),
             ),
         }
+    }
+}
+
+/// A value a file holds that Nickel cannot write: a number that is none, or endless.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unwritable;
+
+impl TryFrom<meros::Value> for Term {
+    type Error = Unwritable;
+
+    fn try_from(held: meros::Value) -> Result<Self, Unwritable> {
+        Ok(match held {
+            meros::Value::Null => Self::Null,
+            meros::Value::Boolean(boolean) => Self::Boolean(boolean),
+            meros::Value::Integer(number) => Self::Number(number.into()),
+            meros::Value::BigInteger(digits) => {
+                Self::Number(digits.parse().map_err(|_| Unwritable)?)
+            }
+            meros::Value::Float(number) => {
+                Self::Number(Number::from_f64(number).ok_or(Unwritable)?)
+            }
+            meros::Value::String(text) => Self::Text(text),
+            meros::Value::Datetime(datetime) => Self::Text(datetime.as_str().to_owned()),
+            meros::Value::List(items) => Self::Array(
+                items
+                    .into_iter()
+                    .map(Self::try_from)
+                    .collect::<Result<_, _>>()?,
+            ),
+            meros::Value::Map(fields) => Self::Record(
+                fields
+                    .into_iter()
+                    .map(|(name, value)| Ok((name, value.try_into()?)))
+                    .collect::<Result<_, _>>()?,
+            ),
+        })
     }
 }
 
@@ -122,6 +160,7 @@ fn digits(number: &Number) -> String {
     match (number.as_i64(), number.as_u64(), number.as_f64()) {
         (Some(integer), _, _) => integer.to_string(),
         (None, Some(integer), _) => integer.to_string(),
+        (None, None, Some(0.0)) => "0".to_owned(),
         (None, None, Some(float)) => float.to_string(),
         (None, None, None) => number.to_string(),
     }
@@ -286,10 +325,27 @@ mod tests {
             (json!(u64::MAX), "18446744073709551615"),
             (json!(1.5), "1.5"),
             (json!(2.0), "2"),
+            (json!(-0.0), "0"),
             (json!(1e21), "1000000000000000000000"),
         ] {
             assert_eq!(Term::from(number).to_string(), written);
         }
+    }
+
+    #[test]
+    fn a_value_a_file_holds_is_written_as_nickel_reads_it() {
+        let held = |value: meros::Value| Term::try_from(value).map(|term| term.to_string());
+        let date = meros::Datetime::parse("1979-05-27").unwrap();
+        let table = [
+            ("on".to_owned(), meros::Value::Datetime(date)),
+            ("rate".to_owned(), meros::Value::Float(2.0)),
+        ];
+        assert_eq!(
+            held(meros::Value::Map(table.into())).as_deref(),
+            Ok(r#"{ on = "1979-05-27", rate = 2 }"#)
+        );
+        let endless = meros::Value::List(vec![meros::Value::Float(f64::INFINITY)]);
+        assert_eq!(held(endless), Err(Unwritable));
     }
 
     #[test]

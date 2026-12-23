@@ -969,6 +969,7 @@ version = "0.4.4"
 dependencies = [
  "gens-outputs",
  "gens-registries",
+ "meros",
  "serde_json",
  "thiserror",
 ]

@@ -43,13 +43,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
-use gens_outputs::{Address, Basis, Change, Extent, Settle, Terminal, UnitPath, UnitSite};
+use gens_outputs::{Address, Basis, Change, DataFormat, Extent, Settle, Terminal, UnitPath};
 use gens_project::{Captured, Cleared, Draft, FieldPath, Held, ImportName, Kept, Named, Term};
 use gens_registries::{Dir, Pins, RegistryName};
 
 use crate::ask::Prompts;
 use crate::cli::{Cli, Command, InitArgs, SyncArgs};
-use crate::nickel::Nickel;
 use crate::sync::{Action, Verdict};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -237,7 +236,7 @@ fn keepable(root: &Path, changes: &[Change]) -> Result<Vec<Held>> {
 }
 
 /// The value a project's file holds at an address; none at an element of a list, which no
-/// override names.
+/// override names, and none for a value Nickel cannot write.
 fn value_at(root: &Path, address: &Address) -> Result<Option<Term>> {
     let file = address.file.under(root);
     let site = match &address.extent {
@@ -245,16 +244,9 @@ fn value_at(root: &Path, address: &Address) -> Result<Option<Term>> {
         Extent::Unit(UnitPath::Element { .. }) => return Ok(None),
         Extent::Unit(UnitPath::Declared(site)) => site,
     };
-    let data = Nickel::new([])
-        .data_at(&file, site.keys().as_slice())?
-        .ok_or_else(|| format!("{address}: no value"))?;
-    let data = match site {
-        UnitSite::Value(_) => data,
-        UnitSite::Listed(listed) => listed
-            .among(data)
-            .ok_or_else(|| format!("{address}: no table"))?,
-    };
-    Ok(Some(data.into()))
+    let bytes = fs::read(file)?;
+    let held = gens_outputs::held_value(DataFormat::of(&address.file)?, &bytes, site)?;
+    Ok(held.and_then(|value| value.try_into().ok()))
 }
 
 /// Fills the values `gens.ncl` leaves out, in one record with the ones `--set` gives.
