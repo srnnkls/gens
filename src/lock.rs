@@ -1,7 +1,6 @@
 //! `gens.lock`: the commit each git registry a project uses is pinned to.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
 use gens_registries::{GitUrl, Inside, Lock, LockChange, Pin, RegistryKey, Revision, Source};
@@ -94,22 +93,24 @@ pub(crate) fn read(root: &Path) -> Result<Option<Lock>> {
 
 /// Carries out what becomes of a project's `gens.lock`.
 pub(crate) fn change(root: &Path, change: &LockChange) -> Result<()> {
-    let path = root.join(LOCK);
     match change {
         LockChange::Keep => Ok(()),
-        LockChange::Remove => Ok(fs::remove_file(path)?),
+        LockChange::Remove => gens_files::remove(root, &root.join(LOCK))
+            .map_err(|why| format!("{LOCK}: {why}").into()),
         LockChange::Replace(lock) => {
             let registries = lock
                 .iter()
                 .map(|(key, pin)| (key.to_string(), pin.into()))
                 .collect();
-            data::write(&path, HEADER, &LockRecord { registries })
+            data::write(root, LOCK, HEADER, &LockRecord { registries })
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]

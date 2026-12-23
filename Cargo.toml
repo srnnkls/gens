@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/gens-git", "crates/gens-outputs", "crates/gens-registries"]
+members = [".", "crates/gens-files", "crates/gens-git", "crates/gens-outputs", "crates/gens-registries"]
 resolver = "3"
 
 [workspace.package]
@@ -11,6 +11,7 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+gens-files = { path = "crates/gens-files" }
 gens-git = { path = "crates/gens-git" }
 gens-outputs = { path = "crates/gens-outputs" }
 gens-registries = { path = "crates/gens-registries" }
@@ -19,6 +20,7 @@ semver = { version = "1.0.28", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11"
+tempfile = "3.27.0"
 thiserror = { version = "2.0.24", default-features = false }
 toml_edit = { version = "0.25.21", default-features = false, features = ["display", "parse"] }
 
@@ -62,6 +64,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+gens-files.workspace = true
 gens-git.workspace = true
 gens-outputs.workspace = true
 gens-registries.workspace = true
@@ -88,7 +91,7 @@ toml_edit.workspace = true
 semver.workspace = true
 
 [dev-dependencies]
-tempfile = "3.27.0"
+tempfile.workspace = true
 
 [lints]
 workspace = true

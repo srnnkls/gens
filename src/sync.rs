@@ -287,11 +287,7 @@ pub(crate) fn sync(
 
 /// The bytes a project's file holds, none when it is absent.
 pub(crate) fn held(root: &Path, file: &ProjectFile) -> Result<Option<Vec<u8>>> {
-    match fs::read(file.under(root)) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{file}: {error}").into()),
-    }
+    gens_files::read(&file.under(root)).map_err(|error| format!("{file}: {error}").into())
 }
 
 /// Writes what a sync planned and records it. A write that fails stops the sync: the files written
@@ -738,11 +734,11 @@ fn written(
 /// Removes a file holding nothing: no value, no comment. gens created it, and no longer writes
 /// into it.
 fn remove_empty(root: &Path, path: &Path) -> Result<()> {
-    match fs::read_to_string(path) {
-        Ok(text) if matches!(text.trim(), "" | "{}") => text::remove(root, path),
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
+    match gens_files::read(path)? {
+        Some(bytes) if matches!(bytes.trim_ascii(), b"" | b"{}") => {
+            Ok(gens_files::remove(root, path)?)
+        }
+        Some(_) | None => Ok(()),
     }
 }
 

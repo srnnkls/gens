@@ -3,7 +3,6 @@
 //! is written as an enum tag, a variant with data as a record of one field.
 
 use std::fmt::{self, Write as _};
-use std::fs;
 use std::path::Path;
 
 use nickel_lang_core::identifier::Ident;
@@ -27,23 +26,15 @@ pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
         .map_err(|error| format!("{}: {error:?}", path.display()).into())
 }
 
-/// Writes a data file under a comment header, leaving a file that already holds the same text
-/// untouched.
-pub(crate) fn write<T: Serialize>(path: &Path, header: &str, data: &T) -> Result<()> {
+/// Writes the data file at `name` below `root` under a comment header.
+pub(crate) fn write<T: Serialize>(root: &Path, name: &str, header: &str, data: &T) -> Result<()> {
     let mut text = String::new();
     for line in header.lines() {
         writeln!(text, "# {line}")?;
     }
     text.push_str(&print(data)?);
     text.push('\n');
-    if fs::read_to_string(path).ok().as_deref() == Some(text.as_str()) {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, text)?;
-    Ok(())
+    gens_files::replace(&root.join(name), &text).map_err(|why| format!("{name}: {why}").into())
 }
 
 /// Data as Nickel source.
@@ -576,7 +567,6 @@ mod tests {
     #[test]
     fn data_reads_back_as_written() -> std::result::Result<(), Box<dyn Error>> {
         let dir = tempfile::tempdir()?;
-        let path = dir.path().join("data.ncl");
         let data = Data {
             version: 1,
             ratio: 1.5,
@@ -594,8 +584,8 @@ mod tests {
             )]),
             empty: Vec::new(),
         };
-        write(&path, "Written by gens.", &data)?;
-        assert_eq!(read::<Data>(&path)?, Some(data));
+        write(dir.path(), "data.ncl", "Written by gens.", &data)?;
+        assert_eq!(read::<Data>(&dir.path().join("data.ncl"))?, Some(data));
         Ok(())
     }
 

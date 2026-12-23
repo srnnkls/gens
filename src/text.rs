@@ -4,9 +4,6 @@
 //! A seeded file is gens's on the same terms until its first edit, which leaves it to the project.
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use gens_outputs::{
@@ -164,7 +161,8 @@ pub(crate) fn plan(
         let decision = match (claimed, recorded) {
             (Some(claimed), recorded) => {
                 let text = &claimed.text;
-                let bare = text.executable && read.is_some() && !executes(&file.under(root))?;
+                let path = file.under(root);
+                let bare = text.executable && read.is_some() && !gens_files::executes(&path)?;
                 let agrees = read == Some(TextHash::of(text.body.as_bytes()));
                 let takes = settle.takes(&Address::whole(file.clone()), agrees);
                 let kept = recorded.map(|recorded| &recorded.kept);
@@ -327,7 +325,7 @@ pub(crate) fn apply(
             continue;
         }
         if planned.decision.executes()
-            && let Err(why) = execute(&planned.file.under(root))
+            && let Err(why) = gens_files::execute(&planned.file.under(root))
         {
             stopped = Some(Stop::at(planned.file.clone(), &why));
         }
@@ -340,65 +338,16 @@ pub(crate) fn apply(
 fn write(root: &Path, planned: &Planned) -> std::result::Result<(), Stop> {
     let file = || planned.file.clone();
     let path = planned.file.under(root);
-    let now = match fs::read(&path) {
-        Ok(bytes) => Some(TextHash::of(&bytes)),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(Stop::at(file(), &error)),
-    };
-    if now != planned.read {
+    let now = gens_files::read(&path).map_err(|why| Stop::at(file(), &why))?;
+    if now.as_deref().map(TextHash::of) != planned.read {
         return Err(Stop::changed(file()));
     }
     let written = match &planned.decision {
-        Decision::Write { text, .. } => put(&path, text),
-        Decision::Remove => remove(root, &path),
+        Decision::Write { text, .. } => gens_files::replace(&path, text),
+        Decision::Remove => gens_files::remove(root, &path),
         Decision::Leave(_) | Decision::Execute(_) | Decision::Release | Decision::Conflict(_) => {
             Ok(())
         }
     };
     written.map_err(|why| Stop::at(file(), &why))
-}
-
-/// Removes a file, and the directories below `root` it leaves empty.
-pub(crate) fn remove(root: &Path, path: &Path) -> Result<()> {
-    fs::remove_file(path)?;
-    let mut dir = path.parent();
-    while let Some(parent) = dir.filter(|dir| *dir != root && dir.starts_with(root)) {
-        if fs::remove_dir(parent).is_err() {
-            break;
-        }
-        dir = parent.parent();
-    }
-    Ok(())
-}
-
-/// Writes a file aside and moves it into place, so a reader never sees it partly written.
-fn put(path: &Path, text: &str) -> Result<()> {
-    let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let dir = real.parent().ok_or("a project file lies in a directory")?;
-    fs::create_dir_all(dir)?;
-    let name = real
-        .file_name()
-        .ok_or("a project file has a name")?
-        .to_string_lossy();
-    let aside = dir.join(format!(".{name}.gens-{}", std::process::id()));
-    fs::write(&aside, text)?;
-    if let Ok(metadata) = fs::metadata(&real) {
-        fs::set_permissions(&aside, metadata.permissions())?;
-    }
-    fs::rename(&aside, &real)?;
-    Ok(())
-}
-
-/// Whether a file carries an execute bit.
-fn executes(path: &Path) -> Result<bool> {
-    Ok(fs::metadata(path)?.permissions().mode() & 0o111 != 0)
-}
-
-/// Sets the execute bits wherever the file is readable, as git checks out an executable.
-fn execute(path: &Path) -> Result<()> {
-    let mut permissions = fs::metadata(path)?.permissions();
-    let mode = permissions.mode();
-    permissions.set_mode(mode | (mode & 0o444) >> 2);
-    fs::set_permissions(path, permissions)?;
-    Ok(())
 }

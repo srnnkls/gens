@@ -910,6 +910,7 @@ dependencies = [
  "codespan-reporting",
  "diffy",
  "dirs",
+ "gens-files",
  "gens-git",
  "gens-outputs",
  "gens-registries",
@@ -930,6 +931,13 @@ dependencies = [
  "tempfile",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "gens-files"
+version = "0.4.4"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

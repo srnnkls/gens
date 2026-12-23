@@ -1972,6 +1972,18 @@ $ gens -C stopped sync
 a.toml#x: 1 → 2, kit default
 ```
 
+The file gens keeps its record in is named too.
+
+```scrut
+$ mkdir forgetful && cp stopped/gens.ncl forgetful && ln -s nowhere forgetful/.gens
+```
+
+```scrut
+$ gens -C forgetful sync 2>&1
+error: .gens/state.ncl: File exists (os error 17)
+[1]
+```
+
 A file the sync did not get to keeps its last record: here `in/c.txt` comes before `out/b.txt`.
 
 ```scrut
