@@ -239,7 +239,8 @@ fn switched(declaration: &Declaration, state: &State) -> Result<()> {
 }
 
 /// Records as gens's every declared unit `existing` takes, and forgets those taken that the file
-/// lacks, so the plan writes the package's value into each.
+/// lacks, so the plan writes the package's value into each. A unit the plan neither leaves
+/// unchanged nor finds in conflict is the project's, as an element it added to a list.
 fn take(
     root: &Path,
     targets: &mut [Target],
@@ -247,20 +248,8 @@ fn take(
     existing: &Existing,
 ) -> Result<()> {
     let snapshot = meros::read(targets.to_vec())?;
-    let deleted: BTreeSet<(PathBuf, meros::UnitKey)> = meros::plan(&snapshot, &Force::Off)?
-        .targets()
-        .flat_map(|target| {
-            target
-                .outcomes()
-                .iter()
-                .filter(|(_, outcome)| {
-                    matches!(outcome, Outcome::Conflict(conflict)
-                        if conflict.cause == Cause::Value(ValueCause::ForeignDeletion))
-                })
-                .map(|(key, _)| (target.file().to_owned(), key.clone()))
-        })
-        .collect();
-    for target in targets {
+    let plan = meros::plan(&snapshot, &Force::Off)?;
+    for (target, planned) in targets.iter_mut().zip(plan.targets()) {
         let file = ProjectFile::within(root, &target.file)?;
         let claimed = declaration.file(&file);
         let declared = |unit: &UnitPath, value: Option<&Value>| {
@@ -274,17 +263,25 @@ fn take(
             })
         };
         let takes = |key: &meros::UnitKey, value: Option<&Value>| {
-            UnitPath::try_from(key).is_ok_and(|unit| {
+            matches!(
+                planned.outcomes().get(key),
+                Some(Outcome::Unchanged | Outcome::Conflict(_))
+            ) && UnitPath::try_from(key).is_ok_and(|unit| {
                 declared(&unit, value)
                     .is_some_and(|agrees| existing.takes(&file, Some(&unit), agrees))
             })
         };
+        let deleted = |key: &meros::UnitKey| {
+            matches!(planned.outcomes().get(key), Some(Outcome::Conflict(conflict))
+                if conflict.cause == Cause::Value(ValueCause::ForeignDeletion))
+        };
         target.record = meros::adopt(&snapshot, &target.file, |key, value| {
             takes(key, Some(value)).then_some(Policy::Enforce)
         })?;
-        target.record.entries.retain(|key, _| {
-            !(deleted.contains(&(target.file.clone(), key.clone())) && takes(key, None))
-        });
+        target
+            .record
+            .entries
+            .retain(|key, _| !(deleted(key) && takes(key, None)));
     }
     Ok(())
 }
