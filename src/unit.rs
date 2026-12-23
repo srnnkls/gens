@@ -594,6 +594,14 @@ impl Container {
             Self::Keyed(by) => Identity::Keyed(by),
         }
     }
+
+    /// Whether a value is a table or list this owns the parts of.
+    pub(crate) fn holds(&self, value: &Value) -> bool {
+        match self {
+            Self::Members => matches!(value, Value::Map(_)),
+            Self::Set | Self::Keyed(_) => matches!(value, Value::List(_)),
+        }
+    }
 }
 
 /// Where a unit's value is defined: the package declaring it, and the Nickel path a project
