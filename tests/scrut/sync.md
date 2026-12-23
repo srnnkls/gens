@@ -1764,6 +1764,68 @@ error: registry strict: strict.outputs."strict.toml".size is a constant; declare
 [1]
 ```
 
+An output written under its path, `outputs."strict.toml" = …`, is held to the same.
+
+```scrut
+$ cat > strict/strict.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   strict.size | default = 1,
+>   strict.outputs."strict.toml" = { size = strict.size },
+>   strict.outputs."NOTES.md" | gens.Seed = "Notes.\n",
+>   strict.outputs."tier.toml".tier = "free",
+> }
+> NCL
+```
+
+```scrut
+$ gens -C own sync 2>&1
+error: registry strict: strict.outputs."tier.toml".tier is a constant; declare it as a package field `| default` and route it
+[1]
+```
+
+Its values trace to the package fields they route, which `--keep` writes back to.
+
+```scrut
+$ mkdir routed && cp own/gens.ncl routed/ && cat > strict/strict.ncl <<'NCL'
+> {
+>   strict.size | default = 1,
+>   strict.tier | default = "free",
+>   strict.outputs."strict.toml" = { size = strict.size },
+>   strict.outputs."tier.toml".tier = strict.tier,
+> }
+> NCL
+```
+
+```scrut
+$ gens -C routed sync
+strict.toml#size: created 1, strict default
+tier.toml#tier: created "free", strict default
+```
+
+```scrut
+$ gens -C routed trace 'strict.toml#size' | tail -1
+  path     strict.size, kept in sync
+```
+
+```scrut
+$ gens -C routed trace 'tier.toml#tier' | tail -1
+  path     strict.tier, kept in sync
+```
+
+```scrut
+$ perl -pi -e 's/1/2/' routed/strict.toml
+```
+
+```scrut
+$ gens -C routed sync --keep
+strict.toml#size: kept in gens.ncl as strict.size
+```
+
+```scrut
+$ gens -C routed sync --check
+```
+
 `gens.defaults` makes every value in a record a default; a plain field in `gens.ncl` overrides one.
 
 ```scrut
