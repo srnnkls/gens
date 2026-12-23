@@ -3,41 +3,145 @@
 //! gens's, and removes it once no output writes it. Any other file is left alone and reported.
 //! A seeded file is gens's on the same terms until its first edit, which leaves it to the project.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gens_outputs::{
     Address, ClaimedText, Declaration, Kept, ProjectFile, State, Text, TextHash, WrittenText,
 };
-use meros::{Cause, Policy, ValueCause};
+use meros::Policy;
 
 use crate::Result;
 use crate::merge::{self, Merged};
-use crate::sync::{self, Changed, Existing, Stop};
+use crate::sync::{self, Settle, Stop};
 
-/// What a sync does to one file written whole, and the record it leaves.
+/// What a sync does to one file written whole.
 #[derive(Debug)]
 pub(crate) struct Planned {
     pub(crate) file: ProjectFile,
-    pub(crate) changed: Option<Changed>,
-    pub(crate) written: Option<WrittenText>,
-    path: PathBuf,
-    /// The hash of what the file held when planned.
+    /// The hash of what the file held when planned, none where it was absent.
     pub(crate) read: Option<TextHash>,
-    write: Write,
-    executable: bool,
+    pub(crate) decision: Decision,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Write {
-    Keep,
-    Put(String),
+/// What a sync does to a file written whole, with the record it leaves of a file gens keeps.
+#[derive(Debug)]
+pub(crate) enum Decision {
+    /// Leaves the file as it is, gens's or not.
+    Leave(Option<WrittenText>),
+    /// Writes a text into the file.
+    Write {
+        wrote: Wrote,
+        text: String,
+        executable: bool,
+        written: WrittenText,
+    },
     /// Sets the execute bits on a file that already holds its text.
-    Execute,
-    Delete,
+    Execute(WrittenText),
+    /// Removes a file no output writes any more.
+    Remove,
+    /// Leaves a file no output writes whole any more to the project.
+    Release,
+    /// Leaves the file as it is, though gens would write it.
+    Conflict(TextConflict),
+}
+
+/// What a sync does to a file written whole, when it does anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextChange {
+    Wrote(Wrote),
+    /// Given the execute bits its text is marked with.
+    Executable,
+    Removed,
+    Released,
+    Conflict(TextConflict),
+}
+
+/// The text a sync writes into a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wrote {
+    /// The package's, where there was no file.
+    Created,
+    /// The package's, over what the file held.
+    Replaced,
+    /// What the package changes beside the project's edits.
+    Merged,
+    /// Both versions of the lines the package and the project change, between markers.
+    Marked,
+}
+
+/// Why a sync leaves a file written whole as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextConflict {
+    /// Edited since gens wrote it.
+    Edited,
+    /// Holds a text gens never wrote.
+    Foreign,
+    /// Deleted since gens wrote it.
+    Deleted,
+    /// The package and the project change the same lines.
+    Overlapping,
+    /// Edited in a way gens cannot merge, and why.
+    Unmergeable(&'static str),
+}
+
+impl Decision {
+    /// What the sync does to the file, when it does anything.
+    pub(crate) fn change(&self) -> Option<TextChange> {
+        Some(match self {
+            Self::Leave(_) => return None,
+            Self::Write { wrote, .. } => TextChange::Wrote(*wrote),
+            Self::Execute(_) => TextChange::Executable,
+            Self::Remove => TextChange::Removed,
+            Self::Release => TextChange::Released,
+            Self::Conflict(conflict) => TextChange::Conflict(*conflict),
+        })
+    }
+
+    /// Whether the sync leaves the file as it is.
+    fn leaves(&self) -> bool {
+        matches!(self, Self::Leave(_) | Self::Release | Self::Conflict(_))
+    }
+
+    /// Whether the sync sets the file's execute bits.
+    fn executes(&self) -> bool {
+        match self {
+            Self::Write { executable, .. } => *executable,
+            Self::Execute(_) => true,
+            Self::Leave(_) | Self::Remove | Self::Release | Self::Conflict(_) => false,
+        }
+    }
+
+    /// The record the sync leaves of the file.
+    pub(crate) fn written(self) -> Option<WrittenText> {
+        match self {
+            Self::Leave(written) => written,
+            Self::Write { written, .. } | Self::Execute(written) => Some(written),
+            Self::Remove | Self::Release | Self::Conflict(_) => None,
+        }
+    }
+
+    fn write(claimed: &ClaimedText, wrote: Wrote, text: String, kept: Kept) -> Self {
+        Self::Write {
+            wrote,
+            text,
+            executable: claimed.text.executable,
+            written: claimed.written(kept),
+        }
+    }
+
+    /// Leaves a file that already holds its text, but for the execute bits when it lacks them.
+    fn hold(claimed: &ClaimedText, kept: Kept, bare: bool) -> Self {
+        let written = claimed.written(kept);
+        if bare {
+            Self::Execute(written)
+        } else {
+            Self::Leave(Some(written))
+        }
+    }
 }
 
 /// Plans every file declared whole or last written whole.
@@ -45,68 +149,47 @@ pub(crate) fn plan(
     root: &Path,
     declaration: &Declaration,
     state: &State,
-    existing: &Existing,
+    settle: &Settle,
 ) -> Result<Vec<Planned>> {
-    let declared: BTreeMap<&ProjectFile, &ClaimedText> = declaration
-        .files()
-        .filter_map(|file| Some((file, declaration.whole(file)?)))
-        .collect();
-    let recorded: BTreeMap<&ProjectFile, &WrittenText> = state
-        .iter()
-        .filter_map(|(file, _)| Some((file, state.whole(file)?)))
-        .collect();
-    let files: BTreeSet<&ProjectFile> = declared.keys().chain(recorded.keys()).copied().collect();
-    files
-        .into_iter()
-        .map(|file| {
-            let path = file.under(root);
-            let bytes = sync::held(root, file)?;
-            let read = bytes.as_deref().map(TextHash::of);
-            let recorded = recorded.get(file).copied();
-            let executable = declared
-                .get(file)
-                .is_some_and(|claimed| claimed.text.executable);
-            let bare = executable && read.is_some() && !executes(&path)?;
-            let (changed, write, written) = if let Some(claimed) = declared.get(file) {
+    let recorded = state.iter().map(|(file, _)| file);
+    let files: BTreeSet<&ProjectFile> = declaration.files().chain(recorded).collect();
+    let mut planned = Vec::new();
+    for file in files {
+        let (claimed, recorded) = (declaration.whole(file), state.whole(file));
+        if claimed.is_none() && recorded.is_none() {
+            continue;
+        }
+        let bytes = sync::held(root, file)?;
+        let read = bytes.as_deref().map(TextHash::of);
+        let decision = match (claimed, recorded) {
+            (Some(claimed), recorded) => {
                 let text = &claimed.text;
+                let bare = text.executable && read.is_some() && !executes(&file.under(root))?;
                 let agrees = read == Some(TextHash::of(text.body.as_bytes()));
-                let takes = existing.takes(&Address::whole(file.clone()), agrees);
+                let takes = settle.takes(&Address::whole(file.clone()), agrees);
                 let kept = recorded.map(|recorded| &recorded.kept);
                 let edits = bytes
                     .filter(|_| text.policy != Policy::CreateOnly && !agrees && !takes)
-                    .and_then(|held| edits(root, file, text, held, kept, existing));
-                let (changed, write, kept) = match edits {
-                    Some(edits) => edits.merged(text, bare),
-                    None => declared_text(text, read, bare, kept, takes),
-                };
-                let written = kept.map(|kept| WrittenText {
-                    kept,
-                    origin: claimed.origin.clone(),
-                    registry: claimed.setting.registry().cloned(),
-                    source: claimed.setting.source(),
-                });
-                (changed, write, written)
-            } else {
-                let recorded = recorded.ok_or("an undeclared text was recorded")?;
-                let mine = read == Some(recorded.kept.hash());
-                let takes_values = declaration.values(file).is_some();
-                if mine && !takes_values {
-                    (Some(Changed::Removed), Write::Delete, None)
-                } else {
-                    (Some(Changed::Released), Write::Keep, None)
+                    .and_then(|held| edits(root, file, text, held, kept, settle));
+                match edits {
+                    Some(edits) => edits.merged(claimed, bare),
+                    None => declared(claimed, read, bare, kept, takes),
                 }
-            };
-            Ok(Planned {
-                file: file.clone(),
-                changed,
-                written,
-                path,
-                read,
-                write,
-                executable,
-            })
-        })
-        .collect()
+            }
+            (None, Some(recorded))
+                if read == Some(recorded.kept.hash()) && declaration.values(file).is_none() =>
+            {
+                Decision::Remove
+            }
+            (None, _) => Decision::Release,
+        };
+        planned.push(Planned {
+            file: file.clone(),
+            read,
+            decision,
+        });
+    }
+    Ok(planned)
 }
 
 /// A file holding the project's edits of a text gens wrote, which gens merges or is asked to.
@@ -128,9 +211,9 @@ fn edits(
     text: &Text,
     held: Vec<u8>,
     kept: Option<&Kept>,
-    existing: &Existing,
+    settle: &Settle,
 ) -> Option<Edits> {
-    let marks = *existing == Existing::Merge;
+    let marks = *settle == Settle::Merge;
     let kept = kept.filter(|kept| kept.hash() != TextHash::of(&held))?;
     let base = match kept {
         Kept::Merged(base) => Some(base.clone()),
@@ -151,98 +234,74 @@ fn edits(
 }
 
 impl Edits {
-    /// What the package's text does to the file: the change, the write, and the record after.
-    fn merged(self, text: &Text, bare: bool) -> (Option<Changed>, Write, Option<Kept>) {
-        let refused = |reason: &str| {
-            let refused = Changed::Refused(reason.to_owned());
-            (Some(refused), Write::Keep, None)
-        };
+    /// What the package's text does to the file.
+    fn merged(self, claimed: &ClaimedText, bare: bool) -> Decision {
+        let unmergeable = |reason| Decision::Conflict(TextConflict::Unmergeable(reason));
         let (since, held, marks) = match self {
             Self::Since { base, held, marks } => (base, held, marks),
-            Self::Unmergeable(reason) => return refused(reason),
+            Self::Unmergeable(reason) => return unmergeable(reason),
         };
         if merge::marked(&held) {
-            return refused("it holds overlapping changes between markers; resolve them there");
+            return unmergeable("it holds overlapping changes between markers; resolve them there");
         }
-        let kept = Some(Kept::Merged(text.body.clone()));
-        match merge::merge(&since, &held, &text.body) {
-            Merged::Clean(merged) if merged == held && bare => {
-                (Some(Changed::Executable), Write::Execute, kept)
-            }
-            Merged::Clean(merged) if merged == held => (None, Write::Keep, kept),
-            Merged::Clean(merged) => (Some(Changed::Merged), Write::Put(merged), kept),
+        let body = &claimed.text.body;
+        let kept = Kept::Merged(body.clone());
+        match merge::merge(&since, &held, body) {
+            Merged::Clean(merged) if merged == held => Decision::hold(claimed, kept, bare),
+            Merged::Clean(merged) => Decision::write(claimed, Wrote::Merged, merged, kept),
             Merged::Overlapping(merged) if marks => {
-                (Some(Changed::Marked), Write::Put(merged), kept)
+                Decision::write(claimed, Wrote::Marked, merged, kept)
             }
-            Merged::Overlapping(_) => (Some(Changed::Overlaps), Write::Keep, None),
+            Merged::Overlapping(_) => Decision::Conflict(TextConflict::Overlapping),
         }
     }
 }
 
-/// What a declared text does to its file: the change, the write, and the record after. A seeded
-/// file the project edited or deleted keeps the hash it was written with; a file holding text
-/// gens did not write, or lacking what gens wrote, conflicts, unless `takes` has gens record it
-/// and write its text; one already holding the text is adopted, and stays so until gens writes
-/// it. A file gens keeps that lacks the execute bits its text is marked with gets them.
-fn declared_text(
-    text: &Text,
+/// What a declared text does to its file. A seeded file the project edited or deleted keeps the
+/// hash it was written with; a file holding text gens did not write, or lacking what gens wrote,
+/// conflicts, unless `takes` has gens record it and write its text; one already holding the text
+/// is adopted, and stays so until gens writes it. A file gens keeps that lacks the execute bits
+/// its text is marked with gets them.
+fn declared(
+    claimed: &ClaimedText,
     read: Option<TextHash>,
     bare: bool,
     recorded: Option<&Kept>,
     takes: bool,
-) -> (Option<Changed>, Write, Option<Kept>) {
-    let desired = TextHash::of(text.body.as_bytes());
-    let put = || Write::Put(text.body.clone());
+) -> Decision {
+    let desired = TextHash::of(claimed.text.body.as_bytes());
+    let write = |wrote, kept| {
+        let text = claimed.text.body.clone();
+        Decision::write(claimed, wrote, text, kept)
+    };
     let mine = recorded.is_some_and(|recorded| read == Some(recorded.hash()));
-    if text.policy == Policy::CreateOnly {
+    if claimed.text.policy == Policy::CreateOnly {
+        let seeded = |hash| Decision::Leave(Some(claimed.written(Kept::Seeded(hash))));
         return match (read, recorded) {
-            (None, None) => (Some(Changed::Created), put(), Some(Kept::Seeded(desired))),
-            (Some(read), Some(_)) if read == desired => {
-                (None, Write::Keep, Some(Kept::Seeded(desired)))
-            }
-            _ if mine => (Some(Changed::Replaced), put(), Some(Kept::Seeded(desired))),
-            (_, recorded) => (
-                None,
-                Write::Keep,
-                recorded.map(|recorded| Kept::Seeded(recorded.hash())),
-            ),
+            (None, None) => write(Wrote::Created, Kept::Seeded(desired)),
+            (Some(read), Some(_)) if read == desired => seeded(desired),
+            _ if mine => write(Wrote::Replaced, Kept::Seeded(desired)),
+            (_, Some(recorded)) => seeded(recorded.hash()),
+            (Some(_), None) => Decision::Leave(None),
         };
     }
-    let claimed = takes && read.is_some();
-    let owned = Some(Kept::Written(desired));
+    let owned = Kept::Written(desired);
     match (read, recorded) {
         (Some(read), _) if read == desired => {
             let kept = match recorded {
                 Some(Kept::Merged(_)) => owned,
-                Some(Kept::Adopted(_)) if mine => Some(Kept::Adopted(desired)),
+                Some(Kept::Adopted(_)) if mine => Kept::Adopted(desired),
                 _ if mine => owned,
-                _ => claimed.then_some(Kept::Adopted(desired)),
+                _ if takes => Kept::Adopted(desired),
+                _ => return Decision::Leave(None),
             };
-            if bare && kept.is_some() {
-                (Some(Changed::Executable), Write::Execute, kept)
-            } else {
-                (None, Write::Keep, kept)
-            }
+            Decision::hold(claimed, kept, bare)
         }
-        _ if mine || claimed => (Some(Changed::Replaced), put(), owned),
-        (None, None) => (Some(Changed::Created), put(), owned),
-        (None, Some(_)) if takes => (Some(Changed::Created), put(), owned),
-        (None, Some(_)) => (
-            Some(Changed::Conflict(
-                Cause::Value(ValueCause::ForeignDeletion),
-                true,
-            )),
-            Write::Keep,
-            None,
-        ),
-        (Some(_), recorded) => (
-            Some(Changed::Conflict(
-                Cause::Value(ValueCause::ForeignEdit),
-                recorded.is_some(),
-            )),
-            Write::Keep,
-            None,
-        ),
+        (Some(_), _) if mine || takes => write(Wrote::Replaced, owned),
+        (Some(_), Some(_)) => Decision::Conflict(TextConflict::Edited),
+        (Some(_), None) => Decision::Conflict(TextConflict::Foreign),
+        (None, Some(_)) if !takes => Decision::Conflict(TextConflict::Deleted),
+        (None, _) => write(Wrote::Created, owned),
     }
 }
 
@@ -256,20 +315,21 @@ pub(crate) fn apply(
 ) -> (Vec<Planned>, Option<Stop>) {
     let mut settled = Vec::with_capacity(planned.len());
     for planned in planned {
-        if planned.write != Write::Keep {
-            if stopped.is_some() {
-                continue;
-            }
-            if let Err(stop) = write(root, &planned) {
-                stopped = Some(stop);
-                continue;
-            }
-            if planned.executable
-                && planned.write != Write::Delete
-                && let Err(why) = execute(&planned.path)
-            {
-                stopped = Some(Stop::at(planned.file.clone(), &why));
-            }
+        if planned.decision.leaves() {
+            settled.push(planned);
+            continue;
+        }
+        if stopped.is_some() {
+            continue;
+        }
+        if let Err(stop) = write(root, &planned) {
+            stopped = Some(stop);
+            continue;
+        }
+        if planned.decision.executes()
+            && let Err(why) = execute(&planned.file.under(root))
+        {
+            stopped = Some(Stop::at(planned.file.clone(), &why));
         }
         settled.push(planned);
     }
@@ -279,7 +339,8 @@ pub(crate) fn apply(
 /// Writes one planned file's text, or removes the file.
 fn write(root: &Path, planned: &Planned) -> std::result::Result<(), Stop> {
     let file = || planned.file.clone();
-    let now = match fs::read(&planned.path) {
+    let path = planned.file.under(root);
+    let now = match fs::read(&path) {
         Ok(bytes) => Some(TextHash::of(&bytes)),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
         Err(error) => return Err(Stop::at(file(), &error)),
@@ -287,10 +348,12 @@ fn write(root: &Path, planned: &Planned) -> std::result::Result<(), Stop> {
     if now != planned.read {
         return Err(Stop::changed(file()));
     }
-    let written = match &planned.write {
-        Write::Keep | Write::Execute => Ok(()),
-        Write::Delete => remove(root, &planned.path),
-        Write::Put(text) => put(&planned.path, text),
+    let written = match &planned.decision {
+        Decision::Write { text, .. } => put(&path, text),
+        Decision::Remove => remove(root, &path),
+        Decision::Leave(_) | Decision::Execute(_) | Decision::Release | Decision::Conflict(_) => {
+            Ok(())
+        }
     };
     written.map_err(|why| Stop::at(file(), &why))
 }

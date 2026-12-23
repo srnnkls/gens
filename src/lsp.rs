@@ -33,7 +33,7 @@ use serde::de::DeserializeOwned;
 
 use crate::Result;
 use crate::locate::{self, Step};
-use crate::nickel::{Nickel, Reported};
+use crate::nickel::{Nickel, Raised, Reported};
 use crate::registry;
 use crate::state;
 use crate::trace::{self, Basis};
@@ -567,13 +567,13 @@ impl Errors<'_> {
     }
 
     fn reported(&self, reported: &Reported, placed: &mut Placed) {
-        if reported.static_ && reported.declaration {
+        if reported.raised == Raised::LoadingDeclaration {
             return;
         }
         let files = &reported.files;
         for diagnostic in &reported.diagnostics {
             let mut targets: Vec<FileId> = Vec::new();
-            if !reported.static_ {
+            if reported.raised == Raised::Evaluating {
                 for label in &diagnostic.labels {
                     if Path::new(files.name(label.file_id)).is_absolute()
                         && !targets.contains(&label.file_id)

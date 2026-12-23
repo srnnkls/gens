@@ -11,6 +11,7 @@ use crate::file::{DataFormat, ProjectFile};
 use crate::origin::{Lineage, Origin, Reach};
 use crate::output::{Definition, OutputUnit, Refusal, Setting, Text};
 use crate::places::Places;
+use crate::state::{Kept, WrittenText};
 use crate::unit::{Container, Keys, UnitPath, UnitSite};
 
 /// What one output claims in each file.
@@ -120,6 +121,17 @@ impl ClaimedText {
     #[must_use]
     pub fn lineage(&self) -> Lineage {
         lineage(&self.origin, self.reach, &self.setting)
+    }
+
+    /// The record of the file once gens keeps it so.
+    #[must_use]
+    pub fn written(&self, kept: Kept) -> WrittenText {
+        WrittenText {
+            kept,
+            origin: self.origin.clone(),
+            registry: self.setting.registry().cloned(),
+            source: self.setting.source(),
+        }
     }
 
     fn holds(&self, at: impl Fn(&Definition) -> bool) -> bool {
@@ -268,6 +280,7 @@ impl Declaration {
     pub fn files(&self) -> impl Iterator<Item = &ProjectFile> {
         self.files.keys()
     }
+
     /// The values a layout may refuse to write, and why.
     pub fn refused(&self) -> impl Iterator<Item = (&ProjectFile, &Keys, &Refusal)> {
         self.files.iter().flat_map(|(file, claimed)| {
