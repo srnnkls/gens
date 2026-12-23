@@ -1166,7 +1166,7 @@ $ mkdir flows flowing && git -C flowing init -q && echo '{ ci = import "ci.ncl" 
 ```
 
 ```scrut
-$ echo "{ ci.outputs.\"ci.yml\" = import \"ci.yml\" as 'Text }" > flows/ci.ncl
+$ echo "{ ci.flow | default = import \"ci.yml\" as 'Text, ci.outputs.\"ci.yml\" = ci.flow }" > flows/ci.ncl
 ```
 
 ```scrut
@@ -1191,7 +1191,7 @@ $ echo '    timeout-minutes: 5' >> flowing/ci.yml
 
 ```scrut
 $ gens -C flowing sync
-ci.yml: conflict, edited since gens wrote it; gens would write the package's version, flows default; --merge merges it, --replace replaces it
+ci.yml: conflict, edited since gens wrote it; gens would write the package's version, flows default; --merge merges it, --keep keeps it, --replace replaces it
 [1]
 ```
 
@@ -1204,7 +1204,7 @@ $ gens -C flowing trace ci.yml
 ci.yml, written whole
   the project's edits, merged with what gens writes
   default  flows ci.yml:1
-  path     ci.outputs."ci.yml", merged with the project's edits
+  path     ci.flow, merged with the project's edits
 ```
 
 ```scrut
@@ -1326,7 +1326,7 @@ ci.yml: replaced, flows default
 ```scrut
 $ gens -C flowing trace ci.yml | sed -n '2p;4p'
   as gens wrote it
-  path     ci.outputs."ci.yml", kept in sync
+  path     ci.flow, kept in sync
 ```
 
 A file edited before the package changed merges from the version git's history holds.
