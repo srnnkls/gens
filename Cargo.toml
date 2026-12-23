@@ -1,6 +1,6 @@
 [package]
 name = "gens"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/srnnkls/gens"
@@ -8,7 +8,7 @@ rust-version = "1.100"
 
 [dependencies]
 glob = "0.3.4"
-meros = { version = "0.6.0", git = "https://github.com/srnnkls/meros", tag = "v0.6.0" }
+meros = { version = "0.7.0", git = "https://github.com/srnnkls/meros", tag = "v0.7.0" }
 phora = "0.8.0"
 diffy = "0.5.2"
 dirs = "6.0.0"

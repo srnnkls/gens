@@ -369,6 +369,15 @@ impl UnitPath {
         }
     }
 
+    /// The identity its value, or the list holding it, has in a schema that addresses it.
+    pub(crate) fn identity(&self) -> Identity {
+        match self {
+            Self::Declared(UnitSite::Value(_)) => Identity::Atomic,
+            Self::Declared(UnitSite::Listed(listed)) => Identity::Keyed(listed.by.clone()),
+            Self::Element { .. } => Identity::Set,
+        }
+    }
+
     /// Whether `other` is this unit or lies inside it.
     pub(crate) fn covers(&self, other: &Self) -> bool {
         match self {
@@ -592,14 +601,6 @@ impl Container {
             Self::Members => Identity::Members,
             Self::Set => Identity::Set,
             Self::Keyed(by) => Identity::Keyed(by),
-        }
-    }
-
-    /// Whether a value is a table or list this owns the parts of.
-    pub(crate) fn holds(&self, value: &Value) -> bool {
-        match self {
-            Self::Members => matches!(value, Value::Map(_)),
-            Self::Set | Self::Keyed(_) => matches!(value, Value::List(_)),
         }
     }
 }

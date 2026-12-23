@@ -7,11 +7,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use meros::{
-    Applied, Cause, Force, Format, Outcome, Plan, Policy, Schema, Target, Value, ValueCause,
+    Applied, Cause, Force, Outcome, Plan, Policy, Record, Target, UnitKey, Value, ValueCause,
 };
 
 use crate::Result;
-use crate::declaration::Declaration;
+use crate::declaration::{ClaimedFile, Declaration};
 use crate::fetch::Pins;
 use crate::nickel::Nickel;
 use crate::registry::{self, Drafts};
@@ -155,22 +155,18 @@ pub(crate) fn sync(
     let declaration = registry::declaration(root, registries, &pins, &Drafts::new())?;
     let state = state::load(root)?;
     switched(&declaration, &state)?;
-    let state = target::apart(root, &declaration, state, |file| held(root, file))?;
     let mut targets = target::targets(root, &declaration, &state)?;
-    if *existing != Existing::Leave {
-        take(root, &mut targets, &declaration, existing)?;
-    }
+    let taken = match existing {
+        Existing::Leave => BTreeSet::new(),
+        _ => take(root, &mut targets, &declaration, existing)?,
+    };
     let absent = targets
         .iter()
         .filter(|target| fs::symlink_metadata(&target.file).is_err())
         .map(|target| ProjectFile::within(root, &target.file))
         .collect::<std::result::Result<BTreeSet<_>, _>>()?;
-    let schemas: BTreeMap<PathBuf, (Format, Schema)> = targets
-        .iter()
-        .map(|target| (target.file.clone(), (target.format, target.schema.clone())))
-        .collect();
     let plan = meros::plan(&meros::read(targets)?, &Force::Off)?;
-    let unchanged: BTreeSet<(PathBuf, meros::UnitKey)> = plan
+    let unchanged: BTreeSet<(PathBuf, UnitKey)> = plan
         .targets()
         .flat_map(|target| {
             target
@@ -188,7 +184,7 @@ pub(crate) fn sync(
         evaluated: true,
     };
     let refused = refused(root, &declaration, &state)?;
-    let mut changes = changes(root, &plan, &schemas, &refused, &mut reader)?;
+    let mut changes = changes(root, &plan, &refused, &mut reader)?;
     changes.extend(texts.iter().filter_map(|planned| {
         let kind = planned.changed.clone()?;
         Some(Change {
@@ -203,7 +199,14 @@ pub(crate) fn sync(
     if action == Action::Apply && matches!(verdict, Verdict::Aligned | Verdict::Marked) {
         let applied = meros::apply(plan)?;
         text::apply(root, &texts)?;
-        let mut written = written(root, applied, &declaration, &state, &absent, &unchanged)?;
+        let mut written = written(
+            root,
+            applied,
+            &declaration,
+            &state,
+            &absent,
+            &Untouched { unchanged, taken },
+        )?;
         for planned in texts {
             let Some(text) = planned.written else {
                 continue;
@@ -251,55 +254,85 @@ fn switched(declaration: &Declaration, state: &State) -> Result<()> {
     Ok(())
 }
 
-/// Records as gens's every declared unit `existing` takes, and forgets those taken that the file
-/// lacks, so the plan writes the package's value into each.
+/// Records as gens's what `existing` takes of the values the project's files hold at declared
+/// units, and forgets the recorded values it takes that the project edited or deleted and that are
+/// no unit in the file now, until neither changes the plan: it then writes the package's values.
+/// Returns the units recorded.
 fn take(
     root: &Path,
     targets: &mut [Target],
     declaration: &Declaration,
     existing: &Existing,
-) -> Result<()> {
-    let snapshot = meros::read(targets.to_vec())?;
-    let deleted: BTreeSet<(PathBuf, meros::UnitKey)> = meros::plan(&snapshot, &Force::Off)?
-        .targets()
-        .flat_map(|target| {
-            target
-                .outcomes()
-                .iter()
-                .filter(|(_, outcome)| {
-                    matches!(outcome, Outcome::Conflict(conflict)
-                        if conflict.cause == Cause::Value(ValueCause::ForeignDeletion))
-                })
-                .map(|(key, _)| (target.file().to_owned(), key.clone()))
-        })
-        .collect();
+) -> Result<BTreeSet<(PathBuf, UnitKey)>> {
+    let mut taken = BTreeSet::new();
     for target in targets {
         let file = ProjectFile::within(root, &target.file)?;
-        let claimed = declaration.file(&file);
-        let declared = |unit: &UnitPath, value: Option<&Value>| {
-            let declared = &claimed?.claim(unit)?.declared.value;
-            Some(match unit {
-                UnitPath::Declared(_) => value == Some(declared),
-                UnitPath::Element { .. } => matches!(
-                    (declared, value),
-                    (Value::List(items), Some(value)) if items.contains(value)
-                ),
-            })
+        let Some(claimed) = declaration.file(&file) else {
+            continue;
         };
-        let takes = |key: &meros::UnitKey, value: Option<&Value>| {
-            UnitPath::try_from(key).is_ok_and(|unit| {
-                declared(&unit, value)
-                    .is_some_and(|agrees| existing.takes(&file, Some(&unit), agrees))
-            })
-        };
-        target.record = meros::adopt(&snapshot, &target.file, |key, value| {
-            takes(key, Some(value)).then_some(Policy::Enforce)
-        })?;
-        target.record.entries.retain(|key, _| {
-            !(deleted.contains(&(target.file.clone(), key.clone())) && takes(key, None))
-        });
+        loop {
+            let record = settled(target, &file, claimed, existing)?;
+            if record == target.record {
+                break;
+            }
+            let anew = record
+                .entries
+                .iter()
+                .filter(|(key, entry)| target.record.entries.get(*key) != Some(*entry))
+                .map(|(key, _)| (target.file.clone(), key.clone()));
+            taken.extend(anew);
+            target.record = record;
+        }
     }
-    Ok(())
+    Ok(taken)
+}
+
+/// The record of a target with each unit `existing` takes of those its plan finds in conflict, or
+/// unchanged and not gens's. Any other unit is gens's already or the project's, as an element it
+/// added to a list.
+fn settled(
+    target: &Target,
+    file: &ProjectFile,
+    claimed: &ClaimedFile,
+    existing: &Existing,
+) -> Result<Record> {
+    let snapshot = meros::read(vec![target.clone()])?;
+    let plan = meros::plan(&snapshot, &Force::Off)?;
+    let open = |key: &UnitKey| {
+        plan.targets()
+            .any(|planned| match planned.outcomes().get(key) {
+                Some(Outcome::Conflict(_)) => true,
+                Some(Outcome::Unchanged) => !planned.record().entries.contains_key(key),
+                _ => false,
+            })
+    };
+    let mut held = BTreeSet::new();
+    let mut record = meros::adopt(&snapshot, &target.file, |key, value| {
+        held.insert(key.clone());
+        let unit = UnitPath::try_from(key).ok()?;
+        let agrees = agrees(&claimed.claim(&unit)?.declared.value, &unit, value);
+        (open(key) && existing.takes(file, Some(&unit), agrees)).then_some(Policy::Enforce)
+    })?;
+    for conflict in plan.conflicts() {
+        let changed = matches!(
+            conflict.cause,
+            Cause::Value(ValueCause::ForeignEdit | ValueCause::ForeignDeletion)
+        );
+        let unit = UnitPath::try_from(&conflict.unit)?;
+        if changed && !held.contains(&conflict.unit) && existing.takes(file, Some(&unit), false) {
+            record.entries.remove(&conflict.unit);
+        }
+    }
+    Ok(record)
+}
+
+/// Whether a unit holding `held` holds what its package declares.
+fn agrees(declared: &Value, unit: &UnitPath, held: &Value) -> bool {
+    match (unit, declared) {
+        (UnitPath::Element { .. }, Value::List(items)) => items.contains(held),
+        (UnitPath::Element { .. }, _) => false,
+        (UnitPath::Declared(_), declared) => held == declared,
+    }
 }
 
 /// The units a layout refuses to write now, and why: a crowded refusal holds while the table
@@ -365,7 +398,6 @@ fn leaves_of(path: Keys, value: &serde_json::Value, into: &mut Vec<Keys>) {
 fn changes(
     root: &Path,
     plan: &Plan,
-    schemas: &BTreeMap<PathBuf, (Format, Schema)>,
     refused: &[(&ProjectFile, &Keys, &str)],
     reader: &mut Reader<'_>,
 ) -> Result<Vec<Change>> {
@@ -400,16 +432,14 @@ fn changes(
         if changed.is_empty() {
             continue;
         }
-        let bytes = fs::read(target.file()).ok();
-        let (format, schema) = &schemas[target.file()];
-        let mut current = Held::read(target.file(), *format, schema, bytes.as_deref(), None)?;
+        let current = Held::new(file.format()?, held(root, &file)?);
         for (unit, changed, outcome) in changed {
             let refusal = match &changed {
                 Changed::Refused(reason) => Some(reason.as_str()),
                 _ => None,
             };
             reported.push(Change {
-                part: reader.part(&file, &unit, outcome, current.at(&unit).as_ref(), refusal),
+                part: reader.part(&file, &unit, outcome, current.at(&unit)?.as_ref(), refusal),
                 file: file.clone(),
                 unit: Some(unit),
                 changed,
@@ -460,17 +490,33 @@ fn lineage(
         .or_else(|| state.lineage(file, unit))
 }
 
+/// The units a sync leaves as the file holds them, and those it records for the project's flags.
+struct Untouched {
+    unchanged: BTreeSet<(PathBuf, UnitKey)>,
+    taken: BTreeSet<(PathBuf, UnitKey)>,
+}
+
+impl Untouched {
+    /// Whether gens holds a unit as the file held it: taken now, or lying in or around one
+    /// `adopted` before.
+    fn adopts(&self, file: &Path, key: &UnitKey, unit: &UnitPath, adopted: &[&UnitPath]) -> bool {
+        let at = (file.to_owned(), key.clone());
+        let before = |other: &&UnitPath| other.covers(unit) || unit.covers(other);
+        self.unchanged.contains(&at) && (self.taken.contains(&at) || adopted.iter().any(before))
+    }
+}
+
 /// The state an applied plan leaves: per file still holding owned units, its record, the
 /// lineage of each unit, the containers they lie in, and the units adopted as the file held
-/// them: recorded anew or with another hash while left `unchanged`, or adopted before and left
-/// so since. A file gens created that it no longer writes into is removed once empty.
+/// them and left so since. A file gens created that it no longer writes into is removed once
+/// empty.
 fn written(
     root: &Path,
     applied: Applied,
     declaration: &Declaration,
     before: &State,
     absent: &BTreeSet<ProjectFile>,
-    unchanged: &BTreeSet<(PathBuf, meros::UnitKey)>,
+    untouched: &Untouched,
 ) -> Result<State> {
     let mut state = State::default();
     for target in applied.targets {
@@ -484,7 +530,7 @@ fn written(
             continue;
         }
         let containers = target::containers(declaration.file(&file), before.get(&file));
-        let recorded: Vec<(UnitPath, &meros::UnitKey, &meros::Entry)> = target
+        let recorded: Vec<(UnitPath, &UnitKey, &meros::Entry)> = target
             .record
             .entries
             .iter()
@@ -509,15 +555,16 @@ fn written(
                 Some((lineage.origin.package().to_owned(), registry))
             })
             .collect();
-        let last = before.get(&file);
+        let before: Vec<&UnitPath> = before
+            .get(&file)
+            .into_iter()
+            .flat_map(|last| &last.adopted)
+            .collect();
         let adopted = recorded
             .iter()
             .filter(|(unit, key, entry)| {
                 matches!(entry, meros::Entry::Owned { .. })
-                    && unchanged.contains(&(target.file.clone(), (*key).clone()))
-                    && last.is_none_or(|last| {
-                        last.adopted.contains(unit) || last.record.entries.get(*key) != Some(*entry)
-                    })
+                    && untouched.adopts(&target.file, key, unit, &before)
             })
             .map(|(unit, ..)| unit.clone())
             .collect();
@@ -596,8 +643,9 @@ pub(crate) fn cause(cause: Cause) -> &'static str {
     match cause {
         Cause::Value(cause) => value_cause(cause),
         Cause::Duplicate => "several entries share its key",
-        Cause::ScalarParent => "a parent is not a table",
-        Cause::WrongContainerKind => "its container is the wrong kind",
+        Cause::ScalarParent | Cause::WrongContainerKind => {
+            "the file holds something of another kind there that gens did not write"
+        }
         Cause::Unhashable => "the current value has no canonical form",
     }
 }

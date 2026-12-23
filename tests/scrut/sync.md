@@ -169,6 +169,38 @@ rustfmt.toml#max_width: created 100, loqui default
 $ mv rustfmt.keep "$project/rustfmt.toml"
 ```
 
+`--replace` leaves what the project added to a list, which conflicts with nothing.
+
+```scrut
+$ mkdir added && echo '{ own.outputs."lint.toml" = { select = ["E", "F"], line = 100 } }' > added/gens.ncl
+```
+
+```scrut
+$ gens -C added sync > /dev/null && printf 'select = ["E", "F", "SIM"]\nline = 88\n' > added/lint.toml
+```
+
+```scrut
+$ gens -C added sync --replace
+lint.toml#line: 88 → 100, from no registry entry
+```
+
+```scrut
+$ cat added/lint.toml
+select = ["E", "F", "SIM"]
+line = 100
+```
+
+```scrut
+$ sed -i.bak 's/"E", "F"/"E"/' added/gens.ncl && gens -C added sync --replace
+lint.toml#select[="F"]: removed "F", from no registry entry
+```
+
+```scrut
+$ cat added/lint.toml
+select = ["E", "SIM"]
+line = 100
+```
+
 ## The project customizes the package
 
 A registry declares every value a default: a plain field replaces one, or adds one.
