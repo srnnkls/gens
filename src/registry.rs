@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use meros::{Comment, Declared, Policy, Slot, Value, Within};
 use nickel_lang_core::ast::primop::PrimOp;
-use nickel_lang_core::ast::record::FieldPathElem;
+use nickel_lang_core::ast::record::{FieldDef, FieldPathElem};
 use nickel_lang_core::ast::{Ast, Node};
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::identifier::Ident;
@@ -612,7 +612,7 @@ fn bindings(
 ) -> Result<Vec<Binding>> {
     let at = nickel::name_position(record, OUTPUTS);
     let found = nickel
-        .definition(at, |ast, text| {
+        .parts(at, |parts, text| {
             let mut found = Vec::new();
             let mut walk = Walk {
                 text,
@@ -620,7 +620,9 @@ fn bindings(
                 packages,
                 into: &mut found,
             };
-            walk.value(ast, &mut Vec::new());
+            for part in parts {
+                walk.field(part.below, part.def, &mut Vec::new());
+            }
             found
         })?
         .unwrap_or_default();
@@ -742,6 +744,27 @@ struct Walk<'w> {
 }
 
 impl Walk<'_> {
+    /// The bindings of what a field is defined as, under the names in `path`.
+    fn field(&mut self, path: &[FieldPathElem<'_>], def: &FieldDef<'_>, keys: &mut Vec<String>) {
+        let names: Option<Vec<String>> = path
+            .iter()
+            .map(|element| match element {
+                FieldPathElem::Ident(ident) => Some(ident.label().to_owned()),
+                FieldPathElem::Expr(expr) => match &expr.node {
+                    Node::String(name) => Some((*name).to_owned()),
+                    _ => None,
+                },
+            })
+            .collect();
+        let (Some(value), Some(names)) = (&def.value, names) else {
+            return;
+        };
+        let depth = keys.len();
+        keys.extend(names);
+        self.value(value, keys);
+        keys.truncate(depth);
+    }
+
     /// The bindings of a value at `keys` in `outputs`: a reference is defined where it points; a
     /// value computed from exactly one package path is derived from that path; any other value
     /// is defined in `outputs` itself.
@@ -759,23 +782,7 @@ impl Walk<'_> {
             }
             Node::Record(record) if record.includes.is_empty() => {
                 for def in record.field_defs {
-                    let Some(value) = &def.value else { continue };
-                    let names: Option<Vec<String>> = def
-                        .path
-                        .iter()
-                        .map(|element| match element {
-                            FieldPathElem::Ident(ident) => Some(ident.label().to_owned()),
-                            FieldPathElem::Expr(expr) => match &expr.node {
-                                Node::String(name) => Some((*name).to_owned()),
-                                _ => None,
-                            },
-                        })
-                        .collect();
-                    let Some(names) = names else { continue };
-                    let depth = keys.len();
-                    keys.extend(names);
-                    self.value(value, keys);
-                    keys.truncate(depth);
+                    self.field(def.path, def, keys);
                 }
             }
             _ if keys.is_empty() => {}

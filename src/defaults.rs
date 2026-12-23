@@ -8,7 +8,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nickel_lang_core::ast::record::FieldPathElem;
+use nickel_lang_core::ast::record::{FieldDef, FieldPathElem};
 use nickel_lang_core::ast::typ::{Type, TypeF};
 use nickel_lang_core::ast::{Ast, Import, MergePriority, Node, primop::PrimOp};
 use nickel_lang_core::cache::InputFormat;
@@ -53,9 +53,14 @@ pub(crate) fn require(
     let record = nickel.shallow(value)?;
     let mut keys = vec![package.to_owned(), "outputs".to_owned()];
     let found = nickel
-        .definition(nickel::name_position(&record, "outputs"), |ast, _| {
+        .parts(nickel::name_position(&record, "outputs"), |parts, _| {
             let mut found = Vec::new();
-            constants(ast, &mut keys, &mut found);
+            for part in parts {
+                match (part.below, &part.def.value) {
+                    ([], Some(value)) => constants(value, &mut keys, &mut found),
+                    (below, _) => constants_below(below, part.def, &mut keys, &mut found),
+                }
+            }
             found
         })?
         .unwrap_or_default();
@@ -91,20 +96,7 @@ fn constants(ast: &Ast<'_>, keys: &mut Vec<String>, into: &mut Vec<(String, Term
     match &ast.node {
         Node::Record(record) => {
             for def in record.field_defs {
-                let metadata = &def.metadata;
-                let Some(value) = &def.value else { continue };
-                if metadata.priority == MergePriority::Bottom
-                    || seeded(metadata.annotation.contracts)
-                {
-                    continue;
-                }
-                let depth = keys.len();
-                keys.extend(def.path.iter().map(|element| match element {
-                    FieldPathElem::Ident(ident) => ident_quoted(ident.ident()),
-                    FieldPathElem::Expr(_) => "<computed>".to_owned(),
-                }));
-                constants(value, keys, into);
-                keys.truncate(depth);
+                constants_below(def.path, def, keys, into);
             }
         }
         Node::PrimOpApp {
@@ -120,6 +112,27 @@ fn constants(ast: &Ast<'_>, keys: &mut Vec<String>, into: &mut Vec<(String, Term
         _ if !references(ast) => into.push((keys.join("."), ast.pos)),
         _ => {}
     }
+}
+
+/// The constants in what a field is defined as, under the names in `path`.
+fn constants_below(
+    path: &[FieldPathElem<'_>],
+    def: &FieldDef<'_>,
+    keys: &mut Vec<String>,
+    into: &mut Vec<(String, TermPos)>,
+) {
+    let metadata = &def.metadata;
+    let Some(value) = &def.value else { return };
+    if metadata.priority == MergePriority::Bottom || seeded(metadata.annotation.contracts) {
+        return;
+    }
+    let depth = keys.len();
+    keys.extend(path.iter().map(|element| match element {
+        FieldPathElem::Ident(ident) => ident_quoted(ident.ident()),
+        FieldPathElem::Expr(_) => "<computed>".to_owned(),
+    }));
+    constants(value, keys, into);
+    keys.truncate(depth);
 }
 
 /// Whether contracts include `gens.Seed`, however the contract is reached.
