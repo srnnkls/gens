@@ -3,18 +3,18 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use gens_outputs::{
-    ClaimedFile, ClaimedValues, Container, DataFormat, Keys, ProjectFile, UnitSite, Written,
-    WrittenValues,
-};
 use meros::{Comment, Declared, Policy, Schema, Target, Value, Within};
 
-use super::sync::SyncError;
+use crate::declaration::{ClaimedFile, ClaimedValues};
+use crate::file::{DataFormat, ProjectFile};
+use crate::state::{Written, WrittenValues};
+use crate::sync::SyncError;
+use crate::unit::{Container, Keys, UnitSite};
 
 /// Pairs a file's `declared` units with what was last `written` there; a file that is only
 /// recorded gets an empty declaration, so the units still gens's are removed. None for a file
 /// gens writes no values into, or writes whole.
-pub(super) fn target(
+pub(crate) fn target(
     root: &Path,
     file: &ProjectFile,
     declared: Option<&ClaimedFile>,
@@ -89,7 +89,7 @@ fn whole(claimed: &ClaimedValues) -> BTreeMap<Keys, Declared> {
 }
 
 /// How a file is written that gens writes values into, or wrote some last.
-pub(super) fn format(
+pub(crate) fn format(
     declared: Option<&ClaimedValues>,
     last: Option<&WrittenValues>,
 ) -> Option<DataFormat> {
@@ -99,7 +99,7 @@ pub(super) fn format(
 
 /// The containers of one file: those declared now, and those last written that lie neither at
 /// nor inside a value or a list declared now.
-pub(super) fn containers(
+pub(crate) fn containers(
     declared: Option<&ClaimedValues>,
     last: Option<&WrittenValues>,
 ) -> BTreeMap<Keys, Container> {

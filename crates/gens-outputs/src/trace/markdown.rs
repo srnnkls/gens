@@ -8,7 +8,7 @@ use super::{Place, Trace, plain};
 
 /// A trace as markdown, for hover: its first line answers alone; links open each place, where
 /// its file has a `url`.
-pub(crate) fn markdown(trace: &Trace, url: impl Fn(&Path) -> Option<String>) -> String {
+pub fn markdown(trace: &Trace, url: impl Fn(&Path) -> Option<String>) -> String {
     let link = |place: &Place| match url(&place.file) {
         Some(url) => format!("[{}]({url}#L{})", plain(place), place.at.0),
         None => plain(place),

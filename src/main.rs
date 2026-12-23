@@ -27,7 +27,6 @@ mod locate;
 mod lock;
 mod lsp;
 mod nickel;
-mod outputs;
 mod registry;
 mod resolve;
 mod sources;
@@ -44,12 +43,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
+use gens_outputs::{Basis, Settle, Terminal};
 use gens_registries::{Dir, Pins, RegistryName};
 
 use crate::ask::Prompts;
 use crate::cli::{Cli, Command, InitArgs, SyncArgs};
 use crate::init::Declared;
-use crate::outputs::{Basis, Settle, Terminal};
 use crate::sync::{Action, Verdict};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;

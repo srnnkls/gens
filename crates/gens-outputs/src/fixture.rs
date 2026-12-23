@@ -2,21 +2,24 @@
 
 use std::collections::BTreeMap;
 
-use gens_outputs::{
-    DataFormat, Declaration, Holds, Keys, Origin, Output, OutputFile, OutputUnit, OutputValues,
-    Places, ProjectFile, Reach, Refusal, Text, UnitSite,
-};
 use meros::{Declared, Policy, Value};
 
-pub(super) fn file(path: &str) -> ProjectFile {
+use crate::declaration::Declaration;
+use crate::file::{DataFormat, ProjectFile};
+use crate::origin::{Origin, Reach};
+use crate::output::{Holds, Output, OutputFile, OutputUnit, OutputValues, Refusal, Text};
+use crate::places::Places;
+use crate::unit::{Keys, UnitSite};
+
+pub(crate) fn file(path: &str) -> ProjectFile {
     ProjectFile::parse(path).unwrap()
 }
 
-pub(super) fn origin() -> Origin {
+pub(crate) fn origin() -> Origin {
     Origin::new("rust".into(), "rust.lints".to_owned())
 }
 
-pub(super) fn declaration<const N: usize>(files: [(&str, OutputFile); N]) -> Declaration {
+pub(crate) fn declaration<const N: usize>(files: [(&str, OutputFile); N]) -> Declaration {
     let output = Output {
         origin: origin(),
         reach: Reach::Direct,
@@ -26,7 +29,7 @@ pub(super) fn declaration<const N: usize>(files: [(&str, OutputFile); N]) -> Dec
 }
 
 /// A file written whole.
-pub(super) fn text(body: &str, policy: Policy) -> OutputFile {
+pub(crate) fn text(body: &str, policy: Policy) -> OutputFile {
     OutputFile::Whole(Text {
         body: body.to_owned(),
         policy,
@@ -36,12 +39,12 @@ pub(super) fn text(body: &str, policy: Policy) -> OutputFile {
 }
 
 /// Strings in a TOML file, by their keys.
-pub(super) fn values<const N: usize>(units: [(&str, &str); N]) -> OutputFile {
+pub(crate) fn values<const N: usize>(units: [(&str, &str); N]) -> OutputFile {
     refusing(units, [])
 }
 
 /// Strings in a TOML file, by their keys, some refused while their table is crowded.
-pub(super) fn refusing<const N: usize, const M: usize>(
+pub(crate) fn refusing<const N: usize, const M: usize>(
     units: [(&str, &str); N],
     crowded: [&str; M],
 ) -> OutputFile {

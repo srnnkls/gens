@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use codespan_reporting::diagnostic::Diagnostic as CodespanDiagnostic;
 use gens_outputs::{
-    Address, Declaration, Definition, Keys, ProjectFile, UnitPath, UnitSite, Written, WrittenValues,
+    Address, Basis, Declaration, Definition, Keys, ProjectFile, UnitPath, UnitSite, Written,
+    WrittenValues,
 };
 use gens_registries::Pins;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
@@ -34,7 +35,6 @@ use serde::de::DeserializeOwned;
 use crate::Result;
 use crate::locate::{self, Step};
 use crate::nickel::{Nickel, Raised, Reported};
-use crate::outputs::{self, Basis};
 use crate::registry;
 use crate::state;
 use crate::trace;
@@ -281,7 +281,7 @@ impl Server<'_> {
             Err(error) => Basis::Recorded(error),
         };
         let traced = trace::trace(root, &basis, address, held, &drafts).ok()?;
-        let mut markdown = outputs::markdown(&traced, |file| {
+        let mut markdown = gens_outputs::markdown(&traced, |file| {
             Url::from_file_path(file).ok().map(String::from)
         });
         if unsaved && matches!(basis, Basis::Evaluated(_)) {

@@ -1,33 +1,33 @@
 //! What the project's files hold.
 
-use gens_outputs::UnitPath;
 use meros::{Current, Format, Value};
 
-use super::sync::SyncError;
+use crate::sync::SyncError;
+use crate::unit::UnitPath;
 
 /// What the project holds of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HeldFile {
+pub struct HeldFile {
     /// Its bytes.
-    pub(crate) bytes: Vec<u8>,
+    pub bytes: Vec<u8>,
     /// Whether it carries an execute bit.
-    pub(crate) executable: bool,
+    pub executable: bool,
 }
 
 /// A file's values by its bytes, none where it is absent.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct HeldValues<'b> {
+pub(crate) struct HeldValues<'b> {
     format: Format,
     bytes: Option<&'b [u8]>,
 }
 
 impl<'b> HeldValues<'b> {
-    pub(super) fn new(format: Format, bytes: Option<&'b [u8]>) -> Self {
+    pub(crate) fn new(format: Format, bytes: Option<&'b [u8]>) -> Self {
         Self { format, bytes }
     }
 
     /// The value the file holds at a unit, whether or not a package declares it there.
-    pub(super) fn at(&self, unit: &UnitPath) -> Result<Option<Value>, SyncError> {
+    pub(crate) fn at(&self, unit: &UnitPath) -> Result<Option<Value>, SyncError> {
         let Some(bytes) = self.bytes else {
             return Ok(None);
         };

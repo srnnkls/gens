@@ -5,23 +5,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use gens_outputs::{
-    Acquired, Address, Claim, ClaimedValues, Declaration, FileError, Holds, Keys, Lineage,
-    MalformedUnit, ProjectFile, State, UnitPath, Written, WrittenUnit, WrittenValues,
-};
 use meros::{
     AppliedTarget, ApplyError, Cause, Force, Outcome, Plan, Policy, Record, Target, TargetPlan,
     UnitKey, Value, ValueCause,
 };
 
-use super::held::HeldValues;
-use super::target;
-use super::text::{PlannedText, TextChange, TextConflict, WholeFile, Wrote};
-use super::trace::{Line, Offset, Part, Reader};
+use crate::address::Address;
+use crate::declaration::{Claim, ClaimedValues, Declaration};
+use crate::file::{FileError, ProjectFile};
+use crate::held::HeldValues;
+use crate::origin::Lineage;
+use crate::output::Holds;
+use crate::state::{Acquired, State, Written, WrittenUnit, WrittenValues};
+use crate::target;
+use crate::text::{PlannedText, TextChange, TextConflict, WholeFile, Wrote};
+use crate::trace::{Line, Offset, Part, Reader};
+use crate::unit::{Keys, MalformedUnit, UnitPath};
 
 /// How a sync settles the values the files hold that gens did not write, or lack though it did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Settle {
+pub enum Settle {
     /// Leaves each as it is.
     Leave,
     /// Records as gens's those the package declares the same.
@@ -49,7 +52,7 @@ impl Settle {
 
 /// Why a sync or a trace comes to no result.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum SyncError {
+pub enum SyncError {
     /// An output now writes a file whole that gens wrote values into: the release of the values
     /// and the text would write one file in one sync.
     #[error("{0}: switches from values to a whole file; sync once without it first")]
@@ -82,7 +85,7 @@ pub(crate) enum SyncError {
 
 /// One sync: what the packages declare, what gens wrote last, and how it settles conflicts.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Sync<'a> {
+pub struct Sync<'a> {
     root: &'a Path,
     declaration: &'a Declaration,
     state: &'a State,
@@ -91,29 +94,29 @@ pub(crate) struct Sync<'a> {
 
 /// The values of a file a sync records as gens's for the project's flags.
 #[derive(Debug)]
-pub(crate) struct Taken {
+pub struct Taken {
     file: ProjectFile,
     record: Record,
 }
 
 /// What a sync found in the project's files.
 #[derive(Debug)]
-pub(crate) struct Found {
+pub struct Found {
     /// meros's plan of the values, made from the files.
-    pub(crate) plan: Plan,
+    pub plan: Plan,
     /// The plans of the files written whole.
-    pub(crate) texts: Vec<PlannedText>,
+    pub texts: Vec<PlannedText>,
     /// The values taken before the plan.
-    pub(crate) taken: Vec<Taken>,
+    pub taken: Vec<Taken>,
     /// The files values are written into, with their bytes; those absent hold none.
-    pub(crate) held: BTreeMap<ProjectFile, Vec<u8>>,
+    pub held: BTreeMap<ProjectFile, Vec<u8>>,
     /// The files values are written into whose path names nothing, no link either.
-    pub(crate) absent: BTreeSet<ProjectFile>,
+    pub absent: BTreeSet<ProjectFile>,
 }
 
 /// What a sync comes to.
 #[derive(Debug)]
-pub(crate) enum Decided<'a> {
+pub enum Decided<'a> {
     /// A value or a file is left as it is though gens would write it, so nothing is written. What
     /// `--keep` set in `gens.ncl` is recorded nevertheless.
     Conflicted {
@@ -133,18 +136,18 @@ pub(crate) enum Decided<'a> {
 
 /// What a sync writes, and what records it.
 #[derive(Debug)]
-pub(crate) struct Writes<'a> {
+pub struct Writes<'a> {
     /// The values.
-    pub(crate) plan: Plan,
+    pub plan: Plan,
     /// The files written whole.
-    pub(crate) texts: Vec<PlannedText>,
+    pub texts: Vec<PlannedText>,
     /// What records them.
-    pub(crate) records: Records<'a>,
+    pub records: Records<'a>,
 }
 
 /// What records a sync's writes.
 #[derive(Debug)]
-pub(crate) struct Records<'a> {
+pub struct Records<'a> {
     sync: Sync<'a>,
     untouched: Untouched,
     absent: BTreeSet<ProjectFile>,
@@ -155,18 +158,18 @@ pub(crate) struct Records<'a> {
 /// What a sync wrote: the files that hold what was planned, those that needed no write among
 /// them, and why it stopped before the others.
 #[derive(Debug, Default)]
-pub(crate) struct Carried {
+pub struct Carried {
     /// The records of the files holding values.
-    pub(crate) values: BTreeMap<ProjectFile, Record>,
+    pub values: BTreeMap<ProjectFile, Record>,
     /// The files written whole.
-    pub(crate) texts: Vec<PlannedText>,
+    pub texts: Vec<PlannedText>,
     /// Why it stopped.
-    pub(crate) stopped: Option<Stop>,
+    pub stopped: Option<Stop>,
 }
 
 /// How a sync ended.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Ended {
+pub enum Ended {
     /// Everything is written, and this is the state to record.
     Done(State),
     /// Some files are not written; those that are leave a state to record, unless it is the one
@@ -182,20 +185,21 @@ pub(crate) enum Ended {
 /// Why a sync stopped before it wrote every file: the one it could not write, and the reason.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{file}: {why}")]
-pub(crate) struct Stop {
+pub struct Stop {
     file: ProjectFile,
     why: String,
 }
 
 impl Stop {
     /// Stops at a file for a reason.
-    pub(crate) fn at(file: ProjectFile, why: &impl ToString) -> Self {
+    pub fn at(file: ProjectFile, why: &impl ToString) -> Self {
         let why = why.to_string();
         Self { file, why }
     }
 
     /// Stops at a file that holds something else than the plan read.
-    pub(crate) fn changed(file: ProjectFile) -> Self {
+    #[must_use]
+    pub fn changed(file: ProjectFile) -> Self {
         Self::at(file, &"changed while gens was syncing")
     }
 }
@@ -203,7 +207,7 @@ impl Stop {
 /// A unit, or a file written whole, that the sync changes or cannot change, with its values and
 /// where they come from.
 #[derive(Debug, Clone)]
-pub(crate) struct Change<L = Line> {
+pub struct Change<L = Line> {
     file: ProjectFile,
     part: Part<L>,
     changed: Changed,
@@ -287,7 +291,7 @@ impl<'a> Sync<'a> {
     /// # Errors
     ///
     /// Fails for a file an output now writes whole that gens wrote values into.
-    pub(crate) fn new(
+    pub fn new(
         root: &'a Path,
         declaration: &'a Declaration,
         state: &'a State,
@@ -310,7 +314,8 @@ impl<'a> Sync<'a> {
     }
 
     /// How it settles conflicts.
-    pub(crate) fn settle(&self) -> &'a Settle {
+    #[must_use]
+    pub fn settle(&self) -> &'a Settle {
         self.settle
     }
 
@@ -319,7 +324,7 @@ impl<'a> Sync<'a> {
     /// # Errors
     ///
     /// Fails for a unit meros takes no value at.
-    pub(crate) fn targets(&self) -> Result<Vec<Target>, SyncError> {
+    pub fn targets(&self) -> Result<Vec<Target>, SyncError> {
         let targets = self.files().into_iter().filter_map(|file| {
             let (declared, written) = (self.declaration.file(file), self.state.get(file));
             target::target(self.root, file, declared, written).transpose()
@@ -328,7 +333,7 @@ impl<'a> Sync<'a> {
     }
 
     /// The files to write whole, and those last written whole.
-    pub(crate) fn texts(&self) -> impl Iterator<Item = WholeFile<'a>> + use<'a> {
+    pub fn texts(&self) -> impl Iterator<Item = WholeFile<'a>> + use<'a> {
         let Self {
             declaration, state, ..
         } = *self;
@@ -349,7 +354,7 @@ impl<'a> Sync<'a> {
     /// # Errors
     ///
     /// Fails for a file that cannot be read as its format.
-    pub(crate) fn take(
+    pub fn take(
         &self,
         mut target: Target,
         bytes: Option<&[u8]>,
@@ -429,7 +434,7 @@ impl<'a> Sync<'a> {
     /// # Errors
     ///
     /// Fails for a file that cannot be read as its format.
-    pub(crate) fn decide(self, found: Found) -> Result<Decided<'a>, SyncError> {
+    pub fn decide(self, found: Found) -> Result<Decided<'a>, SyncError> {
         let Found {
             plan,
             texts,
@@ -608,7 +613,7 @@ impl<'a> Sync<'a> {
 
 /// Each unit of a file's plan with what the sync does to it, if it does anything, where a layout
 /// `refused` some and gens wrote what it did `last`.
-pub(super) fn unit_changes(
+pub(crate) fn unit_changes(
     planned: &TargetPlan,
     refused: &BTreeMap<UnitPath, &str>,
     last: Option<&WrittenValues>,
@@ -652,7 +657,7 @@ fn agrees(declared: &Value, unit: &UnitPath, held: &Value) -> bool {
 /// # Errors
 ///
 /// Fails for a file that cannot be read as its format.
-pub(crate) fn refused<'a>(
+pub fn refused<'a>(
     claimed: &'a ClaimedValues,
     last: Option<&WrittenValues>,
     bytes: Option<&[u8]>,
@@ -749,7 +754,7 @@ impl Records<'_> {
     /// # Errors
     ///
     /// Fails for a plan meros refused, with nothing written.
-    pub(crate) fn values(
+    pub fn values(
         &self,
         applied: Result<meros::Applied, ApplyError>,
     ) -> Result<Carried, SyncError> {
@@ -782,7 +787,8 @@ impl Records<'_> {
     }
 
     /// The files gens created and no longer writes into, which go when nothing is left in them.
-    pub(crate) fn emptied(&self, carried: &Carried) -> Vec<ProjectFile> {
+    #[must_use]
+    pub fn emptied(&self, carried: &Carried) -> Vec<ProjectFile> {
         let values = carried.values.iter();
         values
             .filter(|(file, record)| record.entries.is_empty() && self.created(file))
@@ -801,7 +807,7 @@ impl Records<'_> {
     /// # Errors
     ///
     /// Fails for a unit gens does not declare.
-    pub(crate) fn ended(self, carried: Carried) -> Result<Ended, SyncError> {
+    pub fn ended(self, carried: Carried) -> Result<Ended, SyncError> {
         let Carried {
             values,
             texts,
@@ -843,7 +849,8 @@ impl Records<'_> {
 }
 
 /// Whether a file holds nothing: no value, no comment.
-pub(crate) fn holds_nothing(bytes: &[u8]) -> bool {
+#[must_use]
+pub fn holds_nothing(bytes: &[u8]) -> bool {
     matches!(bytes.trim_ascii(), b"" | b"{}")
 }
 
@@ -857,7 +864,7 @@ impl<L> Change<L> {
 
     /// A unit, or a file written whole, holding a value gens did not write, set before gens or
     /// edited since, that `gens.ncl` can keep, with where the package defines it.
-    pub(crate) fn keepable(&self) -> Option<(Address, &Lineage)> {
+    pub fn keepable(&self) -> Option<(Address, &Lineage)> {
         match self.changed {
             Changed::Unit(UnitChange::Conflict(UnitConflict::Edited | UnitConflict::Foreign))
             | Changed::Whole(TextChange::Conflict(TextConflict::Edited | TextConflict::Foreign)) => {
@@ -868,7 +875,7 @@ impl<L> Change<L> {
     }
 
     /// Whether the sync left the unit or file as it is.
-    pub(crate) fn left(&self) -> bool {
+    pub fn left(&self) -> bool {
         matches!(
             self.changed,
             Changed::Unit(UnitChange::Conflict(_)) | Changed::Whole(TextChange::Conflict(_))
@@ -876,19 +883,20 @@ impl<L> Change<L> {
     }
 
     /// Whether the sync left overlapping changes in the file to resolve.
-    pub(crate) fn marked(&self) -> bool {
+    pub fn marked(&self) -> bool {
         self.changed == Changed::Whole(TextChange::Wrote(Wrote::Marked))
     }
 }
 
 impl Change<Offset> {
     /// The files the places it names lie in.
-    pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
+    pub fn sources(&self) -> impl Iterator<Item = &Path> {
         self.part.sources()
     }
 
     /// The change with the lines its places lie on, counted in the `texts` of their files.
-    pub(crate) fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Change {
+    #[must_use]
+    pub fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Change {
         Change {
             file: self.file,
             changed: self.changed,
@@ -965,7 +973,7 @@ impl Change {
 }
 
 /// Why meros holds a value for no longer gens's.
-pub(super) fn value_cause(cause: ValueCause) -> &'static str {
+pub(crate) fn value_cause(cause: ValueCause) -> &'static str {
     match cause {
         ValueCause::ForeignEdit => "edited since written",
         ValueCause::ForeignDeletion => "deleted since written",
@@ -977,11 +985,12 @@ pub(super) fn value_cause(cause: ValueCause) -> &'static str {
 mod tests {
     use std::error::Error;
 
-    use gens_outputs::{Kept, Source, TextHash, WrittenText};
+    use crate::fixture::{declaration, file, origin, refusing, values};
+    use crate::held::HeldFile;
+    use crate::origin::Source;
+    use crate::state::{Kept, TextHash, WrittenText};
+    use crate::text::TextStep;
 
-    use super::super::fixture::{declaration, file, origin, refusing, values};
-    use super::super::held::HeldFile;
-    use super::super::text::TextStep;
     use super::*;
 
     type TestResult = Result<(), Box<dyn Error>>;

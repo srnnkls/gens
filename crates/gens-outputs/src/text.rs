@@ -3,18 +3,19 @@
 //! gens's, and removes it once no output writes it. Any other file is left alone and reported.
 //! A seeded file is gens's on the same terms until its first edit, which leaves it to the project.
 
-use gens_outputs::{
-    Address, ClaimedFile, ClaimedText, Kept, ProjectFile, TextHash, Written, WrittenText,
-};
 use meros::Policy;
 
-use super::held::HeldFile;
-use super::merge::{self, Merged};
-use super::sync::Settle;
+use crate::address::Address;
+use crate::declaration::{ClaimedFile, ClaimedText};
+use crate::file::ProjectFile;
+use crate::held::HeldFile;
+use crate::merge::{self, Merged};
+use crate::state::{Kept, TextHash, Written, WrittenText};
+use crate::sync::Settle;
 
 /// A file an output writes whole, or one wrote whole last.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct WholeFile<'a> {
+pub struct WholeFile<'a> {
     file: &'a ProjectFile,
     writer: Writer<'a>,
 }
@@ -32,7 +33,7 @@ enum Writer<'a> {
 
 /// What a sync does to a file written whole, or the text it needs first.
 #[derive(Debug)]
-pub(crate) enum TextStep<'a> {
+pub enum TextStep<'a> {
     /// The decision.
     Decided(PlannedText),
     /// The text gens last wrote is known by its hash alone, and only git's history may have it.
@@ -41,7 +42,7 @@ pub(crate) enum TextStep<'a> {
 
 /// The edits of a file, waiting for the text they were made in.
 #[derive(Debug)]
-pub(crate) struct LostText<'a> {
+pub struct LostText<'a> {
     edits: Edits<'a>,
     wrote: TextHash,
 }
@@ -61,18 +62,18 @@ struct Edits<'a> {
 
 /// What a sync does to one file written whole.
 #[derive(Debug)]
-pub(crate) struct PlannedText {
+pub struct PlannedText {
     /// The file.
-    pub(crate) file: ProjectFile,
+    pub file: ProjectFile,
     /// The hash of what the file held when planned, none where it was absent.
-    pub(crate) read: Option<TextHash>,
+    pub read: Option<TextHash>,
     /// What happens to it.
-    pub(crate) decision: TextDecision,
+    pub decision: TextDecision,
 }
 
 /// What a sync does to a file written whole, with the record it leaves of a file gens keeps.
 #[derive(Debug)]
-pub(crate) enum TextDecision {
+pub enum TextDecision {
     /// Leaves the file as it is, gens's or not.
     Leave(Option<WrittenText>),
     /// Writes a text into the file.
@@ -98,7 +99,7 @@ pub(crate) enum TextDecision {
 
 /// What a sync does to a file written whole, when it does anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TextChange {
+pub enum TextChange {
     /// Given a text.
     Wrote(Wrote),
     /// Given the execute bits its text is marked with.
@@ -113,7 +114,7 @@ pub(crate) enum TextChange {
 
 /// The text a sync writes into a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Wrote {
+pub enum Wrote {
     /// The package's, where there was no file.
     Created,
     /// The package's, over what the file held.
@@ -126,7 +127,7 @@ pub(crate) enum Wrote {
 
 /// Why a sync leaves a file written whole as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TextConflict {
+pub enum TextConflict {
     /// Edited since gens wrote it.
     Edited,
     /// Holds a text gens never wrote.
@@ -153,12 +154,14 @@ impl TextDecision {
     }
 
     /// Whether the sync leaves the file as it is.
-    pub(crate) fn leaves(&self) -> bool {
+    #[must_use]
+    pub fn leaves(&self) -> bool {
         matches!(self, Self::Leave(_) | Self::Release | Self::Conflict(_))
     }
 
     /// Whether the sync sets the file's execute bits.
-    pub(crate) fn executes(&self) -> bool {
+    #[must_use]
+    pub fn executes(&self) -> bool {
         match self {
             Self::Write { executable, .. } => *executable,
             Self::Execute(_) => true,
@@ -197,7 +200,8 @@ impl TextDecision {
 
 impl<'a> WholeFile<'a> {
     /// The file, if it is `declared` whole or was last `written` whole.
-    pub(crate) fn of(
+    #[must_use]
+    pub fn of(
         file: &'a ProjectFile,
         declared: Option<&'a ClaimedFile>,
         written: Option<&'a Written>,
@@ -222,12 +226,14 @@ impl<'a> WholeFile<'a> {
     }
 
     /// The file.
-    pub(crate) fn file(&self) -> &'a ProjectFile {
+    #[must_use]
+    pub fn file(&self) -> &'a ProjectFile {
         self.file
     }
 
     /// What a sync does to the file, which the project `held` so, or not at all.
-    pub(crate) fn decide(self, held: Option<HeldFile>, settle: &Settle) -> TextStep<'a> {
+    #[must_use]
+    pub fn decide(self, held: Option<HeldFile>, settle: &Settle) -> TextStep<'a> {
         let read = held.as_ref().map(|held| TextHash::of(&held.bytes));
         let decided = |decision| {
             TextStep::Decided(PlannedText {
@@ -287,17 +293,20 @@ impl<'a> WholeFile<'a> {
 
 impl LostText<'_> {
     /// The file whose history may have the text.
-    pub(crate) fn file(&self) -> &ProjectFile {
+    #[must_use]
+    pub fn file(&self) -> &ProjectFile {
         self.edits.file
     }
 
     /// Whether a version of the file is the text gens last wrote.
-    pub(crate) fn is(&self, version: &[u8]) -> bool {
+    #[must_use]
+    pub fn is(&self, version: &[u8]) -> bool {
         TextHash::of(version) == self.wrote
     }
 
     /// What a sync does to the file, given the text, if git's history has it.
-    pub(crate) fn found(self, text: Option<Vec<u8>>) -> PlannedText {
+    #[must_use]
+    pub fn found(self, text: Option<Vec<u8>>) -> PlannedText {
         match text.and_then(|text| String::from_utf8(text).ok()) {
             Some(base) => self.edits.since(&base),
             None => self
@@ -394,9 +403,11 @@ fn declared(
 mod tests {
     use std::error::Error;
 
-    use gens_outputs::{Declaration, Source, State};
+    use crate::declaration::Declaration;
+    use crate::fixture::{declaration, file, origin, text};
+    use crate::origin::Source;
+    use crate::state::State;
 
-    use super::super::fixture::{declaration, file, origin, text};
     use super::*;
 
     type TestResult = Result<(), Box<dyn Error>>;

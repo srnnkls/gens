@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 
-use gens_outputs::{Address, Extent, UnitPath, UnitSite};
+use gens_outputs::{Address, Change, Extent, UnitPath, UnitSite};
 use gens_registries::{Commit, GitUrl, Registry, RegistryName};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
@@ -24,7 +24,6 @@ use crate::Result;
 use crate::ask::Prompts;
 use crate::data;
 use crate::nickel::{self, Nickel};
-use crate::outputs::Change;
 use crate::registry;
 use crate::sources;
 

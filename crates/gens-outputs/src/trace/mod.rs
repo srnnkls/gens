@@ -5,28 +5,30 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use gens_outputs::{
-    Acquired, Address, Claim, ClaimedFile, ClaimedText, ClaimedValues, Container, DataFormat,
-    Declaration, Definition, Extent, Kept, Keys, Lineage, ProjectFile, Proposal, Provenance, Reach,
-    Setting, Source, State, UnitPath, UnitSite, Written, WrittenValues,
-};
 use meros::{Entry, Force, Format, Policy, Target, Value, ValueCause};
 
-use super::held::{HeldFile, HeldValues};
-use super::sync::{self, Settle, SyncError, UnitChange, UnitConflict};
-use super::target;
-use super::text::{PlannedText, TextChange, TextConflict, TextStep, WholeFile, Wrote};
+use crate::address::{Address, Extent};
+use crate::declaration::{Claim, ClaimedFile, ClaimedText, ClaimedValues, Declaration};
+use crate::file::{DataFormat, ProjectFile};
+use crate::held::{HeldFile, HeldValues};
+use crate::origin::{Lineage, Provenance, Reach, Source};
+use crate::output::{Definition, Proposal, Setting};
+use crate::state::{Acquired, Kept, State, Written, WrittenValues};
+use crate::sync::{self, Settle, SyncError, UnitChange, UnitConflict};
+use crate::target;
+use crate::text::{PlannedText, TextChange, TextConflict, TextStep, WholeFile, Wrote};
+use crate::unit::{Container, Keys, UnitPath, UnitSite};
 
 mod markdown;
 mod terminal;
 
-pub(crate) use markdown::markdown;
-pub(crate) use terminal::Terminal;
+pub use markdown::markdown;
+pub use terminal::Terminal;
 
 /// What a trace reads: the project evaluated, or why it does not evaluate, which leaves the
 /// record of the last sync.
 #[derive(Debug)]
-pub(crate) enum Basis<'d> {
+pub enum Basis<'d> {
     /// The project evaluated.
     Evaluated(&'d Declaration),
     /// Why it does not evaluate.
@@ -35,7 +37,7 @@ pub(crate) enum Basis<'d> {
 
 /// An address in a file gens writes, to trace.
 #[derive(Debug)]
-pub(crate) struct Tracing<'a> {
+pub struct Tracing<'a> {
     address: &'a Address,
     basis: &'a Basis<'a>,
     state: &'a State,
@@ -52,7 +54,7 @@ enum Traced<'a> {
 /// The values an address covers, with whether gens created the file, and why the next sync is
 /// unknown when it is.
 #[derive(Debug)]
-pub(crate) struct Trace<L = Line> {
+pub struct Trace<L = Line> {
     address: Address,
     parts: Vec<Part<L>>,
     created: bool,
@@ -158,15 +160,15 @@ struct Place<L = Line> {
 
 /// A place in a file by its byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Offset(usize);
+pub struct Offset(usize);
 
 /// A place in a file by its line, from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Line(usize);
+pub struct Line(usize);
 
 /// Why an address has no trace.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum TraceError {
+pub enum TraceError {
     /// gens writes nothing into its file.
     #[error("{0}: gens writes nothing into it")]
     NothingWritten(ProjectFile),
@@ -229,7 +231,7 @@ impl Proposed<Offset> {
 
 impl Part<Offset> {
     /// The files its places lie in.
-    pub(super) fn sources(&self) -> impl Iterator<Item = &Path> {
+    pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
         let set_at = match &self.setter {
             Some(Setter::Project(place)) => place.as_ref(),
             Some(Setter::Registry | Setter::Through | Setter::Unregistered | Setter::File)
@@ -244,7 +246,7 @@ impl Part<Offset> {
     }
 
     /// The part with the lines its places lie on, counted in the `texts` of their files.
-    pub(super) fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Part {
+    pub(crate) fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Part {
         Part {
             subject: self.subject,
             standing: self.standing,
@@ -259,12 +261,13 @@ impl Part<Offset> {
 
 impl Trace<Offset> {
     /// The files the places it names lie in.
-    pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
+    pub fn sources(&self) -> impl Iterator<Item = &Path> {
         self.parts.iter().flat_map(Part::sources)
     }
 
     /// The trace with the lines its places lie on, counted in the `texts` of their files.
-    pub(crate) fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Trace {
+    #[must_use]
+    pub fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Trace {
         let parts = self.parts.into_iter();
         Trace {
             address: self.address,
@@ -278,18 +281,18 @@ impl Trace<Offset> {
 /// Reads the parts of the values gens declares and records, against the last state and one
 /// declaration, none where the project does not evaluate.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     declaration: Option<&'a Declaration>,
     state: &'a State,
 }
 
 impl<'a> Reader<'a> {
-    pub(super) fn new(declaration: Option<&'a Declaration>, state: &'a State) -> Self {
+    pub(crate) fn new(declaration: Option<&'a Declaration>, state: &'a State) -> Self {
         Self { declaration, state }
     }
 
     /// The part of a unit the sync changes, if it does, with what the file holds there.
-    pub(super) fn unit(
+    pub(crate) fn unit(
         &self,
         file: &ProjectFile,
         unit: &UnitPath,
@@ -376,7 +379,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The part of a file written whole, where its plan leaves it.
-    pub(super) fn whole(&self, planned: &PlannedText) -> Part<Offset> {
+    pub(crate) fn whole(&self, planned: &PlannedText) -> Part<Offset> {
         let file = &planned.file;
         let declared = self
             .declaration
@@ -650,7 +653,7 @@ impl<'a> Tracing<'a> {
     /// # Errors
     ///
     /// Fails for a file gens writes nothing into, and for a unit of a file it writes whole.
-    pub(crate) fn of(
+    pub fn of(
         root: &Path,
         basis: &'a Basis<'a>,
         state: &'a State,
@@ -685,7 +688,7 @@ impl<'a> Tracing<'a> {
     ///
     /// Fails for an address that covers no value gens writes, and for a file that cannot be read
     /// as its format.
-    pub(crate) fn trace(self, held: Option<HeldFile>) -> Result<Trace<Offset>, TraceError> {
+    pub fn trace(self, held: Option<HeldFile>) -> Result<Trace<Offset>, TraceError> {
         let Self {
             address,
             basis,
@@ -954,7 +957,7 @@ impl Hold {
 
 impl<L> Part<L> {
     /// How much of its file the part tells of.
-    pub(super) fn extent(&self) -> Extent {
+    pub(crate) fn extent(&self) -> Extent {
         match &self.subject {
             Subject::File => Extent::Whole,
             Subject::Unit(value) => Extent::Unit(value.unit.clone()),
@@ -962,7 +965,7 @@ impl<L> Part<L> {
     }
 
     /// The unit's value in the file, as the file writes it.
-    pub(super) fn held(&self) -> Option<&str> {
+    pub(crate) fn held(&self) -> Option<&str> {
         match &self.subject {
             Subject::File => None,
             Subject::Unit(value) => value.held.as_deref(),
@@ -970,7 +973,7 @@ impl<L> Part<L> {
     }
 
     /// The unit's value the next sync writes, as the file writes it.
-    pub(super) fn next(&self) -> Option<&str> {
+    pub(crate) fn next(&self) -> Option<&str> {
         match &self.subject {
             Subject::File => None,
             Subject::Unit(value) => value.next.as_deref(),
@@ -978,7 +981,7 @@ impl<L> Part<L> {
     }
 
     /// Where an override in `gens.ncl` can give the package the file's value.
-    pub(super) fn keepable(&self) -> Option<&Lineage> {
+    pub(crate) fn keepable(&self) -> Option<&Lineage> {
         let drops_declared = match &self.subject {
             Subject::File => false,
             Subject::Unit(value) => value.drops_declared,
@@ -1037,7 +1040,7 @@ impl Part {
     }
 
     /// The standing and the flags that settle it, as a sync's report line says them.
-    pub(super) fn conflict_said(&self) -> (String, Option<String>) {
+    pub(crate) fn conflict_said(&self) -> (String, Option<String>) {
         (
             self.standing_said().1,
             self.resolution().map(|resolution| resolution.flags()),
@@ -1152,7 +1155,7 @@ impl Part {
     }
 
     /// Who set the value, for a sync's report line.
-    pub(super) fn said_briefly(&self) -> Option<String> {
+    pub(crate) fn said_briefly(&self) -> Option<String> {
         self.setter_said(&plain)
     }
 
@@ -1246,10 +1249,11 @@ impl Trace {
 
 #[cfg(test)]
 mod tests {
-    use gens_outputs::Origin;
     use meros::Record;
 
-    use super::super::fixture::{declaration, file, text};
+    use crate::fixture::{declaration, file, text};
+    use crate::origin::Origin;
+
     use super::*;
 
     #[test]

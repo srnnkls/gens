@@ -908,7 +908,6 @@ version = "0.4.4"
 dependencies = [
  "clap",
  "codespan-reporting",
- "diffy",
  "dirs",
  "gens-files",
  "gens-git",
@@ -954,6 +953,7 @@ dependencies = [
 name = "gens-outputs"
 version = "0.4.4"
 dependencies = [
+ "diffy",
  "gens-registries",
  "meros",
  "serde_json",

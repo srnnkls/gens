@@ -4,15 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use gens_outputs::{Declaration, ProjectFile, State, TextHash, UnitPath};
+use gens_outputs::{
+    Change, Decided, Declaration, Ended, Found, HeldFile, Offset, PlannedText, ProjectFile, Settle,
+    State, Stop, Sync, TextDecision, TextHash, TextStep, UnitPath, WholeFile, Writes,
+};
 use gens_registries::{Dir, Pins, RegistryName};
 use meros::{Force, Plan, ReadError};
 
 use crate::Result;
-use crate::outputs::{
-    self, Change, Decided, Ended, Found, HeldFile, Offset, PlannedText, Settle, Stop, Sync,
-    TextDecision, TextStep, WholeFile, Writes,
-};
 use crate::registry::{self, Drafts};
 use crate::state;
 use crate::trace;
@@ -183,7 +182,7 @@ pub(crate) fn refusals<'a>(
             && !claimed.refused.is_empty()
         {
             let bytes = gens_files::read(&file.under(root)).ok().flatten();
-            let refused = outputs::refused(claimed, state.values(file), bytes.as_deref())?;
+            let refused = gens_outputs::refused(claimed, state.values(file), bytes.as_deref())?;
             let refused = refused.into_iter();
             refusals.extend(refused.map(|(unit, reason)| (file, unit, reason)));
         }
@@ -228,7 +227,7 @@ fn carry_out(root: &Path, writes: Writes<'_>) -> Result<()> {
 fn remove_empty(root: &Path, file: &ProjectFile) -> std::io::Result<()> {
     let path = file.under(root);
     match gens_files::read(&path)? {
-        Some(bytes) if outputs::holds_nothing(&bytes) => gens_files::remove(root, &path),
+        Some(bytes) if gens_outputs::holds_nothing(&bytes) => gens_files::remove(root, &path),
         Some(_) | None => Ok(()),
     }
 }

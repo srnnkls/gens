@@ -3,17 +3,17 @@
 
 use std::fmt;
 
-use gens_outputs::Extent;
+use crate::address::Extent;
 
 use super::{Part, Place, Setter, Tone, Trace, plain};
 
 /// A trace as the terminal shows it: colored where `color` holds.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Terminal<'t> {
+pub struct Terminal<'t> {
     /// The trace.
-    pub(crate) trace: &'t Trace,
+    pub trace: &'t Trace,
     /// Whether it is colored.
-    pub(crate) color: bool,
+    pub color: bool,
 }
 
 impl Terminal<'_> {

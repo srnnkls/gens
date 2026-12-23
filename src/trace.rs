@@ -4,10 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use gens_outputs::Address;
+use gens_outputs::{Address, Basis, HeldFile, Trace, Tracing};
 
 use crate::Result;
-use crate::outputs::{Basis, HeldFile, Trace, Tracing};
 use crate::state;
 use crate::sync;
 
@@ -55,13 +54,12 @@ pub(crate) fn texts<'p>(
 mod tests {
     use gens_outputs::{
         DataFormat, Declaration, Holds, Kept, Keys, Origin, Output, OutputFile, OutputUnit,
-        OutputValues, Places, ProjectFile, Reach, Refusal, Source, State, Text, TextHash, UnitSite,
-        Written, WrittenText,
+        OutputValues, Places, ProjectFile, Reach, Refusal, Source, State, Terminal, Text, TextHash,
+        UnitSite, Written, WrittenText,
     };
     use meros::{Declared, Policy, Value};
 
     use super::*;
-    use crate::outputs::Terminal;
 
     /// The trace of `address` in a project with one file, which holds `disk` while an editor
     /// holds `unsaved`.
