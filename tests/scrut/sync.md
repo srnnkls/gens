@@ -1847,6 +1847,70 @@ $ ls -A bare
 in
 ```
 
+## A value that cannot be kept beside others that can
+
+`--keep` records each value it sets in `gens.ncl`, also when another conflicts that no override
+reaches. It writes no file then: `z.toml` waits for the sync that settles them all.
+
+```scrut
+$ mkdir studio partial && echo '{ name = "studio" }' > studio/gens.ncl
+```
+
+```scrut
+$ cat > studio/main.ncl <<'NCL'
+> {
+>   studio = {
+>     studio = { size | default = 1, name | default = "ada", note | default = "hi\n" },
+>     studio.outputs = {
+>       "a.toml" = { x = studio.size },
+>       "b.toml" = { y = std.string.uppercase studio.name },
+>       "n.txt" = studio.note,
+>       "z.toml" = { x = studio.size },
+>     },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C partial init studio --path ../studio | grep -c ': created'
+5
+```
+
+```scrut
+$ echo 'x = 9' > partial/a.toml && echo 'y = "mine"' > partial/b.toml && echo bye > partial/n.txt
+```
+
+```scrut
+$ gens -C partial sync --keep
+a.toml#x: kept in gens.ncl as studio.size
+n.txt: kept in gens.ncl as studio.note
+b.toml#y: conflict, edited to "mine" since gens wrote it; gens would write "ADA", studio default; set studio.name to keep it, --replace replaces it
+z.toml#x: 1 → 9, set in gens.ncl:14
+[1]
+```
+
+```scrut
+$ cat partial/a.toml partial/b.toml partial/n.txt partial/z.toml
+x = 9
+y = "mine"
+bye
+x = 1
+```
+
+What `gens.ncl` sets is gens's from then on, and changes with it.
+
+```scrut
+$ echo 'y = "ADA"' > partial/b.toml && perl -pi -e 's/size = 9/size = 8/; s/bye/ciao/' partial/gens.ncl
+```
+
+```scrut
+$ gens -C partial sync
+a.toml#x: 9 → 8, set in gens.ncl:14
+n.txt: replaced, set in gens.ncl:13
+z.toml#x: 1 → 8, set in gens.ncl:14
+```
+
 ## A git registry
 
 A git registry is fetched into a store every project shares, one read-only directory per
