@@ -17,7 +17,7 @@ use crate::declaration::{ClaimedFile, Declaration};
 use crate::fetch::Pins;
 use crate::nickel::Nickel;
 use crate::registry::{self, Drafts};
-use crate::state::{self, State, Written};
+use crate::state::{self, State, Written, WrittenText};
 use crate::target;
 use crate::text::{self, Planned};
 use crate::trace::{Held, Part, Reader, Texts};
@@ -208,6 +208,10 @@ pub(crate) fn sync(
         .filter(|target| fs::symlink_metadata(&target.file).is_err())
         .map(|target| ProjectFile::within(root, &target.file))
         .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+    let records: Vec<(PathBuf, Record)> = targets
+        .iter()
+        .map(|target| (target.file.clone(), target.record.clone()))
+        .collect();
     let plan = meros::plan(&meros::read(targets)?, &Force::Off)?;
     let unchanged: BTreeSet<(PathBuf, UnitKey)> = plan
         .targets()
@@ -239,9 +243,11 @@ pub(crate) fn sync(
     }));
     changes.sort_by(|change, other| change.file.cmp(&other.file));
     let verdict = verdict(&changes, action);
+    let untouched = Untouched { unchanged, taken };
     if action == Action::Apply && matches!(verdict, Verdict::Aligned | Verdict::Marked) {
-        let untouched = Untouched { unchanged, taken };
         write(root, plan, texts, &declaration, &state, &absent, &untouched)?;
+    } else if verdict == Verdict::Conflicted && matches!(existing, Existing::Kept(_)) {
+        keep(root, records, texts, &declaration, &state, &untouched)?;
     }
     Ok(Synced { changes, verdict })
 }
@@ -294,20 +300,10 @@ fn write(
 
     let mut state = written(root, records, declaration, before, untouched)?;
     for planned in texts {
-        let Some(text) = planned.written else {
-            continue;
-        };
-        let registries = declaration
-            .text_lineage(&planned.file)
-            .and_then(|lineage| Some((text.origin.package().to_owned(), lineage.registry?)))
-            .into_iter()
-            .collect();
-        let file = Written {
-            text: Some(text),
-            registries,
-            ..Written::default()
-        };
-        state.insert(planned.file, file);
+        if let Some(text) = planned.written {
+            let written = written_whole(text, &planned.file, declaration);
+            state.insert(planned.file, written);
+        }
     }
     for file in &unsettled {
         state.revert(file, before);
@@ -319,6 +315,59 @@ fn write(
             Err(Recorded(stop).into())
         }
         None => state::save(root, &state),
+    }
+}
+
+/// Records what `--keep` set in `gens.ncl`, though other values conflict and the sync writes
+/// nothing: each value and whole file it takes whose file holds already what gens would write.
+fn keep(
+    root: &Path,
+    records: Vec<(PathBuf, Record)>,
+    texts: Vec<Planned>,
+    declaration: &Declaration,
+    before: &State,
+    untouched: &Untouched,
+) -> Result<()> {
+    let records = records
+        .into_iter()
+        .map(|(path, mut record)| {
+            let file = ProjectFile::within(root, &path)?;
+            record.entries.retain(|key, _| untouched.takes(&path, key));
+            record.comments.retain(|key, _| untouched.takes(&path, key));
+            record.containers.clear();
+            Ok((file, (record, false)))
+        })
+        .collect::<Result<_>>()?;
+    let mut state = before.clone();
+    for (file, kept) in written(root, records, declaration, before, untouched)? {
+        state.absorb(file, kept);
+    }
+    for planned in texts {
+        let recorded = before
+            .get(&planned.file)
+            .and_then(|last| last.text.as_ref());
+        if let Some(text) = planned.written
+            && planned.read.as_deref() == Some(&*text.kept.hash())
+            && recorded.is_none_or(|recorded| recorded.kept.hash() != text.kept.hash())
+        {
+            let written = written_whole(text, &planned.file, declaration);
+            state.insert(planned.file, written);
+        }
+    }
+    state::save(root, &state)
+}
+
+/// What the state holds of a file written whole.
+fn written_whole(text: WrittenText, file: &ProjectFile, declaration: &Declaration) -> Written {
+    let registries = declaration
+        .text_lineage(file)
+        .and_then(|lineage| Some((text.origin.package().to_owned(), lineage.registry?)))
+        .into_iter()
+        .collect();
+    Written {
+        text: Some(text),
+        registries,
+        ..Written::default()
     }
 }
 
@@ -607,6 +656,12 @@ struct Untouched {
 }
 
 impl Untouched {
+    /// Whether the sync takes a unit for the project's flags and leaves it as the file holds it.
+    fn takes(&self, file: &Path, key: &UnitKey) -> bool {
+        let at = (file.to_owned(), key.clone());
+        self.unchanged.contains(&at) && self.taken.contains(&at)
+    }
+
     /// Whether gens holds a unit as the file held it: taken now, or lying in or around one
     /// `adopted` before.
     fn adopts(&self, file: &Path, key: &UnitKey, unit: &UnitPath, adopted: &[&UnitPath]) -> bool {
