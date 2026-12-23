@@ -1918,6 +1918,141 @@ $ cat > strict/strict.ncl <<'NCL'
 $ gens -C own sync --check
 ```
 
+## A write that fails
+
+A sync stops at the first file it cannot write, names it, and records what it wrote before, so
+the next sync goes on from there. In `stopped`, `out` is a link to nowhere: gens can make no
+directory of it.
+
+```scrut
+$ mkdir kit stopped && ln -s nowhere stopped/out
+```
+
+```scrut
+$ cat > kit/main.ncl <<'NCL'
+> {
+>   kit = {
+>     kit = { size | default = 1, note | default = "hi\n" },
+>     kit.outputs = { "a.toml" = { x = kit.size }, "out/b.txt" = kit.note },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ cat > stopped/gens.ncl <<'NCL'
+> let kit = import kit in
+> { registries.kit.path = "../kit" }
+> & kit.kit
+> NCL
+```
+
+```scrut
+$ gens -C stopped sync 2>&1
+error: out/b.txt: File exists (os error 17)
+[1]
+```
+
+```scrut
+$ cat stopped/a.toml
+x = 1
+```
+
+```scrut
+$ rm stopped/out && gens -C stopped sync
+out/b.txt: created, kit default
+```
+
+```scrut
+$ perl -pi -e 's/default = 1/default = 2/' kit/main.ncl
+```
+
+```scrut
+$ gens -C stopped sync
+a.toml#x: 1 → 2, kit default
+```
+
+A file the sync did not get to keeps its last record: here `in/c.txt` comes before `out/b.txt`.
+
+```scrut
+$ ln -s nowhere stopped/in && cat > kit/main.ncl <<'NCL'
+> {
+>   kit = {
+>     kit = { size | default = 3, note | default = "bye\n" },
+>     kit.outputs = {
+>       "a.toml" = { x = kit.size },
+>       "in/c.txt" = kit.note,
+>       "out/b.txt" = kit.note,
+>       "z.toml" = { x = kit.size },
+>     },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C stopped sync 2>&1
+error: in/c.txt: File exists (os error 17)
+[1]
+```
+
+```scrut
+$ cat stopped/a.toml stopped/out/b.txt stopped/z.toml
+x = 3
+hi
+x = 3
+```
+
+```scrut
+$ rm stopped/in && gens -C stopped sync
+in/c.txt: created, kit default
+out/b.txt: replaced, kit default
+```
+
+So it is with a file gens writes values into. The new one's name is so long that no file can be
+written beside it.
+
+```scrut
+$ long="n$(printf '%0244d' 0).toml" && cat > kit/main.ncl <<NCL
+> {
+>   kit = {
+>     kit = { size | default = 4, note | default = "ciao\n" },
+>     kit.outputs = {
+>       "a.toml" = { x = kit.size },
+>       "in/c.txt" = kit.note,
+>       "$long" = { x = kit.size },
+>       "z.toml" = { x = kit.size },
+>     },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ (set -o pipefail; gens -C stopped sync 2>&1 | sed "s/$long/LONG/")
+error: LONG: File name too long \(os error \d+\) (regex)
+[1]
+```
+
+```scrut
+$ cat stopped/a.toml stopped/in/c.txt stopped/out/b.txt stopped/z.toml
+x = 4
+bye
+bye
+x = 3
+```
+
+```scrut
+$ grep -v "$long" kit/main.ncl > kit/short.ncl && mv kit/short.ncl kit/main.ncl
+```
+
+```scrut
+$ gens -C stopped sync
+in/c.txt: replaced, kit default
+out/b.txt: removed, kit default
+z.toml#x: 3 → 4, kit default
+```
+
 ## A git registry
 
 A git registry is fetched into a store every project shares, one read-only directory per
