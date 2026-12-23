@@ -546,6 +546,50 @@ $ mv alpha.keep "$project/crates/alpha/Cargo.toml"
 $ gens -C "$project" sync --registry loqui="$registry/loqui" --check
 ```
 
+The same holds in a `.jsonc` file, whose comments and trailing commas are no error.
+
+```scrut
+$ mkdir editor && cat > editor/gens.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   editor.outputs."settings.jsonc".rulers.default =
+>     gens.alone "the editor takes either its default rulers or yours" true,
+> }
+> NCL
+```
+
+```scrut
+$ cat > editor/settings.jsonc <<'JSONC'
+> {
+>   // where lines end
+>   "rulers": {
+>     "column": 100, // the team's width
+>   },
+> }
+> JSONC
+```
+
+```scrut
+$ gens -C editor sync
+settings.jsonc#rulers.default: conflict, the editor takes either its default rulers or yours
+[1]
+```
+
+```scrut
+$ sed -i.orig '/column/d' editor/settings.jsonc && gens -C editor sync
+settings.jsonc#rulers.default: created true, from no registry entry
+```
+
+```scrut
+$ cat editor/settings.jsonc
+{
+  // where lines end
+  "rulers": {
+    "default": true
+  },
+}
+```
+
 ## A project using `.rustfmt.toml` keeps that name
 
 ```scrut
