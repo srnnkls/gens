@@ -38,7 +38,7 @@ pub(crate) fn write<T: Serialize>(root: &Path, name: &str, header: &str, data: &
 }
 
 /// Data as Nickel source.
-pub(crate) fn print<T: Serialize>(data: &T) -> Printed<String> {
+pub(crate) fn print<T: Serialize + ?Sized>(data: &T) -> Printed<String> {
     let mut printer = Printer::default();
     data.serialize(&mut printer)?;
     Ok(printer.out)

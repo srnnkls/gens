@@ -10,7 +10,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use gens_outputs::{Address, Change, Extent, UnitPath, UnitSite};
-use gens_registries::{Commit, GitUrl, Registry, RegistryName};
+use gens_registries::{Registry, RegistryName, Revision};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Import, Node};
@@ -18,7 +18,6 @@ use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::identifier::Ident;
 use nickel_lang_core::position::TermPos;
 use nickel_lang_core::pretty::{enum_tag_quoted, ident_quoted};
-use serde::Serialize;
 
 use crate::Result;
 use crate::ask::Prompts;
@@ -91,53 +90,32 @@ pub(crate) fn identifier(name: &str) -> Result<()> {
     }
 }
 
-/// A registry declaration, as `gens.ncl` holds it under `registries`.
-#[derive(Debug, Default, Serialize)]
-pub(crate) struct Declared {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) git: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) branch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) tag: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) rev: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) dir: Option<String>,
-}
-
-/// A new project's `gens.ncl`: the oldest gens it allows, this one, and its registry.
-#[derive(Serialize)]
-struct Project<'a> {
-    gens: &'a str,
-    registries: BTreeMap<&'a str, &'a Declared>,
-}
-
-impl Declared {
-    /// `{ registries = { <name> = … } }`.
-    fn record(&self, name: &str) -> Result<String> {
-        Ok(data::print(&BTreeMap::from([(
-            sources::FIELD,
-            BTreeMap::from([(name, self)]),
-        )]))?)
-    }
-
-    /// The registry as gens reads it from `gens.ncl`.
-    pub(crate) fn registry(&self) -> Result<Registry> {
-        const NAME: &str = "registry";
-        if let Some(url) = &self.git {
-            GitUrl::expand(url, &gens_git::forges())?;
+/// A new project's `gens.ncl` up to what it merges: the oldest gens it allows, this one, and its
+/// registry.
+fn header(name: &str, registry: &Registry) -> Result<String> {
+    let (written, revision) = match registry {
+        Registry::Git(source) => {
+            let revision = match &source.revision {
+                Revision::Default => None,
+                Revision::Branch(branch) => Some(("branch", branch.as_str())),
+                Revision::Tag(tag) => Some(("tag", tag.as_str())),
+                Revision::Commit(commit) => Some(("rev", commit.as_str())),
+            };
+            let dir = source.dir.as_ref().map(|dir| ("dir", dir.as_str()));
+            (("git", source.url.as_written()), [revision, dir])
         }
-        if let Some(rev) = &self.rev {
-            rev.parse::<Commit>()?;
-        }
-        let text = self.record(NAME)?;
-        let mut declared =
-            Nickel::new([]).parse_text(Path::new("gens init"), text, sources::declared)?;
-        Ok(declared.remove(NAME).ok_or("no registry declared")?)
-    }
+        Registry::Path(path) => (("path", path.as_str()), [None, None]),
+    };
+    let fields = std::iter::once(written)
+        .chain(revision.into_iter().flatten())
+        .map(|(field, value)| Ok(format!("      {field} = {},\n", data::print(value)?)))
+        .collect::<Result<String>>()?;
+    Ok(format!(
+        "let {name} = import {name} in\n{{\n  gens = {},\n  {} = {{\n    {name} = {{\n{fields}    }},\n  \
+         }},\n}}\n",
+        data::print(env!("CARGO_PKG_VERSION"))?,
+        sources::FIELD
+    ))
 }
 
 /// What a `gens.ncl` declares and merges at its top level.
@@ -203,10 +181,9 @@ fn operands(ast: &Ast<'_>, into: &mut BTreeSet<Entry>) {
 pub(crate) fn declaration(
     path: &Path,
     held: Option<&str>,
-    registry: Option<(&str, &Declared)>,
+    registry: Option<(&str, &Registry)>,
     entries: &[Entry],
 ) -> Result<Option<String>> {
-    let mut nickel = Nickel::new([]);
     let Some(held) = held else {
         let (name, registry) = registry.ok_or(
             "the project holds no gens.ncl yet; declare its registry with --git or --path",
@@ -218,19 +195,13 @@ pub(crate) fn declaration(
             )
             .into());
         }
-        let project = Project {
-            gens: env!("CARGO_PKG_VERSION"),
-            registries: BTreeMap::from([(name, registry)]),
-        };
-        let text = format!(
-            "let {name} = import {name} in\n{}\n{}\n",
-            data::print(&project)?,
+        return Ok(Some(format!(
+            "{}{}\n",
+            header(name, registry)?,
             merges(entries.iter())
-        );
-        top(&mut nickel, path, text.clone())?;
-        return Ok(Some(text));
+        )));
     };
-    let before = top(&mut nickel, path, held.to_owned())?;
+    let before = top(&mut Nickel::new([]), path, held.to_owned())?;
     if let Some((name, registry)) = registry {
         match before.declared.get(name) {
             None => {
@@ -240,7 +211,7 @@ pub(crate) fn declaration(
                 )
                 .into());
             }
-            Some(declared) if *declared != registry.registry()? => {
+            Some(declared) if *declared != *registry => {
                 return Err(format!(
                     "gens.ncl declares registry {name} differently; change it there"
                 )

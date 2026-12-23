@@ -48,7 +48,6 @@ use gens_registries::{Dir, Pins, RegistryName};
 
 use crate::ask::Prompts;
 use crate::cli::{Cli, Command, InitArgs, SyncArgs};
-use crate::init::Declared;
 use crate::sync::{Action, Verdict};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -290,32 +289,20 @@ fn undo(
 fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
     let InitArgs {
         entries,
-        git,
-        path,
-        dir,
-        branch,
-        tag,
-        rev,
+        registry,
         settle,
         sets,
         refresh,
         yes,
     } = arguments;
-    let declared = (git.is_some() || path.is_some()).then_some(Declared {
-        git,
-        path,
-        branch,
-        tag,
-        rev,
-        dir,
-    });
     let root = fs::canonicalize(project)?;
     let declaration = root.join(registry::DECLARATION);
     let lock = root.join(lock::LOCK);
     let held = [held(&declaration)?, held(&lock)?];
-    let name = match &declared {
-        Some(declared) => {
-            let name = graph::name(&root, &declared.registry()?)?;
+    let registry = registry.declared(&gens_git::forges())?;
+    let name = match &registry {
+        Some(registry) => {
+            let name = graph::name(&root, registry)?;
             init::identifier(&name)?;
             Some(name)
         }
@@ -325,7 +312,7 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
         .into_iter()
         .map(|entry| entry.within(name.as_deref()))
         .collect::<Result<Vec<_>>>()?;
-    let registry = name.as_deref().zip(declared.as_ref());
+    let registry = name.as_deref().zip(registry.as_ref());
     let source = match &held[0] {
         Some(held) if !refresh.is_empty() => Some(init::without(&declaration, held, &refresh)?),
         held => held.clone(),

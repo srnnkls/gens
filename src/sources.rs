@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 pub(crate) use gens_registries::Manifest;
-use gens_registries::{GitUrl, Inside, LocalPath, Registry, RegistryName, Revision, Source};
+use gens_registries::{Fields, Inside, Registry, RegistryName};
 use meros::Value;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
@@ -108,41 +108,27 @@ fn registries(found: Option<Value>) -> Result<BTreeMap<RegistryName, Registry>> 
 }
 
 fn registry(name: &str, spec: Value) -> Result<Registry> {
-    let Value::Map(mut fields) = spec else {
+    let Value::Map(mut given) = spec else {
         return Err(format!("registry {name}: expected a record").into());
     };
-    let mut text = |key: &str| match fields.remove(key) {
+    let mut text = |key: &str| match given.remove(key) {
         None => Ok(None),
         Some(Value::String(text)) => Ok(Some(text)),
         Some(_) => Err(format!("registry {name}: `{key}` is a string")),
     };
-    let path = text("path")?;
-    let url = text("git")?
-        .map(|url| GitUrl::expand(&url, &gens_git::forges()))
-        .transpose()
-        .map_err(|error| format!("registry {name}: {error}"))?;
-    let dir = text("dir")?;
-    let [branch, tag, rev] = [text("branch")?, text("tag")?, text("rev")?];
-    if let Some(key) = fields.keys().next() {
+    let fields = Fields {
+        path: text("path")?,
+        git: text("git")?,
+        dir: text("dir")?,
+        branch: text("branch")?,
+        tag: text("tag")?,
+        rev: text("rev")?,
+    };
+    if let Some(key) = given.keys().next() {
         return Err(format!("registry {name}: unknown field `{key}`").into());
     }
-    let revision =
-        Revision::named(branch, tag, rev).map_err(|error| format!("registry {name}: {error}"))?;
-    let dir = dir
-        .map(Inside::try_from)
-        .transpose()
-        .map_err(|_| format!("registry {name}: `dir` is a directory inside the repository"))?;
-    match (url, path) {
-        (Some(url), None) => Ok(Registry::Git(Source { url, revision, dir })),
-        (None, Some(_)) if dir.is_some() => {
-            Err(format!("registry {name}: a `path` has no `dir`").into())
-        }
-        (None, Some(path)) if revision == Revision::Default => {
-            Ok(Registry::Path(LocalPath::from(path)))
-        }
-        (None, Some(_)) => Err(format!("registry {name}: a `path` has no revision").into()),
-        _ => Err(format!("registry {name}: set one of `git` and `path`").into()),
-    }
+    Registry::declared(fields, &gens_git::forges())
+        .map_err(|error| format!("registry {name}: {error}").into())
 }
 
 /// The literal values of the named fields the top-level records of a parsed file define.
@@ -247,6 +233,7 @@ fn insert(
 mod tests {
     use std::error::Error;
 
+    use gens_registries::{Revision, Source};
     use nickel_lang_core::ast::AstAlloc;
     use nickel_lang_core::cache::{InputFormat, SourceCache, SourcePath};
 
