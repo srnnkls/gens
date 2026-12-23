@@ -15,10 +15,10 @@ use gens_outputs::{
 use meros::{Current, Entry, Force, Format, Policy, Value, ValueCause};
 
 use crate::Result;
+use crate::outputs::{PlannedText, TextChange, TextConflict, TextStep, WholeFile, Wrote};
 use crate::state;
 use crate::sync::{self, Settle, UnitChange, UnitConflict};
 use crate::target;
-use crate::text::{self, Planned, TextChange, TextConflict, Wrote};
 
 mod markdown;
 mod terminal;
@@ -293,7 +293,7 @@ impl Reader<'_> {
     }
 
     /// The part of a file written whole, where its plan leaves it.
-    pub(crate) fn text_part(&mut self, planned: &Planned) -> Part {
+    pub(crate) fn text_part(&mut self, planned: &PlannedText) -> Part {
         let file = &planned.file;
         let declared = self
             .declaration
@@ -579,14 +579,16 @@ pub(crate) fn trace(
         texts: Texts::new(drafts),
     };
     let file = &address.file;
-    let whole = declaration.whole(file).is_some() || state.whole(file).is_some();
-    let parts = if whole {
+    let parts = if let Some(whole) = WholeFile::of(file, declaration, &state) {
         if address.extent != Extent::Whole {
             return Err(Untraced::NotOwned(address).into());
         }
-        let planned = text::plan(root, declaration, &state, &Settle::Leave)?;
-        let planned = planned.iter().filter(|planned| planned.file == *file);
-        planned.map(|planned| reader.text_part(planned)).collect()
+        let held = sync::held_file(root, file)?;
+        let planned = match whole.decide(held, &Settle::Leave) {
+            TextStep::Decided(planned) => planned,
+            TextStep::Lost(lost) => lost.found(None),
+        };
+        vec![reader.text_part(&planned)]
     } else {
         let Some(target) = target::targets(root, declaration, &state)?
             .into_iter()

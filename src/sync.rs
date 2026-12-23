@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use gens_outputs::{
     Acquired, Address, Claim, ClaimedValues, DataFormat, Declaration, Holds, Keys, Lineage,
-    ProjectFile, State, UnitPath, Written, WrittenUnit, WrittenValues,
+    ProjectFile, State, TextHash, UnitPath, Written, WrittenUnit, WrittenValues,
 };
 use gens_registries::{Dir, Pins, RegistryName};
 use meros::{
@@ -19,10 +19,12 @@ use meros::{
 
 use crate::Result;
 use crate::nickel::Nickel;
+use crate::outputs::{
+    HeldFile, PlannedText, TextChange, TextConflict, TextDecision, TextStep, WholeFile, Wrote,
+};
 use crate::registry::{self, Drafts};
 use crate::state;
 use crate::target;
-use crate::text::{self, Planned, TextChange, TextConflict, Wrote};
 use crate::trace::{Held, Part, Reader, Texts};
 
 /// What a sync does with its plan: write it, or only report it.
@@ -256,7 +258,7 @@ pub(crate) fn sync(
                 .map(|(key, _)| (target.file().to_owned(), key.clone()))
         })
         .collect();
-    let texts = text::plan(root, &declaration, &state, settle)?;
+    let texts = plan_texts(root, &declaration, &state, settle)?;
     let mut reader = Reader {
         declaration: Some(&declaration),
         state: &state,
@@ -290,12 +292,95 @@ pub(crate) fn held(root: &Path, file: &ProjectFile) -> Result<Option<Vec<u8>>> {
     gens_files::read(&file.under(root)).map_err(|error| format!("{file}: {error}").into())
 }
 
+/// Plans every file declared whole or last written whole.
+fn plan_texts(
+    root: &Path,
+    declaration: &Declaration,
+    state: &State,
+    settle: &Settle,
+) -> Result<Vec<PlannedText>> {
+    WholeFile::all(declaration, state)
+        .map(|whole| {
+            let held = held_file(root, whole.file())?;
+            Ok(match whole.decide(held, settle) {
+                TextStep::Decided(planned) => planned,
+                TextStep::Lost(lost) => {
+                    let mut versions = gens_git::versions(root, lost.file().as_path());
+                    let text = versions.find(|version| lost.is(version));
+                    lost.found(text)
+                }
+            })
+        })
+        .collect()
+}
+
+/// What the project holds of a file.
+pub(crate) fn held_file(root: &Path, file: &ProjectFile) -> Result<Option<HeldFile>> {
+    held(root, file)?
+        .map(|bytes| {
+            let executable = gens_files::executes(&file.under(root))
+                .map_err(|error| format!("{file}: {error}"))?;
+            Ok(HeldFile { bytes, executable })
+        })
+        .transpose()
+}
+
+/// Writes the planned files, each only if it still holds what was read, up to the first that
+/// fails, or none when the sync `stopped` before. Returns the files that hold what was planned,
+/// those that needed no write among them, and why the sync stopped.
+fn write_texts(
+    root: &Path,
+    planned: Vec<PlannedText>,
+    mut stopped: Option<Stop>,
+) -> (Vec<PlannedText>, Option<Stop>) {
+    let mut settled = Vec::with_capacity(planned.len());
+    for planned in planned {
+        if planned.decision.leaves() {
+            settled.push(planned);
+            continue;
+        }
+        if stopped.is_some() {
+            continue;
+        }
+        if let Err(stop) = write_text(root, &planned) {
+            stopped = Some(stop);
+            continue;
+        }
+        if planned.decision.executes()
+            && let Err(why) = gens_files::execute(&planned.file.under(root))
+        {
+            stopped = Some(Stop::at(planned.file.clone(), &why));
+        }
+        settled.push(planned);
+    }
+    (settled, stopped)
+}
+
+/// Writes one planned file's text, or removes the file.
+fn write_text(root: &Path, planned: &PlannedText) -> std::result::Result<(), Stop> {
+    let file = || planned.file.clone();
+    let path = planned.file.under(root);
+    let now = gens_files::read(&path).map_err(|why| Stop::at(file(), &why))?;
+    if now.as_deref().map(TextHash::of) != planned.read {
+        return Err(Stop::changed(file()));
+    }
+    let written = match &planned.decision {
+        TextDecision::Write { text, .. } => gens_files::replace(&path, text),
+        TextDecision::Remove => gens_files::remove(root, &path),
+        TextDecision::Leave(_)
+        | TextDecision::Execute(_)
+        | TextDecision::Release
+        | TextDecision::Conflict(_) => Ok(()),
+    };
+    written.map_err(|why| Stop::at(file(), &why))
+}
+
 /// Writes what a sync planned and records it. A write that fails stops the sync: the files written
 /// by then are recorded, and each other file keeps its last record.
 fn write(
     root: &Path,
     plan: Plan,
-    texts: Vec<Planned>,
+    texts: Vec<PlannedText>,
     declaration: &Declaration,
     before: &State,
     absent: &BTreeSet<ProjectFile>,
@@ -307,7 +392,7 @@ fn write(
         .collect::<std::result::Result<BTreeSet<_>, _>>()?;
     let whole: Vec<ProjectFile> = texts.iter().map(|planned| planned.file.clone()).collect();
     let (values, stopped) = apply(root, plan)?;
-    let (texts, mut stopped) = text::apply(root, texts, stopped);
+    let (texts, mut stopped) = write_texts(root, texts, stopped);
 
     let mut records = BTreeMap::new();
     for target in values {
@@ -354,7 +439,7 @@ fn write(
 fn keep(
     root: &Path,
     records: Vec<(PathBuf, Record)>,
-    texts: Vec<Planned>,
+    texts: Vec<PlannedText>,
     declaration: &Declaration,
     before: &State,
     untouched: &Untouched,

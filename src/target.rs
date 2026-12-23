@@ -20,7 +20,7 @@ use crate::Result;
 
 /// Pairs each file's declared units with what was last written there; a file that is only
 /// recorded gets an empty declaration, so the units still mine are removed. Files written whole
-/// are left to [`crate::text`].
+/// are left to [`crate::outputs`].
 pub(crate) fn targets(
     root: &Path,
     declaration: &Declaration,

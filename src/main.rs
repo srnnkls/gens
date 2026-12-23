@@ -26,15 +26,14 @@ mod init;
 mod locate;
 mod lock;
 mod lsp;
-mod merge;
 mod nickel;
+mod outputs;
 mod registry;
 mod resolve;
 mod sources;
 mod state;
 mod sync;
 mod target;
-mod text;
 mod trace;
 mod unread;
 
