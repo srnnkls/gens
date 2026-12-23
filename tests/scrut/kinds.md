@@ -4,8 +4,9 @@ shell: tests/scrut/fixture
 
 # Values that change their kind
 
-A single value gens wrote can turn into a list, a table or a keyed list, and back. It is gens's
-while the file holds it as written, so the next sync replaces it.
+A package can turn a value into a list, a list into a list of tables, a table into one value.
+gens takes out what it wrote and writes what is declared now. What the project added stays, and
+what it edited or deleted is not undone.
 
 ## A value that turns into a list
 
@@ -37,7 +38,7 @@ Cargo.toml#package.publish[="okafor"], not in the file
 
 ```scrut
 $ gens -C crate sync
-Cargo.toml#package.publish: released to the project, from no registry entry
+Cargo.toml#package.publish: removed false, from no registry entry
 Cargo.toml#package.publish[="okafor"]: created "okafor", from no registry entry
 ```
 
@@ -57,7 +58,6 @@ $ gens -C crate sync --check
 ```scrut
 $ perl -pi -e 's/publish = \["okafor"\]/publish = false/' crate/gens.ncl && gens -C crate sync
 Cargo.toml#package.publish: ["okafor"] → false, from no registry entry
-Cargo.toml#package.publish[="okafor"]: released to the project, from no registry entry
 ```
 
 ```scrut
@@ -76,7 +76,7 @@ $ perl -pi -e 's/publish = false/publish = true/' crate/Cargo.toml && perl -pi -
 ```scrut
 $ gens -C crate sync
 Cargo.toml#package.publish: released to the project, from no registry entry
-Cargo.toml#package.publish[="okafor"]: conflict, its container is the wrong kind
+Cargo.toml#package.publish[="okafor"]: conflict, the file holds something of another kind there that gens did not write
 [1]
 ```
 
@@ -87,10 +87,46 @@ edition = "2024"
 publish = true
 ```
 
-## Every kind, in every format
+## Every kind into every other, in every format
 
-Two projects write one record of values into a TOML, a JSON and a YAML file. The first syncs the
-values as they were and then as they are now, the second only as they are now.
+Two projects write one record of values into a TOML, a JSON and a YAML file. Each value is named
+for the kind it was and the kind it turns into.
+
+```scrut
+$ cat > values.sh <<'SH'
+> kinds="value list table keyed frozen-list frozen-tables frozen-table"
+> old() {
+>   case $1 in
+>     value) echo '= false' ;;
+>     list) echo '= ["a", "b"]' ;;
+>     table) echo '= { a.k = 1, b = 1 }' ;;
+>     keyed) echo '| gens.Keyed "id" = { a.n = 1, b.n = 1 }' ;;
+>     frozen-list) echo '= gens.freeze ["a", "b"]' ;;
+>     frozen-tables) echo '= gens.freeze [{ id = "a", n = 1 }, { id = "b", n = 1 }]' ;;
+>     frozen-table) echo '= gens.freeze { a = { k = 1 }, b = 1 }' ;;
+>   esac
+> }
+> new() {
+>   case $1 in
+>     value) echo '= true' ;;
+>     list) echo '= ["a", "c"]' ;;
+>     table) echo '= { a.k = 1, c = 2 }' ;;
+>     keyed) echo '| gens.Keyed "id" = { a.n = 1, c.n = 2 }' ;;
+>     frozen-list) echo '= gens.freeze ["a", "c"]' ;;
+>     frozen-tables) echo '= gens.freeze [{ id = "a", n = 1 }, { id = "c", n = 2 }]' ;;
+>     frozen-table) echo '= gens.freeze { a = { k = 1 }, c = 2 }' ;;
+>   esac
+> }
+> echo 'let gens = import gens in {'
+> for was in $kinds; do for is in $kinds; do
+>   case $1 in
+>     old) echo "  $was.to-$is $(old "$was")," ;;
+>     new) echo "  $was.to-$is $(new "$is")," ;;
+>   esac
+> done; done
+> echo '}'
+> SH
+```
 
 ```scrut
 $ mkdir moved fresh && cat > moved/gens.ncl <<'NCL'
@@ -100,95 +136,280 @@ $ mkdir moved fresh && cat > moved/gens.ncl <<'NCL'
 ```
 
 ```scrut
-$ cp moved/gens.ncl fresh/gens.ncl
+$ cp moved/gens.ncl fresh/gens.ncl && bash values.sh new > fresh/values.ncl && gens -C fresh sync > /dev/null
 ```
 
-Each value is named for the kind it was and the kind it turns into.
+The first project syncs the values as they were, then as they are now; the second only as they are
+now.
 
 ```scrut
-$ cat > moved/values.ncl <<'NCL'
-> let gens = import gens in
-> {
->   value = { to-list = false, to-table = false, to-keyed = false },
->   list.to-value = ["a"],
->   table.to-value = { a = 1 },
->   keyed.to-value | gens.Keyed "id" = { a.n = 1 },
->   frozen = {
->     to-list = gens.freeze ["a", "b"],
->     to-table = gens.freeze { a = 1, b = 1 },
->     to-keyed = gens.freeze [{ id = "a", n = 1 }, { id = "b", n = 1 }],
->     to-value = gens.freeze ["a"],
->   },
-> }
-> NCL
+$ bash values.sh old > moved/values.ncl && gens -C moved sync > /dev/null && cp -R moved first
 ```
 
 ```scrut
-$ cat > fresh/values.ncl <<'NCL'
-> let gens = import gens in
-> let tables = { a.n = 1, c.n = 2 } in
-> {
->   value = { to-list = ["a"], to-table = { a = 1 }, to-keyed | gens.Keyed "id" = tables },
->   list.to-value = false,
->   table.to-value = false,
->   keyed.to-value = false,
->   frozen = {
->     to-list = ["a", "c"],
->     to-table = { a = 1, c = 2 },
->     to-keyed | gens.Keyed "id" = tables,
->     to-value = false,
->   },
-> }
-> NCL
-```
-
-```scrut
-$ gens -C moved sync > /dev/null && cp fresh/values.ncl moved/values.ncl && gens -C fresh sync > /dev/null
-```
-
-```scrut
-$ gens -C moved sync | grep conflict
+$ bash values.sh new > moved/values.ncl && gens -C moved sync | grep -c -e conflict -e released
+0
 [1]
 ```
 
-The first project's files are the second's.
+The first project's files hold what the second's do; a list that was on one line stays on it.
 
 ```scrut
-$ diff moved/kinds.json fresh/kinds.json
+$ mkdir compared && cat > compared/gens.ncl <<'NCL'
+> {
+>   own.outputs."same.json" = {
+>     toml = (import "../moved/kinds.toml") == (import "../fresh/kinds.toml"),
+>     json = (import "../moved/kinds.json") == (import "../fresh/kinds.json"),
+>     yaml = (import "../moved/kinds.yaml") == (import "../fresh/kinds.yaml"),
+>   },
+> }
+> NCL
 ```
 
 ```scrut
-$ diff moved/kinds.yaml fresh/kinds.yaml
+$ gens -C compared sync
+same.json#json: created true, from no registry entry
+same.json#toml: created true, from no registry entry
+same.json#yaml: created true, from no registry entry
 ```
 
-The TOML file holds the same values, inline where the values before them were.
-
-```scrut
-$ cat moved/kinds.toml
-[frozen]
-to-keyed = [{ id = "a", n = 1 }, { id = "c", n = 2 }]
-to-list = ["a", "c"]
-to-value = false
-
-[frozen.to-table]
-a = 1
-c = 2
-
-[keyed]
-to-value = false
-
-[list]
-to-value = false
-
-[table]
-to-value = false
-
-[value]
-to-keyed = [{ id = "a", n = 1 }, { id = "c", n = 2 }]
-to-list = ["a"]
-to-table = { a = 1 }
-```
+A second sync has nothing to do, and each value turns back into what it was.
 
 ```scrut
 $ gens -C moved sync --check
+```
+
+```scrut
+$ cp first/values.ncl moved/values.ncl && gens -C moved sync | grep -c -e conflict -e released
+0
+[1]
+```
+
+```scrut
+$ perl -pi -e 's/fresh/first/' compared/gens.ncl && gens -C compared sync --check
+```
+
+## A list the project added to
+
+```scrut
+$ mkdir lint && cat > lint/gens.ncl <<'NCL'
+> { own.outputs."lint.toml" = { select = ["E", "F"] } }
+> NCL
+```
+
+```scrut
+$ gens -C lint sync > /dev/null && perl -pi -e 's/"F"/"F", "SIM"/' lint/lint.toml && cat lint/lint.toml
+select = ["E", "F", "SIM"]
+```
+
+The list becomes a list of tables, and the project's element stays in it.
+
+```scrut
+$ cat > lint/gens.ncl <<'NCL'
+> let gens = import gens in
+> { own.outputs."lint.toml" = { select | gens.Keyed "rule" = { E.level = "warn" } } }
+> NCL
+```
+
+```scrut
+$ gens -C lint sync
+lint.toml#select[="E"]: removed "E", from no registry entry
+lint.toml#select[="F"]: removed "F", from no registry entry
+lint.toml#select[rule="E"]: created { level = "warn", rule = "E" }, from no registry entry
+```
+
+```scrut
+$ cat lint/lint.toml
+select = ["SIM", { level = "warn", rule = "E" }]
+```
+
+A table has no place for it, so the list stays as it is.
+
+```scrut
+$ cat > lint/gens.ncl <<'NCL'
+> { own.outputs."lint.toml" = { select.E = "warn" } }
+> NCL
+```
+
+```scrut
+$ gens -C lint sync
+lint.toml#select.E: conflict, the file holds something of another kind there that gens did not write
+lint.toml#select[rule="E"]: removed { level = "warn", rule = "E" }, from no registry entry
+[1]
+```
+
+```scrut
+$ perl -pi -e 's/"SIM", //' lint/lint.toml && gens -C lint sync > /dev/null && cat lint/lint.toml
+select = { E = "warn" }
+```
+
+## An element the project deleted
+
+```scrut
+$ mkdir deleted && cat > deleted/gens.ncl <<'NCL'
+> { own.outputs."lint.toml" = { select = ["E", "F"] } }
+> NCL
+```
+
+```scrut
+$ gens -C deleted sync > /dev/null && perl -pi -e 's/, "F"//' deleted/lint.toml && cp -R deleted dropped
+```
+
+The list, now declared as one value, would write the element again. The conflict names it, and
+`--replace` does write it.
+
+```scrut
+$ cat > deleted/gens.ncl <<'NCL'
+> let gens = import gens in
+> { own.outputs."lint.toml" = { select = gens.freeze ["E", "F", "SIM"] } }
+> NCL
+```
+
+```scrut
+$ gens -C deleted sync
+lint.toml#select[="F"]: conflict, deleted since gens wrote it; gens would write "F", from no registry entry; --replace writes it again
+[1]
+```
+
+```scrut
+$ gens -C deleted sync --replace
+lint.toml#select: ["E"] → ["E", "F", "SIM"], from no registry entry
+```
+
+A list without the element brings nothing back.
+
+```scrut
+$ sed 's/"F", //' deleted/gens.ncl > dropped/gens.ncl && gens -C dropped sync
+lint.toml#select: ["E"] → ["E", "SIM"], from no registry entry
+lint.toml#select[="F"]: released to the project, from no registry entry
+```
+
+## A list the project edited
+
+gens wrote the list as one value, so it cannot tell which elements the project dropped. The
+conflict names the list as long as it lacks one that is declared.
+
+```scrut
+$ mkdir edited && cat > edited/gens.ncl <<'NCL'
+> let gens = import gens in
+> { own.outputs."lint.toml" = { select = gens.freeze ["E", "F"] } }
+> NCL
+```
+
+```scrut
+$ gens -C edited sync > /dev/null && perl -pi -e 's/"F"/"SIM"/' edited/lint.toml && cat > edited/gens.ncl <<'NCL'
+> { own.outputs."lint.toml" = { select = ["E", "F"] } }
+> NCL
+```
+
+```scrut
+$ gens -C edited sync
+lint.toml#select: conflict, edited to ["E", "SIM"] since gens wrote it; gens would write ["E", "F"], from no registry entry; --replace replaces it
+[1]
+```
+
+`--adopt` takes over the element both agree on and leaves the conflict.
+
+```scrut
+$ gens -C edited sync --adopt
+lint.toml#select: conflict, edited to ["E", "SIM"] since gens wrote it; gens would write ["E", "F"], from no registry entry; --replace replaces it
+[1]
+```
+
+`--replace` writes the missing element beside the project's own, which it leaves the project's.
+
+```scrut
+$ gens -C edited sync --replace
+lint.toml#select[="F"]: created "F", from no registry entry
+```
+
+```scrut
+$ cat edited/lint.toml
+select = ["E", "SIM", "F"]
+```
+
+```scrut
+$ perl -pi -e 's/"E", "F"/"F"/' edited/gens.ncl && gens -C edited sync && cat edited/lint.toml
+lint.toml#select[="E"]: removed "E", from no registry entry
+select = ["SIM", "F"]
+```
+
+`--keep` writes the project's list into `gens.ncl`, and gens keeps it element by element from then
+on.
+
+```scrut
+$ mkdir -p registry/lint kept && echo '{ name = "registry", packages = { lint = "lint" } }' > registry/gens.ncl
+```
+
+```scrut
+$ cat > registry/lint/main.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   lint = gens.defaults { select = ["E", "F"] } & {
+>     select | optional,
+>     outputs = { "lint.toml" = { select = gens.freeze lint.select } },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ cat > kept/gens.ncl <<'NCL'
+> let registry = import registry in
+> { registries.registry.path = "../registry" } & registry.lint
+> NCL
+```
+
+```scrut
+$ gens -C kept sync > /dev/null && perl -pi -e 's/"F"/"SIM"/' kept/lint.toml && perl -pi -e 's/gens\.freeze //' registry/lint/main.ncl
+```
+
+```scrut
+$ gens -C kept sync --keep
+lint.toml#select: kept in gens.ncl as lint.select
+lint.toml#select: released to the project, set in gens.ncl:5
+```
+
+```scrut
+$ gens -C kept sync --check && cat kept/lint.toml
+select = ["E", "SIM"]
+```
+
+## Who wrote a value, after it changed its kind
+
+What gens wrote as one value is still what gens wrote once it is declared in parts, and what it
+adopted is still adopted.
+
+```scrut
+$ mkdir wrote adopted && cat > wrote/gens.ncl <<'NCL'
+> let gens = import gens in
+> { own.outputs."lint.toml" = { select = gens.freeze ["E", "F"] } }
+> NCL
+```
+
+```scrut
+$ cp wrote/gens.ncl adopted/gens.ncl && echo 'select = ["E", "F"]' > adopted/lint.toml && gens -C wrote sync > /dev/null && gens -C adopted sync --adopt
+```
+
+```scrut
+$ perl -pi -e 's/gens\.freeze //' wrote/gens.ncl adopted/gens.ncl && gens -C wrote sync --adopt && gens -C adopted sync
+```
+
+```scrut
+$ gens -C wrote trace 'lint.toml#select' | head -1
+lint.toml#select: 2 values, as gens wrote them
+```
+
+```scrut
+$ gens -C adopted trace 'lint.toml#select' | head -1
+lint.toml#select: 2 values, as gens adopted them
+```
+
+Once no package writes the list, its elements go, and the file with them where gens created it.
+
+```scrut
+$ echo '{}' > wrote/gens.ncl && gens -C wrote sync && ls wrote
+lint.toml#select[="E"]: removed "E", from no registry entry
+lint.toml#select[="F"]: removed "F", from no registry entry
+gens.ncl
 ```

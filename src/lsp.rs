@@ -444,7 +444,7 @@ impl Server<'_> {
         let found = units
             .iter()
             .rev()
-            .find(|(unit, _)| written.lineage(unit).is_some());
+            .find(|(unit, _)| written.origins.contains_key(unit));
         let (unit, units, span) = match (found, units.last()) {
             (Some((unit, key)), _) => (unit.clone(), vec![unit.clone()], span(key)),
             (None, Some((container, key))) => {

@@ -16,7 +16,7 @@ const HEADER: &str =
 
 /// What was last written in one file: meros's record, the origin of each unit, the registry
 /// each package came from, who set each unit's value where the registry did not, the containers
-/// the units lay in, which meros needs again to retire them, and the units gens adopted as the
+/// the units lay in, which tell what the project added in them, and the units gens adopted as the
 /// file held them, recorded but not yet written; or the file's whole text. A file gens created
 /// goes once nothing gens wrote is left in it.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -68,12 +68,12 @@ impl Written {
         })
     }
 
-    /// Where a written unit, or the list it is an element of, came from.
+    /// Where a written unit, or the value it was written in, came from.
     pub(crate) fn lineage(&self, unit: &UnitPath) -> Option<Lineage> {
-        let (unit, origin) = self.origins.get_key_value(unit).or_else(|| {
-            self.origins
-                .get_key_value(&UnitPath::from(unit.keys().clone()))
-        })?;
+        let (unit, origin) = self
+            .origins
+            .get_key_value(unit)
+            .or_else(|| self.origins.iter().find(|(whole, _)| whole.covers(unit)))?;
         Some(Lineage {
             origin: origin.clone(),
             registry: self.registries.get(origin.package()).cloned(),
@@ -100,7 +100,7 @@ impl State {
         self.0.insert(file, written);
     }
 
-    /// Where a written unit, or the list it is an element of, came from.
+    /// Where a written unit, or the value it was written in, came from.
     pub(crate) fn lineage(&self, file: &ProjectFile, unit: &UnitPath) -> Option<Lineage> {
         self.0.get(file)?.lineage(unit)
     }

@@ -8,11 +8,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use meros::{Cause, Current, Entry, Force, Format, Outcome, Policy, Schema, Value, ValueCause};
+use meros::{Cause, Current, Entry, Force, Format, Outcome, Policy, Value, ValueCause};
 
 use crate::Result;
 use crate::declaration::{Declaration, Definition, Places, Proposal};
-use crate::nickel::Nickel;
 use crate::state::{self, State};
 use crate::sync::{self, Changed, Existing};
 use crate::target;
@@ -195,80 +194,33 @@ impl Texts {
     }
 }
 
-/// What a file holds, read once: list elements by meros's units, any other value by Nickel.
+/// What a file holds, none when it is absent.
 pub(crate) struct Held {
-    nickel: Nickel,
-    path: PathBuf,
-    units: Option<BTreeMap<UnitPath, Value>>,
+    format: Format,
+    bytes: Option<Vec<u8>>,
 }
 
 impl Held {
-    /// Reads a file of `format`, units addressed by `schema`, from `bytes`: none when absent,
-    /// `text` when an editor holds it.
-    pub(crate) fn read(
-        path: &Path,
-        format: Format,
-        schema: &Schema,
-        bytes: Option<&[u8]>,
-        text: Option<&str>,
-    ) -> Result<Self> {
-        let mut nickel = Nickel::new([]);
-        if let Some(text) = text {
-            nickel.source(path, text.to_owned());
-        }
-        let units = match bytes {
-            Some(bytes) => Some(
-                meros::units(format, bytes, schema)?
-                    .into_iter()
-                    .filter_map(|unit| match unit.current {
-                        Current::Present(value) => {
-                            Some(UnitPath::try_from(&unit.key).map(|unit| (unit, value)))
-                        }
-                        _ => None,
-                    })
-                    .collect::<std::result::Result<_, _>>()?,
-            ),
-            None => None,
-        };
-        Ok(Self {
-            nickel,
-            path: path.to_owned(),
-            units,
-        })
+    pub(crate) fn new(format: Format, bytes: Option<Vec<u8>>) -> Self {
+        Self { format, bytes }
     }
 
-    /// The value the file holds at a unit.
-    pub(crate) fn at(&mut self, unit: &UnitPath) -> Option<Value> {
-        let units = self.units.as_ref()?;
-        if let Some(value) = units.get(unit) {
-            return Some(value.clone());
-        }
-        let UnitPath::Declared(UnitSite::Value(keys)) = unit else {
-            return None;
+    /// The value the file holds at a unit, whether or not a package declares it there.
+    pub(crate) fn at(&self, unit: &UnitPath) -> Result<Option<Value>> {
+        let Some(bytes) = &self.bytes else {
+            return Ok(None);
         };
-        let value = self.nickel.data_at(&self.path, keys.as_slice()).ok()??;
-        Some(from_json(value))
-    }
-}
-
-fn from_json(value: serde_json::Value) -> Value {
-    match value {
-        serde_json::Value::Null => Value::Null,
-        serde_json::Value::Bool(boolean) => Value::Boolean(boolean),
-        serde_json::Value::Number(number) => match number.as_i64() {
-            Some(integer) => Value::Integer(integer),
-            None => Value::Float(number.as_f64().unwrap_or(f64::NAN)),
-        },
-        serde_json::Value::String(text) => Value::String(text),
-        serde_json::Value::Array(elements) => {
-            Value::List(elements.into_iter().map(from_json).collect())
+        let schema = [(unit.keys().to_meros()?, unit.identity())]
+            .into_iter()
+            .collect();
+        for held in meros::units(self.format, bytes, &schema)? {
+            if let Current::Present(value) = held.current
+                && UnitPath::try_from(&held.key)? == *unit
+            {
+                return Ok(Some(value));
+            }
         }
-        serde_json::Value::Object(members) => Value::Map(
-            members
-                .into_iter()
-                .map(|(key, member)| (key, from_json(member)))
-                .collect(),
-        ),
+        Ok(None)
     }
 }
 
@@ -637,7 +589,7 @@ pub(crate) fn trace(
         Some(held) => Ok(Some(held.as_bytes().to_vec())),
         None => sync::held(root, file),
     };
-    let state = target::apart(root, declaration, state::load(root)?, read)?;
+    let state = state::load(root)?;
     let mut reader = Reader {
         declaration,
         state: &state,
@@ -663,13 +615,7 @@ pub(crate) fn trace(
             return Err(Untraced::NothingWritten(file.clone()).into());
         };
         let bytes = read(file)?;
-        let mut current = Held::read(
-            &target.file,
-            target.format,
-            &target.schema,
-            bytes.as_deref(),
-            held,
-        )?;
+        let current = Held::new(target.format, bytes.clone());
         let plan = meros::plan(&meros::read_bytes(vec![(target, bytes)])?, &Force::Off)?;
         let refused = match basis {
             Basis::Evaluated(declaration) => sync::refused(root, declaration, &state)?
@@ -693,7 +639,7 @@ pub(crate) fn trace(
                 file,
                 &unit,
                 outcome,
-                current.at(&unit).as_ref(),
+                current.at(&unit)?.as_ref(),
                 refused.get(&unit).map(String::as_str),
             );
             if part.standing == Standing::Added

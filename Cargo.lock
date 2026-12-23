@@ -2653,8 +2653,8 @@ checksum = "5449c8c750f1a07ea702bbd212bd999fceece9b3d1508b17023b3e174583124b"
 
 [[package]]
 name = "meros"
-version = "0.6.0"
-source = "git+https://github.com/srnnkls/meros?tag=v0.6.0#9f558c8cfe29025a5e132090b4f684f977c46098"
+version = "0.7.0"
+source = "git+https://github.com/srnnkls/meros?tag=v0.7.0#ed80fd082154e4e0a60a07e0da233926a895857a"
 dependencies = [
  "indexmap",
  "jsonc-parser",
