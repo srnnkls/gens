@@ -244,12 +244,29 @@ pub(crate) fn same(state: &State, other: &State) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     fn text(fields: &str) -> std::result::Result<WrittenText, serde_json::Error> {
         serde_json::from_str(&format!(
             r#"{{"hash":"5f",{fields}"origin":"rust/rust.ci","source":"registry"}}"#
         ))
+    }
+
+    #[test]
+    fn a_state_an_older_gens_wrote_is_written_back_unchanged() -> Result<()> {
+        let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stored");
+        for written in ["0.4.2", "merged"] {
+            let project = tempfile::tempdir()?;
+            save(project.path(), &load(&stored.join(written))?)?;
+            assert_eq!(
+                fs::read_to_string(project.path().join(STATE))?,
+                fs::read_to_string(stored.join(written).join(STATE))?,
+                "{written}"
+            );
+        }
+        Ok(())
     }
 
     #[test]
