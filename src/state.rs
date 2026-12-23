@@ -100,6 +100,14 @@ impl State {
         self.0.insert(file, written);
     }
 
+    /// Holds of a file what `before` did.
+    pub(crate) fn revert(&mut self, file: &ProjectFile, before: &Self) {
+        self.0.remove(file);
+        if let Some(written) = before.get(file) {
+            self.insert(file.clone(), written.clone());
+        }
+    }
+
     /// Where a written unit, or the value it was written in, came from.
     pub(crate) fn lineage(&self, file: &ProjectFile, unit: &UnitPath) -> Option<Lineage> {
         self.0.get(file)?.lineage(unit)
