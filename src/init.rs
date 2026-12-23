@@ -24,9 +24,9 @@ use crate::Result;
 use crate::ask::Prompts;
 use crate::data;
 use crate::nickel::{self, Nickel};
+use crate::outputs::Change;
 use crate::registry;
 use crate::sources;
-use crate::sync::Change;
 
 /// A value a registry exports, merged into the project as `loqui.rust`; a bare `rust` names one
 /// of the registry `gens init` declares.

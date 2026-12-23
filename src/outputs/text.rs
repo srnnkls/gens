@@ -3,24 +3,14 @@
 //! gens's, and removes it once no output writes it. Any other file is left alone and reported.
 //! A seeded file is gens's on the same terms until its first edit, which leaves it to the project.
 
-use std::collections::BTreeSet;
-
 use gens_outputs::{
-    Address, ClaimedText, Declaration, Kept, ProjectFile, State, TextHash, WrittenText,
+    Address, ClaimedFile, ClaimedText, Kept, ProjectFile, TextHash, Written, WrittenText,
 };
 use meros::Policy;
 
+use super::held::HeldFile;
 use super::merge::{self, Merged};
-use crate::sync::Settle;
-
-/// What the project holds of a file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HeldFile {
-    /// Its bytes.
-    pub(crate) bytes: Vec<u8>,
-    /// Whether it carries an execute bit.
-    pub(crate) executable: bool,
-}
+use super::sync::Settle;
 
 /// A file an output writes whole, or one wrote whole last.
 #[derive(Debug, Clone, Copy)]
@@ -206,32 +196,27 @@ impl TextDecision {
 }
 
 impl<'a> WholeFile<'a> {
-    /// Every file declared whole or last written whole, in the order of their paths.
-    pub(crate) fn all(
-        declaration: &'a Declaration,
-        state: &'a State,
-    ) -> impl Iterator<Item = Self> {
-        let recorded = state.iter().map(|(file, _)| file);
-        let files: BTreeSet<&ProjectFile> = declaration.files().chain(recorded).collect();
-        files
-            .into_iter()
-            .filter_map(|file| Self::of(file, declaration, state))
-    }
-
-    /// The file, if it is declared whole or was last written whole.
+    /// The file, if it is `declared` whole or was last `written` whole.
     pub(crate) fn of(
         file: &'a ProjectFile,
-        declaration: &'a Declaration,
-        state: &'a State,
+        declared: Option<&'a ClaimedFile>,
+        written: Option<&'a Written>,
     ) -> Option<Self> {
-        let recorded = state.whole(file).map(|written| &written.kept);
-        let writer = match (declaration.whole(file), recorded) {
-            (Some(claimed), recorded) => Writer::Now { claimed, recorded },
+        let recorded = match written {
+            Some(Written::Whole(text)) => Some(&text.kept),
+            Some(Written::Values(_)) | None => None,
+        };
+        let writer = match (declared, recorded) {
+            (Some(ClaimedFile::Whole(claimed)), recorded) => Writer::Now { claimed, recorded },
+            (Some(ClaimedFile::Values(_)), Some(recorded)) => Writer::Before {
+                recorded,
+                values: true,
+            },
             (None, Some(recorded)) => Writer::Before {
                 recorded,
-                values: declaration.values(file).is_some(),
+                values: false,
             },
-            (None, None) => return None,
+            (Some(ClaimedFile::Values(_)) | None, None) => return None,
         };
         Some(Self { file, writer })
     }
@@ -407,11 +392,11 @@ fn declared(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::error::Error;
 
-    use gens_outputs::{Origin, Output, OutputFile, Places, Reach, Source, Text, Written};
+    use gens_outputs::{Declaration, Source, State};
 
+    use super::super::fixture::{declaration, file, origin, text};
     use super::*;
 
     type TestResult = Result<(), Box<dyn Error>>;
@@ -436,34 +421,23 @@ mod tests {
         settle: &Settle,
         read: impl FnOnce(TextStep<'_>) -> T,
     ) -> Result<T, Box<dyn Error>> {
-        let file = ProjectFile::parse("run.sh")?;
-        let origin = Origin::new("shell".into(), "shell.run".to_owned());
-        let output = |(body, policy): (&str, Policy)| Output {
-            origin: origin.clone(),
-            reach: Reach::Direct,
-            files: BTreeMap::from([(
-                file.clone(),
-                OutputFile::Whole(Text {
-                    body: body.to_owned(),
-                    policy,
-                    defined: None,
-                    executable: false,
-                }),
-            )]),
+        let file = file("run.sh");
+        let declaration = match declared {
+            Some((body, policy)) => declaration([("run.sh", text(body, policy))]),
+            None => Declaration::default(),
         };
-        let outputs = declared.map(|declared| output(declared).claims(None));
-        let declaration = Declaration::combine(outputs, Places::default())?;
         let mut state = State::default();
         if let Some(kept) = recorded {
             let written = WrittenText {
                 kept,
-                origin: origin.clone(),
+                origin: origin(),
                 registry: None,
                 source: Source::Registry,
             };
             state.insert(file.clone(), Written::Whole(written));
         }
-        let whole = WholeFile::of(&file, &declaration, &state).ok_or("no whole file")?;
+        let whole = WholeFile::of(&file, declaration.file(&file), state.get(&file));
+        let whole = whole.ok_or("no whole file")?;
         let held = held.map(|held| HeldFile {
             bytes: held.as_bytes().to_vec(),
             executable: false,

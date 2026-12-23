@@ -326,9 +326,10 @@ shows at the value refused, and a setting nothing reads at its path. The parse a
 `gens.ncl` and of open files are nls's to report; gens's diagnostics carry the source `gens`, nls's
 the source `nickel`.
 
-Hover in a written file reads `.gens/state.ncl` as the last sync left it. Everything else
-evaluates the project as `gens sync --check` does, from the store alone: every git registry needs
-a pin and a fetched checkout, and the server never writes `gens.lock` or fetches.
+Hover in a written file reads the file as the editor holds it, unsaved text too, and
+`.gens/state.ncl` as the last sync left it. Everything else evaluates the project as
+`gens sync --check` does, from the store alone: every git registry needs a pin and a fetched
+checkout, and the server never writes `gens.lock` or fetches.
 
 The server runs beside each format's own, in the files below a directory holding
 `.gens/state.ncl`. In Emacs, as an lsp-mode add-on, which joins the buffers lsp-mode runs in:

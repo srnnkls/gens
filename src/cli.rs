@@ -14,7 +14,7 @@ use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Parser, S
 use gens_outputs::Address;
 
 use crate::init::Entry;
-use crate::sync::Settle;
+use crate::outputs::Settle;
 
 /// Keeps a project's files aligned with the packages its `gens.ncl` declares.
 #[derive(Debug, Parser)]

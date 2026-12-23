@@ -33,7 +33,6 @@ mod resolve;
 mod sources;
 mod state;
 mod sync;
-mod target;
 mod trace;
 mod unread;
 
@@ -50,7 +49,8 @@ use gens_registries::{Dir, Pins, RegistryName};
 use crate::ask::Prompts;
 use crate::cli::{Cli, Command, InitArgs, SyncArgs};
 use crate::init::Declared;
-use crate::sync::{Action, Settle, Verdict};
+use crate::outputs::{Basis, Settle, Terminal};
+use crate::sync::{Action, Verdict};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -65,13 +65,13 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
             let drafts = registry::Drafts::new();
             let evaluated = registry::declaration(&root, &registries, Pins::Offline, &drafts);
             let basis = match &evaluated {
-                Ok(declaration) => trace::Basis::Evaluated(declaration),
-                Err(error) => trace::Basis::Recorded(error.to_string()),
+                Ok(declaration) => Basis::Evaluated(declaration),
+                Err(error) => Basis::Recorded(error.to_string()),
             };
-            let trace = trace::trace(&root, &basis, address, None, &drafts)?;
+            let trace = trace::trace(&root, &basis, &address, None, &drafts)?;
             print!(
                 "{}",
-                trace::Terminal {
+                Terminal {
                     trace: &trace,
                     color: colored(),
                 }

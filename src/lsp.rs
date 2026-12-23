@@ -34,9 +34,10 @@ use serde::de::DeserializeOwned;
 use crate::Result;
 use crate::locate::{self, Step};
 use crate::nickel::{Nickel, Raised, Reported};
+use crate::outputs::{self, Basis};
 use crate::registry;
 use crate::state;
-use crate::trace::{self, Basis};
+use crate::trace;
 
 /// Serves the language server over stdin and stdout until the client shuts it down.
 pub(crate) fn serve() -> Result<()> {
@@ -255,7 +256,7 @@ impl Server<'_> {
         let Some(located) = self.locate(&params.text_document_position_params)? else {
             return self.written(&params.text_document_position_params);
         };
-        let Some(traced) = self.traced(&located.root, located.address, Some(&located.text)) else {
+        let Some(traced) = self.traced(&located.root, &located.address, Some(&located.text)) else {
             return Ok(None);
         };
         let lines = Lines::new(&located.text);
@@ -270,7 +271,7 @@ impl Server<'_> {
 
     /// The trace of an address as markdown, against the project as the editor holds it; `held`
     /// stands in for the file's text.
-    fn traced(&mut self, root: &Path, address: Address, held: Option<&str>) -> Option<String> {
+    fn traced(&mut self, root: &Path, address: &Address, held: Option<&str>) -> Option<String> {
         let drafts = self.drafts();
         let unsaved = drafts
             .iter()
@@ -280,7 +281,9 @@ impl Server<'_> {
             Err(error) => Basis::Recorded(error),
         };
         let traced = trace::trace(root, &basis, address, held, &drafts).ok()?;
-        let mut markdown = trace::markdown(&traced);
+        let mut markdown = outputs::markdown(&traced, |file| {
+            Url::from_file_path(file).ok().map(String::from)
+        });
         if unsaved && matches!(basis, Basis::Evaluated(_)) {
             markdown.push_str("\n_From the Nickel files as the editor holds them, unsaved._\n");
         }
@@ -317,7 +320,7 @@ impl Server<'_> {
             };
             for address in declaration.defined_at(&path, offset, &(line_start..line_end)) {
                 let heading = format!("`{address}`");
-                if let Some(markdown) = self.traced(&root, address, None) {
+                if let Some(markdown) = self.traced(&root, &address, None) {
                     traced.push(format!("{heading}\n\n{markdown}"));
                 }
             }
@@ -632,7 +635,7 @@ impl Errors<'_> {
         let Ok(state) = state::load(root) else {
             return placed;
         };
-        let Ok(refused) = crate::sync::refused(root, declaration, &state) else {
+        let Ok(refused) = crate::sync::refusals(root, declaration, &state) else {
             return placed;
         };
         for (file, unit, reason) in refused {

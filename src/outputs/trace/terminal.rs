@@ -8,8 +8,11 @@ use gens_outputs::Extent;
 use super::{Part, Place, Setter, Tone, Trace, plain};
 
 /// A trace as the terminal shows it: colored where `color` holds.
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Terminal<'t> {
+    /// The trace.
     pub(crate) trace: &'t Trace,
+    /// Whether it is colored.
     pub(crate) color: bool,
 }
 
@@ -36,7 +39,7 @@ impl Terminal<'_> {
 impl fmt::Display for Terminal<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.trace.parts.as_slice() {
-            [part] if part.extent == self.trace.address.extent => self.single(f, part),
+            [part] if part.extent() == self.trace.address.extent => self.single(f, part),
             _ => self.several(f),
         }
     }
@@ -49,9 +52,9 @@ impl Terminal<'_> {
         let link = |place: &Place| self.dim(&plain(place));
         let code = |text: &str| text.to_owned();
         let address = &trace.address;
-        match &part.held {
+        match part.held() {
             Some(held) => writeln!(f, "{address} = {held}")?,
-            None if part.extent == Extent::Whole => writeln!(f, "{address}, written whole")?,
+            None if part.extent() == Extent::Whole => writeln!(f, "{address}, written whole")?,
             None => writeln!(f, "{address}, not in the file")?,
         }
         let (tone, said) = part.standing_said();
