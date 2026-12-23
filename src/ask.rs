@@ -3,14 +3,15 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use gens_project::{FieldPath, Term};
 use inquire::{Confirm, Select, Text};
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::term::record::Field;
 use nickel_lang_core::typ::{EnumRowsIteratorItem, Type, TypeF};
 
 use crate::Result;
-use crate::init::Term;
 use crate::nickel::{self, Nickel};
+use crate::project;
 
 /// What is asked about one value.
 #[derive(Debug, Clone)]
@@ -102,32 +103,32 @@ impl Interview<'_> {
     /// The answer for a field, offering `suggested`; nothing for an optional one skipped.
     pub(crate) fn ask(
         &mut self,
-        path: &str,
+        path: &FieldPath,
         field: &Field,
         suggested: Option<NickelValue>,
     ) -> Result<Option<Term>> {
         let form = Form::of(self.nickel, field);
         let question = Question {
-            path: path.to_owned(),
+            path: path.dotted(),
             doc: nickel::doc(field).map(str::to_owned),
             takes: matches!(form, Form::Term).then(|| contracts(field)),
             optional: nickel::is_optional(field),
         };
         match form {
-            Form::Choice(variants) => self.choice(&question, field, &variants, suggested),
+            Form::Choice(variants) => self.choice(path, &question, field, &variants, suggested),
             Form::Switch => {
                 let suggested = self.evaluated(suggested).and_then(|value| value.as_bool());
                 let answer = self
                     .prompts
                     .confirm(&question, suggested.unwrap_or_default())?;
-                Ok(answer.map(|answer| Term::Data(answer.into())))
+                Ok(answer.map(Term::Boolean))
             }
             Form::Text => {
                 let suggested = self.evaluated(suggested);
                 let suggested = suggested.as_ref().and_then(NickelValue::as_string);
                 let suggested = suggested.map_or_else(String::new, ToString::to_string);
                 self.typed(&question, suggested, |interview, typed| {
-                    let text = Term::Data(typed.into());
+                    let text = Term::Text(typed.to_owned());
                     interview.fits(field, &text).map(|()| text)
                 })
             }
@@ -142,6 +143,7 @@ impl Interview<'_> {
 
     fn choice(
         &mut self,
+        path: &FieldPath,
         question: &Question,
         field: &Field,
         variants: &[Variant],
@@ -165,6 +167,7 @@ impl Interview<'_> {
                 let same = suggested.is_some_and(|other| other.tag.label() == variant.tag);
                 let data = suggested.and_then(|variant| variant.arg.clone());
                 Some(Box::new(self.data(
+                    path,
                     question,
                     field,
                     &variant.tag,
@@ -186,6 +189,7 @@ impl Interview<'_> {
     /// The data of a variant: an answer per field its contract leaves unset, or one for the whole.
     fn data(
         &mut self,
+        path: &FieldPath,
         question: &Question,
         field: &Field,
         tag: &str,
@@ -222,15 +226,16 @@ impl Interview<'_> {
         let mut data = BTreeMap::new();
         for (name, value) in suggested.iter().filter(|_| same) {
             if let Some(value) = self.evaluated(Some(value.clone())) {
-                data.insert((*name).to_owned(), Term::evaluated(&value)?);
+                data.insert((*name).to_owned(), project::evaluated(&value)?);
             }
         }
         for (name, inner) in nickel::fields(&record) {
             if inner.value.is_some() || nickel::is_optional(inner) {
                 continue;
             }
-            let path = format!("{}.{name}", question.path);
-            if let Some(answer) = self.ask(&path, inner, suggested.get(name).cloned())? {
+            if let Some(answer) =
+                self.ask(&path.child(name), inner, suggested.get(name).cloned())?
+            {
                 data.insert(name.to_owned(), answer);
             }
         }
@@ -275,7 +280,7 @@ impl Interview<'_> {
         let Err(refused) = fits(self, &term) else {
             return Ok(term);
         };
-        let text = Term::Data(typed.into());
+        let text = Term::Text(typed.to_owned());
         fits(self, &text).map(|()| text).map_err(|_| refused)
     }
 
@@ -294,7 +299,7 @@ impl Interview<'_> {
     fn applied(&mut self, field: &Field, term: &Term) -> Result<NickelValue> {
         let value = self
             .nickel
-            .load_text(Path::new("gens init"), term.nickel()?)?;
+            .load_text(Path::new("gens init"), term.lines())?;
         let field = Field {
             value: Some(value),
             ..field.clone()
@@ -310,7 +315,7 @@ impl Interview<'_> {
     /// A value as Nickel on one line; empty where it does not evaluate.
     fn shown(&mut self, value: Option<NickelValue>) -> String {
         self.evaluated(value)
-            .and_then(|value| Term::evaluated(&value).ok())
+            .and_then(|value| project::evaluated(&value).ok())
             .map_or_else(String::new, |term| term.to_string())
     }
 }
@@ -486,7 +491,11 @@ mod tests {
             nickel: &mut nickel,
             prompts: &mut script,
         };
-        let answer = interview.ask("p.v", field, field.value_with_pending_contracts())?;
+        let answer = interview.ask(
+            &FieldPath::top("p").child("v"),
+            field,
+            field.value_with_pending_contracts(),
+        )?;
         assert!(script.answers.is_empty(), "too few questions");
         Ok((answer.map(|term| term.to_string()), script.asked))
     }

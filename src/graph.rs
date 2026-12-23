@@ -122,7 +122,7 @@ pub(crate) fn update(
 
 /// The name a registry's manifest gives it. A git registry is fetched at the commit pinned under
 /// its repository's name, else at the one its revision names now, without pinning it.
-pub(crate) fn name(root: &Path, registry: &Registry) -> Result<String> {
+pub(crate) fn name(root: &Path, registry: &Registry) -> Result<RegistryName> {
     let dir = match registry {
         Registry::Git(source) => {
             let key = RegistryKey::from(source.url.repository());
@@ -143,13 +143,12 @@ pub(crate) fn name(root: &Path, registry: &Registry) -> Result<String> {
     } else {
         None
     };
-    let name = name.ok_or_else(|| {
+    Ok(name.ok_or_else(|| {
         format!(
             "{}: the registry names itself in {MANIFEST}, as `name = \"loqui\"`",
             dir.display()
         )
-    })?;
-    Ok(name.to_string())
+    })?)
 }
 
 /// The directory each name finds from a package's files, by the package's directory.

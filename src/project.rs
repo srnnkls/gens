@@ -1,0 +1,214 @@
+//! Reads a project's `gens.ncl` with Nickel, before anything it imports: what it declares and
+//! merges at its top level, and where it sets a value.
+
+use std::collections::BTreeSet;
+use std::ops::Range;
+use std::path::Path;
+
+use gens_project::{Entry, FieldPath, Term, TopLevel};
+use gens_registries::RegistryName;
+use nickel_lang_core::ast::primop::PrimOp;
+use nickel_lang_core::ast::record::FieldPathElem;
+use nickel_lang_core::ast::{Ast, Import, Node};
+use nickel_lang_core::eval::value::NickelValue;
+use nickel_lang_core::position::TermPos;
+
+use crate::Result;
+use crate::nickel::{self, Nickel};
+use crate::sources;
+
+/// What the text of the `gens.ncl` at `path` declares, binds and merges.
+pub(crate) fn top_level(path: &Path, text: &str) -> Result<TopLevel> {
+    Nickel::new([]).parse_text(path, text.to_owned(), |ast| {
+        let mut imported = BTreeSet::new();
+        imports(ast, &mut imported);
+        Ok(TopLevel {
+            declared: sources::project(ast)?,
+            imported,
+            merged: merged(ast),
+        })
+    })
+}
+
+fn imports(ast: &Ast<'_>, into: &mut BTreeSet<RegistryName>) {
+    if let Node::Let { bindings, body, .. } = &ast.node {
+        for binding in *bindings {
+            if let Node::Import(Import::Package { id }) = &binding.value.node
+                && binding
+                    .pattern
+                    .try_as_any()
+                    .is_some_and(|name| name.ident() == *id)
+            {
+                into.insert(id.label().into());
+            }
+        }
+        imports(body, into);
+    }
+}
+
+/// The packages a file's top level merges by name, through `let` bodies and both sides of `&`.
+pub(crate) fn merged(ast: &Ast<'_>) -> BTreeSet<Entry> {
+    let mut merged = BTreeSet::new();
+    operands(ast, &mut merged);
+    merged
+}
+
+fn operands(ast: &Ast<'_>, into: &mut BTreeSet<Entry>) {
+    match &ast.node {
+        Node::Let { body, .. } => operands(body, into),
+        Node::PrimOpApp {
+            op: PrimOp::Merge(_),
+            args,
+        } => args.iter().for_each(|arg| operands(arg, into)),
+        _ => into.extend(nickel::accessed(ast).and_then(Entry::at)),
+    }
+}
+
+/// Where the text of the `gens.ncl` at `path` sets the values `gens init` is told to fill again.
+pub(crate) fn refilled(path: &Path, text: &str, paths: &[String]) -> Result<Vec<Range<usize>>> {
+    let mut nickel = Nickel::new([]);
+    let mut spans = Vec::new();
+    for refreshed in paths {
+        let field: FieldPath = refreshed.parse()?;
+        let names: Vec<&str> = field.names().collect();
+        let found = nickel.parse_text(path, text.to_owned(), |ast| {
+            let mut found = Vec::new();
+            setting(ast, &names, &mut found);
+            Ok(found)
+        })?;
+        if found.is_empty() {
+            return Err(format!("--refresh {refreshed}: gens.ncl sets no {refreshed}").into());
+        }
+        spans.extend(found);
+    }
+    Ok(spans)
+}
+
+/// The spans of the field definitions setting a path, through `let` bodies, `&` and records.
+fn setting(ast: &Ast<'_>, path: &[&str], into: &mut Vec<Range<usize>>) {
+    match &ast.node {
+        Node::Let { body, .. } => setting(body, path, into),
+        Node::PrimOpApp {
+            op: PrimOp::Merge(_),
+            args,
+        } => args.iter().for_each(|arg| setting(arg, path, into)),
+        Node::Record(record) => {
+            for def in record.field_defs {
+                let names: Option<Vec<&str>> = def
+                    .path
+                    .iter()
+                    .map(|element| match element {
+                        FieldPathElem::Ident(ident) => Some(ident.label()),
+                        FieldPathElem::Expr(expr) => match &expr.node {
+                            Node::String(name) => Some(*name),
+                            _ => None,
+                        },
+                    })
+                    .collect();
+                let Some(inner) = names.and_then(|names| path.strip_prefix(&names[..])) else {
+                    continue;
+                };
+                if inner.is_empty() {
+                    if let TermPos::Original(span) | TermPos::Inherited(span) = def.pos {
+                        into.push(span.start.to_usize()..span.end.to_usize());
+                    }
+                } else if let Some(value) = &def.value {
+                    setting(value, inner, into);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The path an expression reads, as `rust.lints`; none for any other expression.
+pub(crate) fn field_path(expression: &str) -> Option<FieldPath> {
+    Nickel::new([])
+        .parse_text(Path::new("lineage"), expression.to_owned(), |ast| {
+            Ok(nickel::accessed(ast))
+        })
+        .ok()?
+}
+
+/// The expression `--set` gives the value at a path, once Nickel can read it.
+pub(crate) fn expression(path: &str, source: String) -> Result<Term> {
+    Nickel::new([])
+        .parse_text(Path::new("--set"), source.clone(), |_| Ok(()))
+        .map_err(|error| format!("--set {path}: {error}"))?;
+    Ok(Term::Source(source))
+}
+
+/// A completely evaluated value.
+pub(crate) fn evaluated(value: &NickelValue) -> Result<Term> {
+    if let Some(variant) = value.as_enum_variant() {
+        let data = variant.arg.as_ref().map(evaluated).transpose()?;
+        return Ok(Term::Variant(
+            variant.tag.label().to_owned(),
+            data.map(Box::new),
+        ));
+    }
+    if value.as_record().is_some() {
+        return nickel::fields(value)
+            .filter_map(|(name, field)| Some((name, field.value.as_ref()?)))
+            .map(|(name, value)| Ok((name.to_owned(), evaluated(value)?)))
+            .collect::<Result<_>>()
+            .map(Term::Record);
+    }
+    if let Some(array) = value.as_array() {
+        return array
+            .into_opt()
+            .into_iter()
+            .flat_map(|array| array.array.iter())
+            .map(evaluated)
+            .collect::<Result<_>>()
+            .map(Term::Array);
+    }
+    Ok(serde_json::to_value(value)?.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use nickel_lang_core::identifier::Ident;
+    use nickel_lang_core::parser::lexer::KEYWORDS;
+    use nickel_lang_core::pretty::{enum_tag_quoted, ident_quoted};
+
+    use super::*;
+
+    #[test]
+    fn names_are_quoted_as_nickel_quotes_them() {
+        let names = [
+            "a", "_a", "__a-b_1", "a'", "", "_", "-a", "1a", "a b", "a.b", "é", "a\"b", "a\\b",
+            "%{a}", "%", "a\nb", "a\rb", "a\tb",
+        ];
+        for name in KEYWORDS.iter().copied().chain(names) {
+            let ident = Ident::new(name);
+            assert_eq!(gens_project::field_name(name), ident_quoted(ident));
+            assert_eq!(gens_project::tag_name(name), enum_tag_quoted(ident));
+        }
+    }
+
+    #[test]
+    fn a_term_reads_back_as_the_value_it_was_written_from() -> Result<()> {
+        let source = r#"{
+            text = "a \"b\" %{"%"}{c} \\ \n\t",
+            "own name" = [1, -2.5, 1e30, 18446744073709551615, true, null, []],
+            tags = ['Mit { holder = "Ada" }, 'Port 80, 'None, 'default, '"two words" ('In {})],
+        }"#;
+        let mut nickel = Nickel::new([]);
+        let mut read = |text: String| -> Result<Term> {
+            let value = nickel.load_text(Path::new("term"), text)?;
+            evaluated(&nickel.deep(value)?)
+        };
+        let term = read(source.to_owned())?;
+        assert_eq!(read(term.to_string())?, term);
+        let path = FieldPath::top("package").child("a value");
+        let mut settings = gens_project::Settings::default();
+        assert_eq!(settings.set(path, term.clone()), Ok(()));
+        let around = |value| Term::Record([("a value".to_owned(), value)].into());
+        assert_eq!(
+            read(settings.to_string())?,
+            Term::Record([("package".to_owned(), around(term))].into())
+        );
+        Ok(())
+    }
+}

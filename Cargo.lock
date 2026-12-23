@@ -912,6 +912,7 @@ dependencies = [
  "gens-files",
  "gens-git",
  "gens-outputs",
+ "gens-project",
  "gens-registries",
  "glob",
  "ignore",
@@ -960,6 +961,16 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror",
  "toml_edit",
+]
+
+[[package]]
+name = "gens-project"
+version = "0.4.4"
+dependencies = [
+ "gens-outputs",
+ "gens-registries",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

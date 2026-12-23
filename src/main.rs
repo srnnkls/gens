@@ -22,11 +22,11 @@ mod defaults;
 mod files;
 mod graph;
 mod host;
-mod init;
 mod locate;
 mod lock;
 mod lsp;
 mod nickel;
+mod project;
 mod registry;
 mod resolve;
 mod sources;
@@ -39,20 +39,22 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::io::IsTerminal as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
-use gens_outputs::{Basis, Settle, Terminal};
+use gens_outputs::{Address, Basis, Change, Extent, Settle, Terminal, UnitPath, UnitSite};
+use gens_project::{Captured, Cleared, Draft, FieldPath, Held, ImportName, Kept, Named, Term};
 use gens_registries::{Dir, Pins, RegistryName};
 
 use crate::ask::Prompts;
 use crate::cli::{Cli, Command, InitArgs, SyncArgs};
+use crate::nickel::Nickel;
 use crate::sync::{Action, Verdict};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
+fn run(project: &Path, command: Command) -> Result<ExitCode> {
     match command {
         Command::Trace {
             address,
@@ -159,7 +161,7 @@ fn project(given: Option<PathBuf>, command: &Command) -> Result<PathBuf> {
 }
 
 /// The nearest directory holding `gens.ncl`, from `start` up to the repository's root.
-pub(crate) fn root_of(start: &std::path::Path) -> Option<PathBuf> {
+pub(crate) fn root_of(start: &Path) -> Option<PathBuf> {
     for dir in start.ancestors() {
         if dir.join(registry::DECLARATION).is_file() {
             return Some(dir.to_owned());
@@ -200,51 +202,98 @@ fn report(synced: &sync::Synced) -> ExitCode {
 /// Syncs; to keep the values gens did not write, writes those `gens.ncl` can keep into it as
 /// overrides and syncs again, recording them as gens's; the first sync, in conflict, wrote nothing.
 fn sync_keeping(
-    root: &std::path::Path,
-    declaration: &std::path::Path,
+    root: &Path,
+    declaration: &Path,
     registries: &BTreeMap<RegistryName, Dir>,
     settle: &Settle,
-) -> Result<(sync::Synced, Vec<init::Kept>)> {
+) -> Result<(sync::Synced, Vec<Kept>)> {
     let synced = sync::sync(root, registries, Action::Apply, settle)?;
     let Settle::Keep(_) = settle else {
         return Ok((synced, Vec::new()));
     };
-    let (kept, overrides) = init::keep(root, &synced.changes)?;
-    let Some(overrides) = overrides else {
+    let (kept, overrides) = gens_project::keep(keepable(root, &synced.changes)?);
+    if overrides.is_empty() {
         return Ok((synced, kept));
-    };
+    }
     let current = fs::read_to_string(declaration)?;
-    fs::write(
-        declaration,
-        format!("{}\n& {overrides}\n", current.trim_end()),
-    )?;
-    let taken = Settle::Keep(kept.iter().map(init::Kept::address).collect());
+    fs::write(declaration, gens_project::merged(&current, &overrides))?;
+    let taken = Settle::Keep(kept.iter().map(|kept| kept.address().clone()).collect());
     let again = sync::sync(root, registries, Action::Apply, &taken)?;
     Ok((again, kept))
 }
 
-/// Fills the values `gens.ncl` leaves out, in one record after `base` with the ones `--set` gives.
-fn capture(
-    root: &std::path::Path,
-    declaration: &std::path::Path,
-    base: &str,
-    mut sets: Vec<(String, init::Term)>,
-    prompts: Option<&mut dyn Prompts>,
-) -> Result<Vec<init::Captured>> {
-    let captured = init::capture(root, prompts)?;
-    if !captured.is_empty() {
-        sets.extend(
-            captured
-                .iter()
-                .map(|captured| (captured.path.clone(), captured.value.clone())),
-        );
-        fs::write(declaration, init::with_sets(base, &sets)?)?;
+/// The values gens did not write that the project's files hold where `gens.ncl` can override
+/// their packages.
+fn keepable(root: &Path, changes: &[Change]) -> Result<Vec<Held>> {
+    let mut held = Vec::new();
+    for (address, lineage) in changes.iter().filter_map(Change::keepable) {
+        if let Some(at) = project::field_path(lineage.origin.path())
+            && let Some(value) = value_at(root, &address)?
+        {
+            held.push(Held { address, at, value });
+        }
     }
-    Ok(captured)
+    Ok(held)
+}
+
+/// The value a project's file holds at an address; none at an element of a list, which no
+/// override names.
+fn value_at(root: &Path, address: &Address) -> Result<Option<Term>> {
+    let file = address.file.under(root);
+    let site = match &address.extent {
+        Extent::Whole => return Ok(Some(Term::Text(fs::read_to_string(file)?))),
+        Extent::Unit(UnitPath::Element { .. }) => return Ok(None),
+        Extent::Unit(UnitPath::Declared(site)) => site,
+    };
+    let data = Nickel::new([])
+        .data_at(&file, site.keys().as_slice())?
+        .ok_or_else(|| format!("{address}: no value"))?;
+    let data = match site {
+        UnitSite::Value(_) => data,
+        UnitSite::Listed(listed) => listed
+            .among(data)
+            .ok_or_else(|| format!("{address}: no table"))?,
+    };
+    Ok(Some(data.into()))
+}
+
+/// Fills the values `gens.ncl` leaves out, in one record with the ones `--set` gives.
+fn capture(
+    root: &Path,
+    declaration: &Path,
+    mut draft: Draft,
+    prompts: Option<&mut dyn Prompts>,
+) -> Result<Vec<Captured>> {
+    let captures = registry::captured(root, prompts)?;
+    for left in &captures.left_out {
+        eprintln!("warning: {left}");
+    }
+    if !captures.set.is_empty() {
+        draft.fill(&captures.set)?;
+        if let Some(text) = draft.text() {
+            fs::write(declaration, text)?;
+        }
+    }
+    Ok(captures.set)
+}
+
+/// The value `--set` gives a path: `PATH:=TERM` a Nickel term, `PATH=VALUE` a string as
+/// written, or the one the environment variable `@env:NAME` names.
+fn set_value(path: &str, value: String) -> Result<(FieldPath, Term)> {
+    if let Some(path) = path.strip_suffix(':') {
+        let term = project::expression(path, value)?;
+        return Ok((path.parse()?, term));
+    }
+    let value = match value.strip_prefix("@env:") {
+        Some(name) => std::env::var(name)
+            .map_err(|_| format!("--set {path}=@env:{name}: {name} is not set"))?,
+        None => value,
+    };
+    Ok((path.parse()?, Term::Text(value)))
 }
 
 /// A file's text, or nothing when the project holds no such file.
-fn held(file: &std::path::Path) -> Result<Option<String>> {
+fn held(file: &Path) -> Result<Option<String>> {
     match fs::read_to_string(file) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -253,7 +302,7 @@ fn held(file: &std::path::Path) -> Result<Option<String>> {
 }
 
 /// Puts a file back as `held` read it.
-fn restore(file: &std::path::Path, held: Option<String>) -> std::io::Result<()> {
+fn restore(file: &Path, held: Option<String>) -> std::io::Result<()> {
     match held {
         Some(text) => fs::write(file, text),
         None if file.exists() => fs::remove_file(file),
@@ -262,7 +311,7 @@ fn restore(file: &std::path::Path, held: Option<String>) -> std::io::Result<()> 
 }
 
 /// A file and the text it held before gens changed it, none where there was no file.
-type Before<'a> = (&'a std::path::Path, Option<String>);
+type Before<'a> = (&'a Path, Option<String>);
 
 /// Ends a failed change of `gens.ncl`: puts it and `lock` back, unless the sync recorded values
 /// as gens's that only the changed `gens.ncl` sets. Says which, and what finishes the change.
@@ -286,7 +335,7 @@ fn undo(
     Ok(format!("{error}\ngens.ncl is left as it was"))
 }
 
-fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
+fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {
     let InitArgs {
         entries,
         registry,
@@ -300,35 +349,34 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
     let lock = root.join(lock::LOCK);
     let held = [held(&declaration)?, held(&lock)?];
     let registry = registry.declared(&gens_git::forges())?;
-    let name = match &registry {
-        Some(registry) => {
-            let name = graph::name(&root, registry)?;
-            init::identifier(&name)?;
-            Some(name)
-        }
+    let named = match registry {
+        Some(registry) => Some(Named {
+            name: ImportName::try_from(graph::name(&root, &registry)?)?,
+            registry,
+        }),
         None => None,
     };
     let entries = entries
         .into_iter()
-        .map(|entry| entry.within(name.as_deref()))
-        .collect::<Result<Vec<_>>>()?;
-    let registry = name.as_deref().zip(registry.as_ref());
-    let source = match &held[0] {
-        Some(held) if !refresh.is_empty() => Some(init::without(&declaration, held, &refresh)?),
-        held => held.clone(),
+        .map(|entry| entry.within(named.as_ref().map(|named| named.name.name())))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut draft = match held[0].clone() {
+        Some(text) => {
+            let spans = project::refilled(&declaration, &text, &refresh)?;
+            let cleared = Cleared::new(text, spans);
+            let top = project::top_level(&declaration, cleared.text())?;
+            Draft::of(cleared, &top, named.as_ref(), &entries)?
+        }
+        None => Draft::new(env!("CARGO_PKG_VERSION"), named.as_ref(), &entries)?,
     };
-    let mut text = init::declaration(&declaration, source.as_deref(), registry, &entries)?;
-    if text.is_none() && !refresh.is_empty() {
-        text.clone_from(&source);
-    }
-    let base = text.clone().or_else(|| source.clone()).unwrap_or_default();
     let sets = sets
         .into_iter()
-        .map(|(path, value)| init::set_value(path, value))
+        .map(|(path, value)| set_value(&path, value))
         .collect::<Result<Vec<_>>>()?;
-    if !sets.is_empty() {
-        text = Some(init::with_sets(&base, &sets)?);
+    for (path, value) in sets {
+        draft.set(path, value)?;
     }
+    let text = draft.text();
     if let Some(text) = &text {
         fs::write(&declaration, text)?;
     }
@@ -336,7 +384,7 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
     let prompts = terminal
         .as_mut()
         .map(|terminal| terminal as &mut dyn Prompts);
-    let synced = capture(&root, &declaration, &base, sets, prompts).and_then(|captured| {
+    let synced = capture(&root, &declaration, draft, prompts).and_then(|captured| {
         Ok((
             captured,
             sync_keeping(&root, &declaration, &BTreeMap::new(), &settle.0)?,

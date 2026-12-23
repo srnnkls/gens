@@ -774,6 +774,42 @@ $ cat dual/LICENSE && gens -C dual sync --check
 MIT OR Apache-2.0, 2026 Kim Oyelaran
 ```
 
+A field whose name has a dot in it is filled as the one field it is.
+
+```scrut
+$ mkdir -p dotted/hosts && echo '{ name = "dotted", packages.hosts = "hosts" }' > dotted/gens.ncl
+```
+
+```scrut
+$ cat > dotted/hosts/main.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   hosts = {
+>     "example.com" | String | gens.Init | default = gens.host.date.year,
+>     outputs = { "hosts.json" = { since = hosts."example.com" } },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ mkdir hosting && SOURCE_DATE_EPOCH=1767225600 gens -C hosting init --path ../dotted hosts | head -n 2
+gens.ncl: created
+hosts.example.com = "2026": set in gens.ncl from gens.host.date.year
+```
+
+```scrut
+$ tail -n 5 hosting/gens.ncl && cat hosting/hosts.json
+& {
+  hosts = {
+    "example.com" = "2026",
+  },
+}
+{
+  "since": "2026"
+}
+```
+
 `PATH:=TERM` sets a value as Nickel, where `PATH=VALUE` sets a string.
 
 ```scrut

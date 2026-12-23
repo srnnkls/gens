@@ -12,9 +12,8 @@ use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Parser, Subcommand};
 use gens_outputs::{Address, Settle};
+use gens_project::Requested;
 use gens_registries::{Fields, Forges, NotARegistry, Registry};
-
-use crate::init::Entry;
 
 /// Keeps a project's files aligned with the packages its `gens.ncl` declares.
 #[derive(Debug, Parser)]
@@ -79,7 +78,7 @@ pub(crate) struct InitArgs {
     /// The packages to merge, as `loqui.rust`, or `rust` from the registry --git or --path
     /// declares.
     #[arg(value_name = "PACKAGE")]
-    pub(crate) entries: Vec<Entry>,
+    pub(crate) entries: Vec<Requested>,
     #[command(flatten)]
     pub(crate) registry: RegistryFlags,
     #[command(flatten)]
