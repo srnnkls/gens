@@ -155,6 +155,13 @@ A value a package computes from one of its fields, as `gens.freeze (std.record.v
 github.rulesets)`, traces to that field, `computed from github.rulesets`: setting it in `gens.ncl`
 changes the value, which `--keep` cannot write back through the computation.
 
+A package may change what it declares at a path: a list of values into a list of tables, a table
+or one value. gens takes out what it wrote there and writes what is declared now. Elements the
+project added stay as long as it is a list, and keep it from becoming anything else until they
+are moved by hand. An element the project edited or deleted conflicts only where the package
+still declares it, and the conflict names that element, or the list when gens wrote it as one
+value.
+
 `gens trace` names the way out for each value:
 
 ```console
