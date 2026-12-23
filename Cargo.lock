@@ -910,6 +910,7 @@ dependencies = [
  "codespan-reporting",
  "diffy",
  "dirs",
+ "gens-git",
  "gens-registries",
  "glob",
  "ignore",
@@ -920,7 +921,6 @@ dependencies = [
  "meros",
  "nickel-lang-core",
  "nickel-lang-lsp-diagnostics",
- "phora",
  "saphyr-parser 0.4.1",
  "semver",
  "serde",
@@ -929,6 +929,15 @@ dependencies = [
  "tempfile",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "gens-git"
+version = "0.4.4"
+dependencies = [
+ "gens-registries",
+ "phora",
+ "thiserror",
 ]
 
 [[package]]

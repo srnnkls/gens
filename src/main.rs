@@ -20,7 +20,6 @@ mod corelib;
 mod data;
 mod declaration;
 mod defaults;
-mod fetch;
 mod files;
 mod graph;
 mod host;

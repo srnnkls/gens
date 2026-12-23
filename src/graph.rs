@@ -7,6 +7,7 @@ use std::fmt::Display;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
+use gens_git::Store;
 use gens_registries::{
     CORE, Contents, Dir, Entries, Graph, Inside, MinVersion, Moved, Pins, Project, Registry,
     RegistryKey, RegistryName, Roots, Scope, Step,
@@ -16,9 +17,9 @@ use nickel_lang_core::pretty::ident_quoted;
 use semver::Version;
 
 use crate::Result;
+use crate::cache;
 use crate::corelib;
 use crate::data;
-use crate::fetch::Store;
 use crate::lock;
 use crate::nickel::Nickel;
 use crate::sources::{self, MANIFEST};
@@ -57,7 +58,7 @@ pub(crate) fn resolve(
     if built_in {
         corelib::install(&core)?;
     }
-    let store = Store::open()?;
+    let store = Store::new(cache::store()?)?;
     let mut step = roots.walk(Project {
         root: dir(root)?,
         core: dir(&core)?,
@@ -125,7 +126,7 @@ pub(crate) fn name(root: &Path, registry: &Registry) -> Result<String> {
     let dir = match registry {
         Registry::Git(source) => {
             let key = RegistryKey::from(source.url.repository());
-            let store = Store::open()?;
+            let store = Store::new(cache::store()?)?;
             let pinned = lock::read(root)?.and_then(|lock| lock.commit(&key, source).cloned());
             let commit = pinned.map_or_else(|| store.current(&key, source), Ok)?;
             let checkout = store.check_out(&key, &source.url, &commit)?;

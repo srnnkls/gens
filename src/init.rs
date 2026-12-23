@@ -22,7 +22,6 @@ use serde::Serialize;
 use crate::Result;
 use crate::ask::Prompts;
 use crate::data;
-use crate::fetch;
 use crate::nickel::{self, Nickel};
 use crate::registry;
 use crate::sources;
@@ -130,7 +129,7 @@ impl Declared {
     pub(crate) fn registry(&self) -> Result<Registry> {
         const NAME: &str = "registry";
         if let Some(url) = &self.git {
-            GitUrl::expand(url, &fetch::forges())?;
+            GitUrl::expand(url, &gens_git::forges())?;
         }
         if let Some(rev) = &self.rev {
             rev.parse::<Commit>()?;

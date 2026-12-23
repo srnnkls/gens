@@ -13,7 +13,6 @@ use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Node, StringChunk};
 
 use crate::Result;
-use crate::fetch;
 
 /// The field that declares registries.
 pub(crate) const FIELD: &str = "registries";
@@ -119,7 +118,7 @@ fn registry(name: &str, spec: Value) -> Result<Registry> {
     };
     let path = text("path")?;
     let url = text("git")?
-        .map(|url| GitUrl::expand(&url, &fetch::forges()))
+        .map(|url| GitUrl::expand(&url, &gens_git::forges()))
         .transpose()
         .map_err(|error| format!("registry {name}: {error}"))?;
     let dir = text("dir")?;

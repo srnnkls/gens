@@ -13,6 +13,10 @@ wrappers = ["gens"]
 
 [[bans.deny]]
 crate = "gens-registries"
+wrappers = ["gens", "gens-git"]
+
+[[bans.deny]]
+crate = "gens-git"
 wrappers = ["gens"]
 
 [graph]
