@@ -149,6 +149,19 @@ impl Settle {
     ];
 }
 
+impl Settle {
+    /// The `gens sync` settling values the same way.
+    pub(crate) fn command(settle: Option<Self>) -> &'static str {
+        match settle {
+            None => "gens sync",
+            Some(Self::Keep) => "gens sync --keep",
+            Some(Self::Replace) => "gens sync --replace",
+            Some(Self::Adopt) => "gens sync --adopt",
+            Some(Self::Merge) => "gens sync --merge",
+        }
+    }
+}
+
 impl Args for Settle {
     fn group_id() -> Option<Id> {
         Some(Self::GROUP.into())
