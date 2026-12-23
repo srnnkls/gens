@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 use crate::data;
 use crate::text;
-use crate::unit::{Container, Keys, Lineage, Origin, ProjectFile, Provenance, Source, UnitPath};
+use gens_outputs::{Container, Keys, Lineage, Origin, ProjectFile, Provenance, Source, UnitPath};
 
 const STATE: &str = ".gens/state.ncl";
 const HEADER: &str =

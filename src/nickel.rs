@@ -25,7 +25,7 @@ use nickel_lang_core::term::record::{Field, RecordData};
 use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
 use crate::Result;
-use crate::declaration::Definition;
+use gens_outputs::Definition;
 
 /// The file `import <package>` loads.
 const PACKAGE_INDEX: &str = "main.ncl";

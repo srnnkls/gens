@@ -14,14 +14,14 @@ use meros::{
 };
 
 use crate::Result;
-use crate::declaration::{ClaimedFile, Declaration};
 use crate::nickel::Nickel;
 use crate::registry::{self, Drafts};
 use crate::state::{self, State, Written, WrittenText};
 use crate::target;
 use crate::text::{self, Planned};
 use crate::trace::{Held, Part, Reader, Texts};
-use crate::unit::{Keys, Lineage, ProjectFile, Source, UnitPath};
+use gens_outputs::{ClaimedFile, Declaration};
+use gens_outputs::{Keys, Lineage, ProjectFile, Source, UnitPath};
 
 /// What a sync does with its plan: write it, or only report it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

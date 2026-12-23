@@ -19,9 +19,6 @@ use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
 use crate::Result;
 use crate::ask::{Interview, Prompts};
-use crate::declaration::{
-    Declaration, Definition, FileDeclaration, OutputDeclaration, Places, Refusal, Text,
-};
 use crate::defaults;
 use crate::files;
 use crate::graph;
@@ -29,8 +26,11 @@ use crate::host::{self, Access};
 use crate::init::{self, Entry, Term};
 use crate::nickel::{self, Line, Nickel, Sources};
 use crate::sources;
-use crate::unit::{Container, Keys, Origin, ProjectFile, Provenance, Source, UnitSite};
 use crate::unread;
+use gens_outputs::{Container, Keys, Origin, ProjectFile, Provenance, Source, UnitSite};
+use gens_outputs::{
+    Declaration, Definition, FileDeclaration, OutputDeclaration, Places, Refusal, Text,
+};
 
 pub(crate) const DECLARATION: &str = "gens.ncl";
 /// The field of a package that names the values it writes into which files.

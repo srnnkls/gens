@@ -18,7 +18,6 @@ mod cache;
 mod cli;
 mod corelib;
 mod data;
-mod declaration;
 mod defaults;
 mod files;
 mod graph;
@@ -37,7 +36,6 @@ mod sync;
 mod target;
 mod text;
 mod trace;
-mod unit;
 mod unread;
 
 use std::collections::BTreeMap;

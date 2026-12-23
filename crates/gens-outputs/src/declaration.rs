@@ -1,13 +1,6 @@
 //! What package outputs declare: per output as evaluated, then combined into one declaration in
 //! which every unit has exactly one output declaring it.
 
-#![forbid(
-    clippy::disallowed_methods,
-    clippy::disallowed_types,
-    clippy::print_stdout,
-    clippy::print_stderr
-)]
-
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
@@ -24,28 +17,41 @@ use crate::unit::{
 /// unit's path inside the output's value, and who set each unit's value where the registry did
 /// not; or the file's whole text.
 #[derive(Debug, Default)]
-pub(crate) struct FileDeclaration {
-    pub(crate) units: BTreeMap<UnitSite, Declared>,
-    pub(crate) containers: BTreeMap<Keys, Container>,
-    pub(crate) inner: BTreeMap<UnitSite, Keys>,
-    pub(crate) sources: BTreeMap<UnitSite, Source>,
-    pub(crate) refused: BTreeMap<Keys, Refusal>,
-    pub(crate) defined: BTreeMap<UnitSite, Definition>,
+pub struct FileDeclaration {
+    /// The values, by unit.
+    pub units: BTreeMap<UnitSite, Declared>,
+    /// The tables and lists the units lie in.
+    pub containers: BTreeMap<Keys, Container>,
+    /// Each unit's path inside the output's value.
+    pub inner: BTreeMap<UnitSite, Keys>,
+    /// Who set each unit's value, where the registry did not.
+    pub sources: BTreeMap<UnitSite, Source>,
+    /// The values a layout may refuse to write.
+    pub refused: BTreeMap<Keys, Refusal>,
+    /// Where each unit's value is written.
+    pub defined: BTreeMap<UnitSite, Definition>,
     /// The unit's own positions: a table of a keyed list has one per value in it.
-    pub(crate) own: BTreeMap<UnitSite, Vec<Definition>>,
-    pub(crate) proposals: BTreeMap<UnitSite, Proposal>,
-    pub(crate) set_in: BTreeMap<UnitSite, Definition>,
-    pub(crate) text: Option<Text>,
+    pub own: BTreeMap<UnitSite, Vec<Definition>>,
+    /// What the registries' entries alone declare for each unit.
+    pub proposals: BTreeMap<UnitSite, Proposal>,
+    /// Where the project sets each unit's value.
+    pub set_in: BTreeMap<UnitSite, Definition>,
+    /// The file's whole text.
+    pub text: Option<Text>,
 }
 
 /// What the registries' entries alone declare for a unit: their value, none for a file written
 /// whole, and where they write it; or an input the project sets, which the package reads.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Proposal {
+pub enum Proposal {
+    /// A value.
     Value {
+        /// The value, none for a file written whole.
         value: Option<Value>,
+        /// Where the entries write it.
         defined: Option<Definition>,
     },
+    /// An input the project sets.
     Input,
 }
 
@@ -53,36 +59,47 @@ pub(crate) enum Proposal {
 /// project's `gens.ncl` where it overrides the package; a byte range of that file. Absent a
 /// position of its own, a value is defined where its key is named.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Definition {
-    pub(crate) file: PathBuf,
-    pub(crate) span: Range<usize>,
+pub struct Definition {
+    /// The file it is written in.
+    pub file: PathBuf,
+    /// The bytes it is written at.
+    pub span: Range<usize>,
 }
 
 /// Why a unit may not be written: always, or while the table holding it holds a value gens did
 /// not write.
 #[derive(Debug, Clone)]
-pub(crate) struct Refusal {
-    pub(crate) reason: String,
-    pub(crate) crowded: bool,
+pub struct Refusal {
+    /// The reason a layout gives.
+    pub reason: String,
+    /// Whether it holds only beside values gens did not write.
+    pub crowded: bool,
 }
 
 /// A file written whole, as text: kept as written, or seeded, kept on its seed until the project
 /// edits it; and who set it.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Text {
-    pub(crate) body: String,
-    pub(crate) policy: Policy,
-    pub(crate) source: Source,
-    pub(crate) defined: Option<Definition>,
-    pub(crate) proposal: Option<Proposal>,
-    pub(crate) set_in: Option<Definition>,
+pub struct Text {
+    /// The file's text.
+    pub body: String,
+    /// Whether gens keeps the file or seeds it.
+    pub policy: Policy,
+    /// Who set the text.
+    pub source: Source,
+    /// Where the text is written.
+    pub defined: Option<Definition>,
+    /// What the registries' entries alone declare.
+    pub proposal: Option<Proposal>,
+    /// Where the project sets the text.
+    pub set_in: Option<Definition>,
     /// Marked `gens.Executable`: the file carries the execute bits.
-    pub(crate) executable: bool,
+    pub executable: bool,
 }
 
 impl Proposal {
     /// Where the registries' entries write the value, when they write one.
-    pub(crate) fn defined(&self) -> Option<&Definition> {
+    #[must_use]
+    pub fn defined(&self) -> Option<&Definition> {
         match self {
             Self::Value { defined, .. } => defined.as_ref(),
             Self::Input => None,
@@ -93,15 +110,18 @@ impl Proposal {
 /// What one package output declares, per file: one value the package writes, with where it is
 /// defined and the registry providing the package.
 #[derive(Debug)]
-pub(crate) struct OutputDeclaration {
-    pub(crate) origin: Origin,
-    pub(crate) registry: Option<Provenance>,
-    pub(crate) files: BTreeMap<ProjectFile, FileDeclaration>,
+pub struct OutputDeclaration {
+    /// Where the value is defined.
+    pub origin: Origin,
+    /// The registry providing the package.
+    pub registry: Option<Provenance>,
+    /// What it writes into each file.
+    pub files: BTreeMap<ProjectFile, FileDeclaration>,
 }
 
 impl OutputDeclaration {
     /// Notes every unit as set by nobody gens can name: no registry entry provides the output.
-    pub(crate) fn note_unregistered(&mut self) {
+    pub fn note_unregistered(&mut self) {
         for declaration in self.files.values_mut() {
             let units = declaration.units.keys().cloned();
             declaration
@@ -118,11 +138,7 @@ impl OutputDeclaration {
     /// in sync, and one whose proposed value the project gives as an input, which `packaged`
     /// tells by its position outside every package. A value the project set is set in the file
     /// holding its own position, when outside every package.
-    pub(crate) fn note_project_values(
-        &mut self,
-        proposed: &[Self],
-        packaged: &dyn Fn(&Path) -> bool,
-    ) {
+    pub fn note_project_values(&mut self, proposed: &[Self], packaged: &dyn Fn(&Path) -> bool) {
         let set_in = |own: &[Definition]| own.iter().find(|own| !packaged(&own.file)).cloned();
         for (file, declaration) in &mut self.files {
             let proposals = proposed.iter().filter_map(|output| output.files.get(file));
@@ -184,29 +200,41 @@ impl OutputDeclaration {
 
 /// A declared unit, the output declaring it, and who set its value.
 #[derive(Debug)]
-pub(crate) struct Claim {
-    pub(crate) declared: Declared,
-    pub(crate) origin: Origin,
-    pub(crate) source: Source,
-    pub(crate) defined: Option<Definition>,
-    pub(crate) proposal: Option<Proposal>,
-    pub(crate) set_in: Option<Definition>,
+pub struct Claim {
+    /// The value.
+    pub declared: Declared,
+    /// Where it is defined.
+    pub origin: Origin,
+    /// Who set it.
+    pub source: Source,
+    /// Where it is written.
+    pub defined: Option<Definition>,
+    /// What the registries' entries alone declare.
+    pub proposal: Option<Proposal>,
+    /// Where the project sets it.
+    pub set_in: Option<Definition>,
 }
 
 /// What all outputs declare for one file, or its whole text and the output declaring it, and the
 /// registry providing each package.
 #[derive(Debug, Default)]
-pub(crate) struct ClaimedFile {
-    pub(crate) units: BTreeMap<UnitSite, Claim>,
-    pub(crate) containers: BTreeMap<Keys, Container>,
-    pub(crate) refused: BTreeMap<Keys, Refusal>,
-    pub(crate) text: Option<(Text, Origin)>,
-    pub(crate) registries: BTreeMap<String, Provenance>,
+pub struct ClaimedFile {
+    /// The values, by unit.
+    pub units: BTreeMap<UnitSite, Claim>,
+    /// The tables and lists the units lie in.
+    pub containers: BTreeMap<Keys, Container>,
+    /// The values a layout may refuse to write.
+    pub refused: BTreeMap<Keys, Refusal>,
+    /// The file's whole text, and where it is defined.
+    pub text: Option<(Text, Origin)>,
+    /// The registry providing each package.
+    pub registries: BTreeMap<String, Provenance>,
 }
 
 impl ClaimedFile {
     /// The declared value a unit is, or is an element of.
-    pub(crate) fn claim(&self, unit: &UnitPath) -> Option<&Claim> {
+    #[must_use]
+    pub fn claim(&self, unit: &UnitPath) -> Option<&Claim> {
         match unit {
             UnitPath::Declared(site) => self.units.get(site),
             UnitPath::Element { list, .. } => self.units.get(&UnitSite::from(list.clone())),
@@ -225,28 +253,33 @@ impl ClaimedFile {
 /// What all outputs declare, per file; no unit is declared twice or inside another. `places`
 /// names the directories their positions lie in.
 #[derive(Debug, Default)]
-pub(crate) struct Declaration {
+pub struct Declaration {
     files: BTreeMap<ProjectFile, ClaimedFile>,
-    pub(crate) places: Places,
+    /// The directories the values are written in.
+    pub places: Places,
 }
 
 /// The directories a project's values are written in: the project's root, and each package
 /// directory, a registry's, gens's core or a package gens generates, by its name.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct Places {
-    pub(crate) root: PathBuf,
-    pub(crate) dirs: BTreeMap<String, PathBuf>,
+pub struct Places {
+    /// The project's root.
+    pub root: PathBuf,
+    /// The package directories, by name.
+    pub dirs: BTreeMap<String, PathBuf>,
 }
 
 impl Places {
     /// Whether a file lies in a package directory.
-    pub(crate) fn packaged(&self, file: &Path) -> bool {
+    #[must_use]
+    pub fn packaged(&self, file: &Path) -> bool {
         self.dirs.values().any(|dir| file.starts_with(dir))
     }
 
     /// A file as shown: the name of the package directory it lies in, none for the project's
     /// own, and its path below that directory.
-    pub(crate) fn shown(&self, file: &Path) -> (Option<&str>, String) {
+    #[must_use]
+    pub fn shown(&self, file: &Path) -> (Option<&str>, String) {
         let packaged = self
             .dirs
             .iter()
@@ -265,24 +298,38 @@ impl Places {
 /// Two outputs declaring the same unit, or one inside the other, or one a file another writes
 /// whole.
 #[derive(Debug)]
-pub(crate) enum Overlap {
+pub enum Overlap {
+    /// Two units, the same or nested.
     Unit {
+        /// The file both lie in.
         file: ProjectFile,
+        /// The later unit.
         unit: UnitSite,
+        /// The output declaring it.
         origin: Origin,
+        /// The unit declared before.
         other: UnitSite,
+        /// The output declaring that.
         owner: Origin,
     },
+    /// A file written whole and by another output too.
     Whole {
+        /// The file.
         file: ProjectFile,
+        /// The later output.
         origin: Origin,
+        /// The output declaring the file before.
         owner: Origin,
     },
 }
 
 impl Declaration {
-    /// Combines the outputs' declarations, refusing any unit two outputs would share.
-    pub(crate) fn combine(outputs: Vec<OutputDeclaration>) -> Result<Self, Box<Overlap>> {
+    /// Combines the outputs' declarations.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a unit two outputs would share.
+    pub fn combine(outputs: Vec<OutputDeclaration>) -> Result<Self, Box<Overlap>> {
         let mut files = BTreeMap::<ProjectFile, ClaimedFile>::new();
         for output in outputs {
             for (file, declaration) in output.files {
@@ -337,16 +384,19 @@ impl Declaration {
         })
     }
 
-    pub(crate) fn file(&self, file: &ProjectFile) -> Option<&ClaimedFile> {
+    /// What the outputs declare for a file.
+    #[must_use]
+    pub fn file(&self, file: &ProjectFile) -> Option<&ClaimedFile> {
         self.files.get(file)
     }
 
-    pub(crate) fn files(&self) -> impl Iterator<Item = &ProjectFile> {
+    /// The files the outputs write into.
+    pub fn files(&self) -> impl Iterator<Item = &ProjectFile> {
         self.files.keys()
     }
 
     /// The units a layout refuses to write, and why.
-    pub(crate) fn refused(&self) -> impl Iterator<Item = (&ProjectFile, &Keys, &Refusal)> {
+    pub fn refused(&self) -> impl Iterator<Item = (&ProjectFile, &Keys, &Refusal)> {
         self.files.iter().flat_map(|(file, claimed)| {
             claimed
                 .refused
@@ -356,14 +406,15 @@ impl Declaration {
     }
 
     /// The files written whole, with their text.
-    pub(crate) fn texts(&self) -> impl Iterator<Item = (&ProjectFile, &Text)> {
+    pub fn texts(&self) -> impl Iterator<Item = (&ProjectFile, &Text)> {
         self.files
             .iter()
             .filter_map(|(file, claimed)| Some((file, &claimed.text.as_ref()?.0)))
     }
 
     /// Where a file written whole comes from.
-    pub(crate) fn text_lineage(&self, file: &ProjectFile) -> Option<Lineage> {
+    #[must_use]
+    pub fn text_lineage(&self, file: &ProjectFile) -> Option<Lineage> {
         let claimed = self.files.get(file)?;
         let (text, origin) = claimed.text.as_ref()?;
         Some(Lineage {
@@ -375,11 +426,8 @@ impl Declaration {
 
     /// Where the value of a unit, or of the list it is an element of, or of a file written
     /// whole, is defined.
-    pub(crate) fn definition(
-        &self,
-        file: &ProjectFile,
-        unit: Option<&UnitPath>,
-    ) -> Option<&Definition> {
+    #[must_use]
+    pub fn definition(&self, file: &ProjectFile, unit: Option<&UnitPath>) -> Option<&Definition> {
         let claimed = self.files.get(file)?;
         let Some(unit) = unit else {
             return claimed.text.as_ref()?.0.defined.as_ref();
@@ -389,7 +437,8 @@ impl Declaration {
 
     /// Where the registries' entries alone write the value of a unit, or of the list it is an
     /// element of, or of a file written whole.
-    pub(crate) fn proposed_definition(
+    #[must_use]
+    pub fn proposed_definition(
         &self,
         file: &ProjectFile,
         unit: Option<&UnitPath>,
@@ -404,7 +453,8 @@ impl Declaration {
 
     /// The units, and files written whole, whose value, or whose registries' default, is defined
     /// at `offset` in `file`; or, when no definition holds the offset, those defined on its line.
-    pub(crate) fn defined_at(
+    #[must_use]
+    pub fn defined_at(
         &self,
         file: &Path,
         offset: usize,
@@ -444,7 +494,8 @@ impl Declaration {
     }
 
     /// Where a unit, or the list it is an element of, comes from.
-    pub(crate) fn lineage(&self, file: &ProjectFile, unit: &UnitPath) -> Option<Lineage> {
+    #[must_use]
+    pub fn lineage(&self, file: &ProjectFile, unit: &UnitPath) -> Option<Lineage> {
         let claimed = self.files.get(file)?;
         claimed.claim(unit).map(|claim| Lineage {
             origin: claim.origin.clone(),

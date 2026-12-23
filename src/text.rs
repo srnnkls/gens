@@ -14,11 +14,11 @@ use meros::{Cause, Policy, ValueCause};
 use sha2::{Digest, Sha256};
 
 use crate::Result;
-use crate::declaration::{Declaration, Text};
 use crate::merge::{self, Merged};
 use crate::state::{Kept, State, WrittenText};
 use crate::sync::{self, Changed, Existing, Stop};
-use crate::unit::ProjectFile;
+use gens_outputs::ProjectFile;
+use gens_outputs::{Declaration, Text};
 
 /// What a sync does to one file written whole, and the record it leaves.
 #[derive(Debug)]

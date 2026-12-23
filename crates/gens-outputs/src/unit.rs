@@ -1,12 +1,5 @@
 //! The simple types every workflow shares: where a unit lives, and where its value comes from.
 
-#![forbid(
-    clippy::disallowed_methods,
-    clippy::disallowed_types,
-    clippy::print_stdout,
-    clippy::print_stderr
-)]
-
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -21,21 +14,27 @@ use serde::{Deserialize, Serialize};
 /// in, when it is one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(try_from = "PathBuf", into = "PathBuf")]
-pub(crate) struct ProjectFile {
+pub struct ProjectFile {
     path: PathBuf,
     format: Option<Format>,
 }
 
 /// Why a path names no project file.
 #[derive(Debug)]
-pub(crate) enum FileError {
+pub enum FileError {
+    /// The path leads out of the project.
     Outside(PathBuf),
+    /// gens writes no values into the file.
     NoFormat(PathBuf),
 }
 
 impl ProjectFile {
     /// Parses a path relative to the project root.
-    pub(crate) fn parse(path: impl Into<PathBuf>) -> Result<Self, FileError> {
+    ///
+    /// # Errors
+    ///
+    /// Fails for a path that leads out of the project.
+    pub fn parse(path: impl Into<PathBuf>) -> Result<Self, FileError> {
         let path = path.into();
         if !path
             .components()
@@ -53,7 +52,11 @@ impl ProjectFile {
     }
 
     /// The project file an absolute path below `root` names.
-    pub(crate) fn within(root: &Path, file: &Path) -> Result<Self, FileError> {
+    ///
+    /// # Errors
+    ///
+    /// Fails for a path that does not lie below `root`.
+    pub fn within(root: &Path, file: &Path) -> Result<Self, FileError> {
         let relative = file
             .strip_prefix(root)
             .map_err(|_| FileError::Outside(file.to_owned()))?;
@@ -61,21 +64,27 @@ impl ProjectFile {
     }
 
     /// The format values are written into the file in.
-    pub(crate) fn format(&self) -> Result<Format, FileError> {
+    ///
+    /// # Errors
+    ///
+    /// Fails for a file gens writes no values into.
+    pub fn format(&self) -> Result<Format, FileError> {
         self.format
             .ok_or_else(|| FileError::NoFormat(self.path.clone()))
     }
 
     /// Whether the file can hold comments: every format meros edits but strict JSON, which
     /// a `.json` file is read as.
-    pub(crate) fn holds_comments(&self) -> bool {
+    #[must_use]
+    pub fn holds_comments(&self) -> bool {
         self.path
             .extension()
             .is_none_or(|extension| extension != "json")
     }
 
     /// The file's absolute path below `root`.
-    pub(crate) fn under(&self, root: &Path) -> PathBuf {
+    #[must_use]
+    pub fn under(&self, root: &Path) -> PathBuf {
         root.join(&self.path)
     }
 }
@@ -140,30 +149,35 @@ impl Error for FileError {}
 /// ordered by that text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub(crate) struct Keys(Vec<String>);
+pub struct Keys(Vec<String>);
 
 /// A unit's address in its file, written as meros writes a unit key and ordered by that text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub(crate) enum UnitPath {
+pub enum UnitPath {
+    /// A unit an output declares.
     Declared(UnitSite),
     /// The element of the list at its keys that `literal`, canonical JSON, writes, as `a.b[="x"]`.
     Element {
+        /// The list.
         list: Keys,
+        /// The element.
         literal: String,
     },
 }
 
 /// Where a unit is declared: a value at its keys, as `a.b`, or a table of a keyed list.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum UnitSite {
+pub enum UnitSite {
+    /// The value at its keys.
     Value(Keys),
+    /// A table of a keyed list.
     Listed(Listed),
 }
 
 /// The table of a list whose field `by` holds `id`, as `a.b[name="x"]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Listed {
+pub struct Listed {
     list: Keys,
     by: String,
     id: Id,
@@ -179,27 +193,31 @@ enum Id {
 
 /// Text that addresses no unit gens declares.
 #[derive(Debug)]
-pub(crate) struct MalformedUnit(String);
+pub struct MalformedUnit(String);
 
 impl Keys {
     /// The top-level key.
-    pub(crate) fn top(key: &str) -> Self {
+    #[must_use]
+    pub fn top(key: &str) -> Self {
         Self(vec![key.to_owned()])
     }
 
     /// `key` inside the value at these keys.
-    pub(crate) fn child(&self, key: &str) -> Self {
+    #[must_use]
+    pub fn child(&self, key: &str) -> Self {
         Self(self.0.iter().cloned().chain([key.to_owned()]).collect())
     }
 
     /// The keys of the table holding the value, unless that is the file's root.
-    pub(crate) fn parent(&self) -> Option<Self> {
+    #[must_use]
+    pub fn parent(&self) -> Option<Self> {
         let (_, parent) = self.0.split_last()?;
         (!parent.is_empty()).then(|| Self(parent.to_vec()))
     }
 
     /// The element `literal` writes of the list at these keys.
-    pub(crate) fn element(&self, literal: &str) -> UnitPath {
+    #[must_use]
+    pub fn element(&self, literal: &str) -> UnitPath {
         UnitPath::Element {
             list: self.clone(),
             literal: literal.to_owned(),
@@ -207,7 +225,11 @@ impl Keys {
     }
 
     /// The table declared under `name` in the list here; one leaving out its field `by` gets it.
-    pub(crate) fn listed(
+    ///
+    /// # Errors
+    ///
+    /// Fails for a table whose field holds another name.
+    pub fn listed(
         &self,
         by: &str,
         name: &str,
@@ -230,26 +252,32 @@ impl Keys {
     }
 
     /// The keys leading on from `outer`, as text; none where these do not lie below it.
-    pub(crate) fn below(&self, outer: &Self) -> String {
+    #[must_use]
+    pub fn below(&self, outer: &Self) -> String {
         joined(self.0.strip_prefix(outer.0.as_slice()).unwrap_or_default())
     }
 
-    pub(crate) fn as_slice(&self) -> &[String] {
+    /// The keys, outermost first.
+    #[must_use]
+    pub fn as_slice(&self) -> &[String] {
         &self.0
     }
 
     /// Whether `other` leads to the same value or to one inside it.
-    pub(crate) fn covers(&self, other: &Self) -> bool {
+    #[must_use]
+    pub fn covers(&self, other: &Self) -> bool {
         other.0.starts_with(&self.0)
     }
 
     /// Whether two values are the same or one lies inside the other.
-    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+    #[must_use]
+    pub fn overlaps(&self, other: &Self) -> bool {
         self.covers(other) || other.covers(self)
     }
 
     /// The Nickel path these keys write below a record.
-    pub(crate) fn nickel(&self) -> String {
+    #[must_use]
+    pub fn nickel(&self) -> String {
         let bare = |key: &str| {
             !key.is_empty()
                 && key
@@ -267,7 +295,12 @@ impl Keys {
         names.join(".")
     }
 
-    pub(crate) fn to_meros(&self) -> Result<meros::Path, meros::PathError> {
+    /// The keys as a meros path.
+    ///
+    /// # Errors
+    ///
+    /// Fails for keys meros cannot read.
+    pub fn to_meros(&self) -> Result<meros::Path, meros::PathError> {
         meros::Path::parse(&self.to_string())
     }
 }
@@ -286,7 +319,12 @@ impl Id {
             Value::String(text) => Some(Self::Text(text.clone())),
             Value::Integer(number) => Some(Self::Integer(*number)),
             Value::Boolean(boolean) => Some(Self::Boolean(*boolean)),
-            _ => None,
+            Value::Map(_)
+            | Value::List(_)
+            | Value::BigInteger(_)
+            | Value::Float(_)
+            | Value::Datetime(_)
+            | Value::Null => None,
         }
     }
 
@@ -311,7 +349,9 @@ impl fmt::Display for Id {
 }
 
 impl Listed {
-    pub(crate) fn selector(&self) -> String {
+    /// What tells the table from the others, as `[name="x"]`.
+    #[must_use]
+    pub fn selector(&self) -> String {
         let id = match &self.id {
             Id::Text(text) => toml_edit::Value::from(text.as_str()),
             Id::Integer(number) => toml_edit::Value::from(*number),
@@ -321,7 +361,8 @@ impl Listed {
     }
 
     /// Whether a table a file holds in the list is this one.
-    pub(crate) fn names(&self, table: &serde_json::Value) -> bool {
+    #[must_use]
+    pub fn names(&self, table: &serde_json::Value) -> bool {
         table.get(&self.by).is_some_and(|held| match &self.id {
             Id::Text(text) => held == text,
             Id::Integer(number) => held == number,
@@ -330,7 +371,8 @@ impl Listed {
     }
 
     /// The table as a list holds it, without the field telling it apart.
-    pub(crate) fn among(&self, list: serde_json::Value) -> Option<serde_json::Value> {
+    #[must_use]
+    pub fn among(&self, list: serde_json::Value) -> Option<serde_json::Value> {
         let serde_json::Value::Array(tables) = list else {
             return None;
         };
@@ -342,14 +384,16 @@ impl Listed {
 
 impl UnitSite {
     /// The keys of the value, or of the list holding the table.
-    pub(crate) fn keys(&self) -> &Keys {
+    #[must_use]
+    pub fn keys(&self) -> &Keys {
         match self {
             Self::Value(keys) | Self::Listed(Listed { list: keys, .. }) => keys,
         }
     }
 
     /// The keys the unit is declared at in Nickel, where a keyed list is a record.
-    pub(crate) fn declared_at(&self) -> Keys {
+    #[must_use]
+    pub fn declared_at(&self) -> Keys {
         match self {
             Self::Value(keys) => keys.clone(),
             Self::Listed(listed) => listed.list.child(&listed.id.to_string()),
@@ -357,7 +401,8 @@ impl UnitSite {
     }
 
     /// Whether one file cannot hold both: equal, nested, or keying one list by two fields.
-    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+    #[must_use]
+    pub fn overlaps(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Listed(one), Self::Listed(other)) if one.list == other.list => {
                 one.by != other.by || one.id == other.id
@@ -369,7 +414,8 @@ impl UnitSite {
 
 impl UnitPath {
     /// The keys of the unit's value or, for an element or a table, of its list.
-    pub(crate) fn keys(&self) -> &Keys {
+    #[must_use]
+    pub fn keys(&self) -> &Keys {
         match self {
             Self::Declared(site) => site.keys(),
             Self::Element { list, .. } => list,
@@ -377,7 +423,8 @@ impl UnitPath {
     }
 
     /// The identity its value, or the list holding it, has in a schema that addresses it.
-    pub(crate) fn identity(&self) -> Identity {
+    #[must_use]
+    pub fn identity(&self) -> Identity {
         match self {
             Self::Declared(UnitSite::Value(_)) => Identity::Atomic,
             Self::Declared(UnitSite::Listed(listed)) => Identity::Keyed(listed.by.clone()),
@@ -386,10 +433,11 @@ impl UnitPath {
     }
 
     /// Whether `other` is this unit or lies inside it.
-    pub(crate) fn covers(&self, other: &Self) -> bool {
+    #[must_use]
+    pub fn covers(&self, other: &Self) -> bool {
         match self {
             Self::Declared(UnitSite::Value(keys)) => keys.covers(other.keys()),
-            _ => self == other,
+            Self::Declared(UnitSite::Listed(_)) | Self::Element { .. } => self == other,
         }
     }
 
@@ -405,7 +453,7 @@ impl UnitPath {
             .iter()
             .map(|segment| match segment {
                 Segment::Key(key) => Some(key.clone()),
-                _ => None,
+                Segment::Select { .. } | Segment::Any | Segment::Element(_) | _ => None,
             })
             .collect::<Option<Vec<_>>>()
             .filter(|keys| !keys.is_empty())
@@ -484,7 +532,9 @@ impl TryFrom<String> for Keys {
     fn try_from(text: String) -> Result<Self, MalformedUnit> {
         match text.parse()? {
             UnitPath::Declared(UnitSite::Value(keys)) => Ok(keys),
-            _ => Err(MalformedUnit(text)),
+            UnitPath::Declared(UnitSite::Listed(_)) | UnitPath::Element { .. } => {
+                Err(MalformedUnit(text))
+            }
         }
     }
 }
@@ -576,7 +626,7 @@ impl Error for MalformedUnit {}
 
 /// A table declared under one key of a keyed list whose own field holds another.
 #[derive(Debug)]
-pub(crate) struct Misnamed {
+pub struct Misnamed {
     by: String,
     name: String,
 }
@@ -595,15 +645,19 @@ impl Error for Misnamed {}
 
 /// How a declared table or list is owned: each member, or each element, on its own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Container {
+pub enum Container {
+    /// A table, owned member by member.
     Members,
+    /// A list, owned element by element.
     Set,
     /// A list of tables, each told from the others by the named field.
     Keyed(String),
 }
 
 impl Container {
-    pub(crate) fn identity(self) -> Identity {
+    /// The identity meros gives what lies in it.
+    #[must_use]
+    pub fn identity(self) -> Identity {
         match self {
             Self::Members => Identity::Members,
             Self::Set => Identity::Set,
@@ -618,7 +672,7 @@ impl Container {
 /// as `package/path`, without the mark.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub(crate) struct Origin {
+pub struct Origin {
     package: String,
     path: String,
     #[serde(skip)]
@@ -628,25 +682,30 @@ pub(crate) struct Origin {
 /// Where a unit's value comes from: where it is defined, the registry providing its package, and
 /// who set the value.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Lineage {
-    pub(crate) origin: Origin,
-    pub(crate) registry: Option<Provenance>,
-    pub(crate) source: Source,
+pub struct Lineage {
+    /// Where it is defined.
+    pub origin: Origin,
+    /// The registry providing the package.
+    pub registry: Option<Provenance>,
+    /// Who set the value.
+    pub source: Source,
 }
 
 /// The registry a package comes from, and the commit it was pinned to; a registry read
 /// from a directory has none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Provenance {
-    pub(crate) registry: String,
+pub struct Provenance {
+    /// The registry's name in `gens.ncl`.
+    pub registry: String,
+    /// The commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) commit: Option<String>,
+    pub commit: Option<String>,
 }
 
 /// Who set a unit's value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Source {
+pub enum Source {
     /// The registry, as its entry for the package writes the value.
     #[default]
     Registry,
@@ -658,10 +717,12 @@ pub(crate) enum Source {
 
 /// Origin text without a `/` between package and path.
 #[derive(Debug)]
-pub(crate) struct MalformedOrigin(String);
+pub struct MalformedOrigin(String);
 
 impl Origin {
-    pub(crate) fn new(package: &str, path: &str) -> Self {
+    /// The origin of the value at `path`.
+    #[must_use]
+    pub fn new(package: &str, path: &str) -> Self {
         Self {
             package: package.to_owned(),
             path: path.to_owned(),
@@ -670,7 +731,8 @@ impl Origin {
     }
 
     /// The origin of a value the package computes from the one at `path`.
-    pub(crate) fn derived(package: &str, path: &str) -> Self {
+    #[must_use]
+    pub fn derived(package: &str, path: &str) -> Self {
         Self {
             derived: true,
             ..Self::new(package, path)
@@ -678,16 +740,20 @@ impl Origin {
     }
 
     /// Whether the package computes the value from the one at the path.
-    pub(crate) fn is_derived(&self) -> bool {
+    #[must_use]
+    pub fn is_derived(&self) -> bool {
         self.derived
     }
 
-    pub(crate) fn package(&self) -> &str {
+    /// The package declaring the value.
+    #[must_use]
+    pub fn package(&self) -> &str {
         &self.package
     }
 
     /// The origin of a value inside this one, `inner` its path there.
-    pub(crate) fn within(&self, inner: Option<&Keys>) -> Self {
+    #[must_use]
+    pub fn within(&self, inner: Option<&Keys>) -> Self {
         match inner {
             Some(inner) => Self {
                 path: format!("{}.{}", self.path, inner.nickel()),
@@ -702,7 +768,8 @@ impl Lineage {
     /// Whether `gens.ncl` can keep another value for the unit: a registry sets it, at a field of
     /// its package that an override in `gens.ncl` replaces, not computed in `outputs`, from that
     /// field or any other.
-    pub(crate) fn keepable(&self) -> bool {
+    #[must_use]
+    pub fn keepable(&self) -> bool {
         self.source == Source::Registry
             && !self.origin.derived
             && self.origin.path.split('.').nth(1) != Some("outputs")
@@ -710,7 +777,8 @@ impl Lineage {
 }
 
 /// A commit's abbreviated hash.
-pub(crate) fn short(commit: &str) -> &str {
+#[must_use]
+pub fn short(commit: &str) -> &str {
     commit.get(..7).unwrap_or(commit)
 }
 

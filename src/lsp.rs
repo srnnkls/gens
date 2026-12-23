@@ -29,13 +29,13 @@ use nickel_lang_lsp_diagnostics::diagnostic::{DiagnosticCompat as _, LocationCom
 use serde::de::DeserializeOwned;
 
 use crate::Result;
-use crate::declaration::{Declaration, Definition};
 use crate::locate::{self, Step};
 use crate::nickel::{Nickel, Reported};
 use crate::registry;
 use crate::state::{self, Written};
 use crate::trace::{self, Address, Basis};
-use crate::unit::{Keys, ProjectFile, UnitPath, UnitSite};
+use gens_outputs::{Declaration, Definition};
+use gens_outputs::{Keys, ProjectFile, UnitPath, UnitSite};
 
 /// Serves the language server over stdin and stdout until the client shuts it down.
 pub(crate) fn serve() -> Result<()> {

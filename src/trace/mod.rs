@@ -11,14 +11,14 @@ use std::str::FromStr;
 use meros::{Cause, Current, Entry, Force, Format, Outcome, Policy, Value, ValueCause};
 
 use crate::Result;
-use crate::declaration::{Declaration, Definition, Places, Proposal};
 use crate::state::{self, Kept, State};
 use crate::sync::{self, Changed, Existing};
 use crate::target;
 use crate::text::{self, Planned};
-use crate::unit::{
+use gens_outputs::{
     Container, Keys, Lineage, ProjectFile, Provenance, Source, UnitPath, UnitSite, short,
 };
+use gens_outputs::{Declaration, Definition, Places, Proposal};
 
 mod markdown;
 mod terminal;
@@ -427,11 +427,7 @@ impl Reader<'_> {
 }
 
 /// Whether a declared value is owned whole: a table, or a list not owned element by element.
-fn frozen(
-    value: &Value,
-    claimed: Option<&crate::declaration::ClaimedFile>,
-    unit: &UnitPath,
-) -> bool {
+fn frozen(value: &Value, claimed: Option<&gens_outputs::ClaimedFile>, unit: &UnitPath) -> bool {
     let UnitPath::Declared(UnitSite::Value(unit)) = unit else {
         return false;
     };
@@ -1183,7 +1179,7 @@ mod tests {
     }
 
     /// A value gens wrote from loqui's default, `rust.format.max_width`, as `setter` set it.
-    fn part(setter: Setter, proposed: Proposed, origin: crate::unit::Origin) -> Part {
+    fn part(setter: Setter, proposed: Proposed, origin: gens_outputs::Origin) -> Part {
         Part {
             unit: None,
             held: HELD.map(str::to_owned),
@@ -1268,7 +1264,7 @@ mod tests {
             (Setter::Through, Proposed::Unknown),
             (Setter::Unregistered, Proposed::Unknown),
         ];
-        let max_width = crate::unit::Origin::new("rust", "rust.format.max_width");
+        let max_width = gens_outputs::Origin::new("rust", "rust.format.max_width");
         for (setter, proposed) in cases {
             let part = part(setter, proposed, max_width.clone());
             let said = part.setter_said(&plain).unwrap_or_default();
@@ -1279,8 +1275,8 @@ mod tests {
         }
         page.push_str("path\n");
         for origin in [
-            crate::unit::Origin::new("rust", "rust.format.max_width"),
-            crate::unit::Origin::derived("github", "github.rulesets"),
+            gens_outputs::Origin::new("rust", "rust.format.max_width"),
+            gens_outputs::Origin::derived("github", "github.rulesets"),
         ] {
             let part = part(Setter::Registry, Proposed::Unknown, origin);
             let said = part.path_said(&|text| text.to_owned()).unwrap_or_default();

@@ -13,9 +13,9 @@ use std::path::Path;
 use meros::{Comment, Declared, Policy, Schema, Target, Value, Within};
 
 use crate::Result;
-use crate::declaration::{ClaimedFile, Declaration};
 use crate::state::{State, Written};
-use crate::unit::{Container, Keys, ProjectFile, UnitSite};
+use gens_outputs::{ClaimedFile, Declaration};
+use gens_outputs::{Container, Keys, ProjectFile, UnitSite};
 
 /// Pairs each file's declared units with what was last written there; a file that is only
 /// recorded gets an empty declaration, so the units still mine are removed. Files written whole

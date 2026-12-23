@@ -26,7 +26,7 @@ use crate::nickel::{self, Nickel};
 use crate::registry;
 use crate::sources;
 use crate::sync::Change;
-use crate::unit::{ProjectFile, UnitPath, UnitSite};
+use gens_outputs::{ProjectFile, UnitPath, UnitSite};
 
 /// A value a registry exports, merged into the project as `loqui.rust`; a bare `rust` names one
 /// of the registry `gens init` declares.

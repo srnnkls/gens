@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::text::hash;
-use crate::unit::ProjectFile;
+use gens_outputs::ProjectFile;
 
 /// A project's edits and a package's change of one text, together.
 #[derive(Debug, PartialEq, Eq)]
