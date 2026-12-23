@@ -13,6 +13,7 @@
 #![expect(clippy::print_stderr, reason = "binary: reports progress and errors")]
 #![expect(clippy::print_stdout, reason = "binary: prints what a command reports")]
 
+mod answers;
 mod ask;
 mod cache;
 mod cli;
@@ -44,10 +45,11 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use gens_outputs::{Address, Basis, Change, DataFormat, Extent, Settle, Terminal, UnitPath};
-use gens_project::{Captured, Cleared, Draft, FieldPath, Held, ImportName, Kept, Named, Term};
+use gens_project::{
+    Captured, Cleared, Draft, FieldPath, Filled, Held, ImportName, Kept, Named, Term,
+};
 use gens_registries::{Dir, Pins, RegistryName};
 
-use crate::ask::Prompts;
 use crate::cli::{Cli, Command, InitArgs, SyncArgs};
 use crate::sync::{Action, Verdict};
 
@@ -249,24 +251,34 @@ fn value_at(root: &Path, address: &Address) -> Result<Option<Term>> {
     Ok(held.and_then(|value| value.try_into().ok()))
 }
 
-/// Fills the values `gens.ncl` leaves out, in one record with the ones `--set` gives.
+/// Fills the values `gens.ncl` leaves out, in one record with the ones `--set` gives: as the
+/// person at the terminal answers, or from the host.
 fn capture(
     root: &Path,
     declaration: &Path,
     mut draft: Draft,
-    prompts: Option<&mut dyn Prompts>,
+    interactive: bool,
 ) -> Result<Vec<Captured>> {
-    let captures = registry::captured(root, prompts)?;
-    for left in &captures.left_out {
-        eprintln!("warning: {left}");
-    }
-    if !captures.set.is_empty() {
-        draft.fill(&captures.set)?;
+    let unfilled = registry::unfilled(root)?;
+    let captured = if interactive {
+        unfilled.answered(ask::ask)?
+    } else {
+        let mut captured = Vec::new();
+        for filled in unfilled.filled()? {
+            match filled {
+                Filled::Set(value) => captured.push(value),
+                Filled::LeftOut(left) => eprintln!("warning: {left}"),
+            }
+        }
+        captured
+    };
+    if !captured.is_empty() {
+        draft.fill(&captured)?;
         if let Some(text) = draft.text() {
             fs::write(declaration, text)?;
         }
     }
-    Ok(captures.set)
+    Ok(captured)
 }
 
 /// The value `--set` gives a path: `PATH:=TERM` a Nickel term, `PATH=VALUE` a string as
@@ -372,11 +384,8 @@ fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {
     if let Some(text) = &text {
         fs::write(&declaration, text)?;
     }
-    let mut terminal = (!yes && asking()).then_some(ask::Terminal);
-    let prompts = terminal
-        .as_mut()
-        .map(|terminal| terminal as &mut dyn Prompts);
-    let synced = capture(&root, &declaration, draft, prompts).and_then(|captured| {
+    let interactive = !yes && asking();
+    let synced = capture(&root, &declaration, draft, interactive).and_then(|captured| {
         Ok((
             captured,
             sync_keeping(&root, &declaration, &BTreeMap::new(), &settle.0)?,

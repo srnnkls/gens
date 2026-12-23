@@ -9,7 +9,7 @@ use gens_outputs::{
     Reach, Refusal, Text, UnitSite,
 };
 use gens_project::{
-    Captured, Entry, Failure, FieldPath, Filled, FromHost, Giver, LeftOut, settable,
+    Asking, Captured, Entry, Failure, FieldPath, Filled, FromHost, Giver, Step, settable,
 };
 use gens_registries::{CORE, Dir, Graph, MIN_VERSION, MinVersion, Pins, Registry, RegistryName};
 use meros::{Comment, Declared, Policy, Slot, Value, Within};
@@ -24,7 +24,7 @@ use nickel_lang_core::term::record::Field;
 use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
 use crate::Result;
-use crate::ask::{Interview, Prompts};
+use crate::answers::{self, Known};
 use crate::cache;
 use crate::defaults;
 use crate::files;
@@ -341,15 +341,14 @@ impl std::fmt::Display for Unset {
     }
 }
 
-/// What `gens init` makes of the values `gens.ncl` leaves out.
-#[derive(Default)]
-pub(crate) struct Captures {
-    pub(crate) set: Vec<Captured>,
-    pub(crate) left_out: Vec<LeftOut>,
+/// The values `gens.ncl` leaves out, with the Nickel that evaluated it.
+pub(crate) struct Unfilled {
+    nickel: Nickel,
+    unset: Vec<Unset>,
 }
 
-/// What `gens init` fills: every value left out as `prompts` answers, else the marked from the host.
-pub(crate) fn captured(root: &Path, prompts: Option<&mut dyn Prompts>) -> Result<Captures> {
+/// What `gens init` has to fill.
+pub(crate) fn unfilled(root: &Path) -> Result<Unfilled> {
     let Loaded {
         mut nickel,
         declaration,
@@ -361,49 +360,56 @@ pub(crate) fn captured(root: &Path, prompts: Option<&mut dyn Prompts>) -> Result
         Access::Init,
         &Drafts::new(),
     )?;
-    let mut captures = Captures::default();
     let unset = unset(&mut nickel, declaration)?;
-    if let Some(prompts) = prompts {
-        let mut interview = Interview {
-            nickel: &mut nickel,
-            prompts,
-        };
-        for Unset { path, field, init } in unset {
+    Ok(Unfilled { nickel, unset })
+}
+
+impl Unfilled {
+    /// What the host gives each value marked `gens.Init`.
+    pub(crate) fn filled(mut self) -> Result<Vec<Filled>> {
+        let mut filled = Vec::new();
+        for unset in self.unset {
+            let optional = unset.may_stay_absent();
+            let Some((default, value)) = unset.init else {
+                continue;
+            };
+            let given = match self.nickel.deep(value) {
+                Ok(value) => Ok(project::evaluated(&value)?),
+                Err(error) => {
+                    let report = error.to_string();
+                    let headline = nickel::headline(&report).to_owned();
+                    Err(Failure { headline, report })
+                }
+            };
+            let value = FromHost {
+                path: unset.path,
+                default,
+                optional,
+            };
+            filled.push(value.filled(given)?);
+        }
+        Ok(filled)
+    }
+
+    /// What `ask` answers for each value.
+    pub(crate) fn answered(
+        mut self,
+        mut ask: impl FnMut(Asking<Known>) -> Result<Step<Known>>,
+    ) -> Result<Vec<Captured>> {
+        let mut captured = Vec::new();
+        for Unset { path, field, init } in self.unset {
             let suggested = init.map(|(_, default)| default);
-            if let Some(value) = interview.ask(&path, &field, suggested)? {
-                captures.set.push(Captured {
+            let wanted = answers::wanted(&mut self.nickel, path.clone(), field, suggested);
+            if let Some(value) = answers::answered(&mut self.nickel, wanted, &mut ask)? {
+                captured.push(Captured {
                     path,
                     value,
                     from: Giver::Answer,
                 });
             }
         }
-        return Ok(captures);
+        Ok(captured)
     }
-    for unset in unset {
-        let optional = unset.may_stay_absent();
-        let Some((from, default)) = unset.init else {
-            continue;
-        };
-        let given = match nickel.deep(default) {
-            Ok(value) => Ok(project::evaluated(&value)?),
-            Err(error) => {
-                let report = error.to_string();
-                let headline = nickel::headline(&report).to_owned();
-                Err(Failure { headline, report })
-            }
-        };
-        let value = FromHost {
-            path: unset.path,
-            default: from,
-            optional,
-        };
-        match value.filled(given)? {
-            Filled::Set(value) => captures.set.push(value),
-            Filled::LeftOut(left) => captures.left_out.push(left),
-        }
-    }
-    Ok(captures)
 }
 
 fn unset(nickel: &mut Nickel, declaration: NickelValue) -> Result<Vec<Unset>> {
