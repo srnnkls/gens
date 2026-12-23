@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use crate::Result;
 use crate::cache;
-use crate::text::hash;
 
 /// The core library's files, by their path inside it.
 const FILES: [(&str, &str); 6] = [
@@ -33,7 +32,7 @@ pub(crate) fn path() -> Result<PathBuf> {
         .flatten()
         .copied()
         .collect();
-    Ok(cache::store()?.join(format!("gens-{VERSION}-{}", &hash(&bytes)[..16])))
+    Ok(cache::store()?.join(format!("gens-{VERSION}-{}", cache::key(&bytes))))
 }
 
 /// Writes the core library to its directory, unless it is there.

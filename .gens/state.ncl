@@ -692,7 +692,7 @@
         "bans.deny[crate=\"gens\"]" = { owned = "8909507c0bd9995d2988cf65369f8224956c8cd25bbffc9a47d298365705019c" },
         "bans.deny[crate=\"gens-git\"]" = { owned = "bb296e3ba6a86f60df51bfb591a5422e1ef59ec6a541fd99676e523a611c8543" },
         "bans.deny[crate=\"gens-outputs\"]" = { owned = "95b62c5a42a7bdb2e8c72a14982c0d400ad266182357414a3e18469246e429a1" },
-        "bans.deny[crate=\"gens-registries\"]" = { owned = "d9ecb28f912330e1221a7cd9b9e09c5ef16b67b45b35f81bb9784adde966c2bd" },
+        "bans.deny[crate=\"gens-registries\"]" = { owned = "ce00434a030fc45821786ee1810e3cb071c3227b63c0bad0dc598bf1205dabc6" },
         "bans.multiple-versions" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
         "bans.wildcards" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
         "graph.all-features" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },

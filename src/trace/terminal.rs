@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use gens_outputs::Extent;
+
 use super::{Part, Place, Setter, Tone, Trace, plain};
 
 /// A trace as the terminal shows it: colored where `color` holds.
@@ -34,7 +36,7 @@ impl Terminal<'_> {
 impl fmt::Display for Terminal<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.trace.parts.as_slice() {
-            [part] if part.unit == self.trace.address.unit => self.single(f, part),
+            [part] if part.extent == self.trace.address.extent => self.single(f, part),
             _ => self.several(f),
         }
     }
@@ -49,7 +51,7 @@ impl Terminal<'_> {
         let address = &trace.address;
         match &part.held {
             Some(held) => writeln!(f, "{address} = {held}")?,
-            None if part.unit.is_none() => writeln!(f, "{address}, written whole")?,
+            None if part.extent == Extent::Whole => writeln!(f, "{address}, written whole")?,
             None => writeln!(f, "{address}, not in the file")?,
         }
         let (tone, said) = part.standing_said();
@@ -120,7 +122,7 @@ impl Terminal<'_> {
             .parts
             .iter()
             .map(|part| {
-                let (key, cell) = part.columns(address.unit.as_ref());
+                let (key, cell) = part.columns(&address.extent);
                 let held = cell.shown(&code);
                 let mut said = part.row_said(&link);
                 if !settled {
@@ -151,7 +153,7 @@ impl Terminal<'_> {
         }
         for part in &trace.parts {
             if let Some(resolution) = part.resolution_said() {
-                let (key, cell) = part.columns(address.unit.as_ref());
+                let (key, cell) = part.columns(&address.extent);
                 writeln!(f, "  {key} {}: {resolution}", cell.shown(&code))?;
             }
         }

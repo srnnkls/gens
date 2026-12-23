@@ -10,12 +10,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use gens_outputs::{
+    ClaimedFile, ClaimedValues, Container, Declaration, Keys, ProjectFile, State, UnitSite,
+    WrittenValues,
+};
 use meros::{Comment, Declared, Policy, Schema, Target, Value, Within};
 
 use crate::Result;
-use crate::state::{State, Written};
-use gens_outputs::{ClaimedFile, Declaration};
-use gens_outputs::{Container, Keys, ProjectFile, UnitSite};
 
 /// Pairs each file's declared units with what was last written there; a file that is only
 /// recorded gets an empty declaration, so the units still mine are removed. Files written whole
@@ -25,29 +26,34 @@ pub(crate) fn targets(
     declaration: &Declaration,
     state: &State,
 ) -> Result<Vec<Target>> {
-    let files: BTreeSet<&ProjectFile> = declaration.files().chain(state.files()).collect();
+    let recorded = state.iter().map(|(file, _)| file);
+    let files: BTreeSet<&ProjectFile> = declaration.files().chain(recorded).collect();
     files
         .into_iter()
-        .filter(|file| match declaration.file(file) {
-            Some(_) => declaration.text_lineage(file).is_none(),
-            None => state.get(file).is_some_and(|last| last.text.is_none()),
+        .filter_map(|file| {
+            let last = state.values(file);
+            match (declaration.file(file), last) {
+                (Some(ClaimedFile::Values(declared)), last) => {
+                    Some((file, declared.format, Some(declared), last))
+                }
+                (None, Some(last)) => Some((file, last.format, None, Some(last))),
+                (Some(ClaimedFile::Whole(_)), _) | (None, None) => None,
+            }
         })
-        .map(|file| {
-            let declared = declaration.file(file);
-            let last = state.get(file);
+        .map(|(file, format, declared, last)| {
             let schema = schema(containers(declared, last))?;
             let declaration = declared
                 .map_or_else(BTreeMap::new, whole)
                 .into_iter()
                 .map(|(keys, mut declared)| {
-                    if !file.holds_comments() {
+                    if !format.holds_comments() {
                         declared.comments.clear();
                     }
                     Ok((keys.to_meros()?, declared))
                 })
                 .collect::<Result<_>>()?;
             Ok(Target {
-                format: file.format()?,
+                format: format.meros(),
                 file: file.under(root),
                 schema,
                 declaration,
@@ -65,7 +71,7 @@ fn schema(containers: BTreeMap<Keys, Container>) -> Result<Schema> {
 }
 
 /// The declared units with the tables of each keyed list gathered into it, as meros takes them.
-fn whole(claimed: &ClaimedFile) -> BTreeMap<Keys, Declared> {
+fn whole(claimed: &ClaimedValues) -> BTreeMap<Keys, Declared> {
     let mut whole = BTreeMap::new();
     let mut lists: BTreeMap<&Keys, (Vec<Value>, Vec<Comment>)> = BTreeMap::new();
     for (site, claim) in &claimed.units {
@@ -99,8 +105,8 @@ fn whole(claimed: &ClaimedFile) -> BTreeMap<Keys, Declared> {
 /// The containers of one file: those declared now, and those last written that lie neither at
 /// nor inside a value or a list declared now.
 pub(crate) fn containers(
-    declared: Option<&ClaimedFile>,
-    last: Option<&Written>,
+    declared: Option<&ClaimedValues>,
+    last: Option<&WrittenValues>,
 ) -> BTreeMap<Keys, Container> {
     let mut containers = last.map_or_default(|last| last.containers.clone());
     if let Some(declared) = declared {

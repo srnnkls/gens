@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use gens_outputs::TextHash;
+
 use crate::Result;
 
 /// gens's directory in the user's cache.
@@ -18,4 +20,9 @@ pub(crate) fn dir() -> Result<PathBuf> {
 /// core library.
 pub(crate) fn store() -> Result<PathBuf> {
     Ok(dir()?.join("sources"))
+}
+
+/// The name gens caches what `bytes` identify under.
+pub(crate) fn key(bytes: &[u8]) -> String {
+    TextHash::of(bytes).to_string()[..16].to_owned()
 }

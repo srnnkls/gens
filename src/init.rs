@@ -9,6 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 
+use gens_outputs::{Address, Extent, UnitPath, UnitSite};
 use gens_registries::{Commit, GitUrl, Registry, RegistryName};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
@@ -26,7 +27,6 @@ use crate::nickel::{self, Nickel};
 use crate::registry;
 use crate::sources;
 use crate::sync::Change;
-use gens_outputs::{ProjectFile, UnitPath, UnitSite};
 
 /// A value a registry exports, merged into the project as `loqui.rust`; a bare `rust` names one
 /// of the registry `gens init` declares.
@@ -286,25 +286,20 @@ fn merges<'a>(entries: impl Iterator<Item = &'a Entry>) -> String {
 
 /// A value the project held where a package declares another, kept as an override in `gens.ncl`.
 pub(crate) struct Kept {
-    file: ProjectFile,
-    unit: Option<UnitPath>,
+    address: Address,
     at: Entry,
 }
 
 impl Kept {
     /// The unit kept, or the file written whole.
-    pub(crate) fn address(&self) -> (ProjectFile, Option<UnitPath>) {
-        (self.file.clone(), self.unit.clone())
+    pub(crate) fn address(&self) -> Address {
+        self.address.clone()
     }
 }
 
 impl fmt::Display for Kept {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.file)?;
-        if let Some(unit) = &self.unit {
-            write!(f, "#{unit}")?;
-        }
-        write!(f, ": kept in gens.ncl as {}", self.at)
+        write!(f, "{}: kept in gens.ncl as {}", self.address, self.at)
     }
 }
 
@@ -317,7 +312,8 @@ pub(crate) fn keep<'a>(
     let mut nickel = Nickel::new([]);
     let mut kept = Vec::new();
     let mut overrides = BTreeMap::new();
-    for (file, unit, lineage) in changes.into_iter().filter_map(Change::keepable) {
+    for (address, lineage) in changes.into_iter().filter_map(Change::keepable) {
+        let file = &address.file;
         let origin = lineage.origin.to_string();
         let at = nickel
             .parse_text(Path::new("lineage"), origin, |ast| {
@@ -326,29 +322,26 @@ pub(crate) fn keep<'a>(
             .ok()
             .flatten();
         let Some(at) = at else { continue };
-        let value = match unit {
-            None => Term::Data(serde_json::Value::String(fs::read_to_string(
+        let value = match &address.extent {
+            Extent::Whole => Term::Data(serde_json::Value::String(fs::read_to_string(
                 file.under(root),
             )?)),
-            Some(unit) => {
-                let UnitPath::Declared(site) = unit else {
-                    continue;
-                };
+            Extent::Unit(UnitPath::Element { .. }) => continue,
+            Extent::Unit(UnitPath::Declared(site)) => {
                 let data = nickel
                     .data_at(&file.under(root), site.keys().as_slice())?
-                    .ok_or_else(|| format!("{file}#{unit}: no value"))?;
+                    .ok_or_else(|| format!("{address}: no value"))?;
                 Term::Data(match site {
                     UnitSite::Value(_) => data,
                     UnitSite::Listed(listed) => listed
                         .among(data)
-                        .ok_or_else(|| format!("{file}#{unit}: no table"))?,
+                        .ok_or_else(|| format!("{address}: no table"))?,
                 })
             }
         };
         if insert(&mut overrides, &at, value) {
             kept.push(Kept {
-                file: file.clone(),
-                unit: unit.cloned(),
+                address: address.clone(),
                 at: Entry(at),
             });
         }

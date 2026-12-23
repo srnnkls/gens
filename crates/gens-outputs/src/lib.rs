@@ -9,14 +9,27 @@
 )]
 #![deny(clippy::wildcard_enum_match_arm)]
 
+mod address;
 mod declaration;
+mod file;
+mod origin;
+mod output;
+mod places;
+mod state;
 mod unit;
 
+pub use address::{Address, Extent, MalformedAddress};
 pub use declaration::{
-    Claim, ClaimedFile, Declaration, Definition, FileDeclaration, OutputDeclaration, Overlap,
-    Places, Proposal, Refusal, Text,
+    Claim, ClaimedFile, ClaimedText, ClaimedValues, Claims, Declaration, Overlap,
 };
-pub use unit::{
-    Container, FileError, Keys, Lineage, Listed, MalformedOrigin, MalformedUnit, Misnamed, Origin,
-    ProjectFile, Provenance, Source, UnitPath, UnitSite, short,
+pub use file::{DataFormat, FileError, NoFormat, ProjectFile};
+pub use origin::{Lineage, MalformedOrigin, Origin, PackageName, Provenance, Reach, Source};
+pub use output::{
+    Definition, Holds, Output, OutputFile, OutputUnit, OutputValues, Proposal, Provider, Refusal,
+    Setting, Text,
 };
+pub use places::Places;
+pub use state::{
+    Acquired, Kept, NotAHash, State, TextHash, Written, WrittenText, WrittenUnit, WrittenValues,
+};
+pub use unit::{Container, Keys, Listed, MalformedUnit, Misnamed, UnitPath, UnitSite};

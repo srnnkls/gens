@@ -34,7 +34,7 @@ let loqui = import loqui in
     crates = {
       gens.dependencies = { gens-git = {}, gens-outputs = {}, gens-registries = {} },
       gens-git.dependencies.gens-registries = {},
-      gens-outputs = {},
+      gens-outputs.dependencies.gens-registries = {},
       gens-registries = {},
     },
   },

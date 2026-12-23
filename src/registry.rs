@@ -3,9 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use gens_registries::{
-    CORE, Commit, Dir, Graph, MIN_VERSION, MinVersion, Pins, Registry, RegistryName,
+use gens_outputs::{
+    Claims, Container, DataFormat, Declaration, Definition, Holds, Keys, Origin, Output,
+    OutputFile, OutputUnit, OutputValues, PackageName, Places, ProjectFile, Provenance, Provider,
+    Reach, Refusal, Text, UnitSite,
 };
+use gens_registries::{CORE, Dir, Graph, MIN_VERSION, MinVersion, Pins, Registry, RegistryName};
 use meros::{Comment, Declared, Policy, Slot, Value, Within};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::{FieldDef, FieldPathElem};
@@ -19,6 +22,7 @@ use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
 use crate::Result;
 use crate::ask::{Interview, Prompts};
+use crate::cache;
 use crate::defaults;
 use crate::files;
 use crate::graph;
@@ -27,10 +31,6 @@ use crate::init::{self, Entry, Term};
 use crate::nickel::{self, Line, Nickel, Sources};
 use crate::sources;
 use crate::unread;
-use gens_outputs::{Container, Keys, Origin, ProjectFile, Provenance, Source, UnitSite};
-use gens_outputs::{
-    Declaration, Definition, FileDeclaration, OutputDeclaration, Places, Refusal, Text,
-};
 
 pub(crate) const DECLARATION: &str = "gens.ncl";
 /// The field of a package that names the values it writes into which files.
@@ -80,24 +80,23 @@ pub(crate) fn declaration(
             );
         }
     }
-    let registries: BTreeMap<String, PathBuf> = graph
+    let registries: BTreeMap<RegistryName, PathBuf> = graph
         .iter()
         .filter(|(key, _)| graph.declares(key))
-        .map(|(key, found)| (key.to_string(), graph::path(&found.dir).to_owned()))
+        .map(|(key, found)| (key.as_str().into(), graph::path(&found.dir).to_owned()))
         .collect();
     let merged = merged(root, drafts)?;
     let (proposed, providers) = proposals(&mut nickel, &registries, &merged, &declaration)?;
     let provided: Vec<&Unset> = absent
         .iter()
         .copied()
-        .filter(|unset| providers.contains_key(&unset.keys[0]))
+        .filter(|unset| providers.contains_key(unset.keys[0].as_str()))
         .collect();
     let proposed = without(&mut nickel, root, "proposed.ncl", proposed, &provided)?;
-    let proposed: Vec<OutputDeclaration> =
-        packages(&mut nickel, proposed, &place, Evaluation::Partial)?
-            .into_values()
-            .flat_map(|package| package.outputs)
-            .collect();
+    let proposed: Vec<Output> = packages(&mut nickel, proposed, &place, Evaluation::Partial)?
+        .into_values()
+        .flat_map(|package| package.outputs)
+        .collect();
     let generated = project_dir(root)?;
     let mut dirs: BTreeMap<String, PathBuf> = graph
         .iter()
@@ -119,30 +118,26 @@ pub(crate) fn declaration(
         root: root.to_owned(),
         dirs,
     };
-    let packaged = |file: &Path| places.packaged(file);
-    let outputs = declared
+    let claims: Vec<Claims> = declared
         .into_values()
         .flat_map(|package| package.outputs)
-        .map(|mut output| {
-            match providers.get(output.origin.package()) {
-                Some(registry) => {
-                    output.note_project_values(&proposed, &packaged);
-                    output.registry = Some(Provenance {
-                        registry: registry.clone(),
-                        commit: graph
-                            .get(registry)
-                            .and_then(|found| found.commit.as_ref())
-                            .map(Commit::to_string),
-                    });
-                }
-                None => output.note_unregistered(),
-            }
-            output
+        .map(|output| {
+            let registry = providers
+                .get(output.origin.package())
+                .map(|registry| Provenance {
+                    registry: registry.clone(),
+                    commit: graph
+                        .get(registry.as_str())
+                        .and_then(|found| found.commit.clone()),
+                });
+            output.claims(registry.as_ref().map(|registry| Provider {
+                registry,
+                proposed: &proposed,
+                places: &places,
+            }))
         })
         .collect();
-    let mut declaration = Declaration::combine(outputs)?;
-    declaration.places = places;
-    Ok(declaration)
+    Ok(Declaration::combine(claims, places)?)
 }
 
 /// The unsaved text of files an editor holds, by path.
@@ -235,8 +230,8 @@ pub(crate) fn imports(
 
 /// The project's directory in gens's cache, which holds what gens writes for it.
 pub(crate) fn project_dir(root: &Path) -> Result<PathBuf> {
-    let digest = crate::text::hash(root.as_os_str().as_encoded_bytes());
-    Ok(crate::cache::dir()?.join("projects").join(&digest[..16]))
+    let key = cache::key(root.as_os_str().as_encoded_bytes());
+    Ok(cache::dir()?.join("projects").join(key))
 }
 
 struct Loaded {
@@ -527,7 +522,7 @@ fn merged(root: &Path, drafts: &Drafts) -> Result<BTreeSet<Entry>> {
 /// A package as evaluated: the packages it requires and what its outputs declare.
 struct Package {
     requires: Vec<String>,
-    outputs: Vec<OutputDeclaration>,
+    outputs: Vec<Output>,
 }
 
 /// How outputs are placed into the project's files: `gens.place` given the core library's layouts,
@@ -611,7 +606,7 @@ fn packages(
 struct Binding {
     keys: Vec<String>,
     origin: String,
-    derived: bool,
+    reach: Reach,
 }
 
 /// The values a package's `outputs` writes, read from where `outputs` is defined: each file's
@@ -664,13 +659,13 @@ fn bindings(
             bindings.extend(mine.into_iter().map(|binding| Binding {
                 keys: binding.keys.clone(),
                 origin: binding.origin.clone(),
-                derived: binding.derived,
+                reach: binding.reach,
             }));
         } else {
             bindings.push(Binding {
                 origin: defined_in(package, &path),
                 keys: path,
-                derived: false,
+                reach: Reach::Direct,
             });
         }
     }
@@ -699,7 +694,7 @@ fn tabled(
             Binding {
                 origin: defined_in(package, table),
                 keys: table.to_vec(),
-                derived: false,
+                reach: Reach::Direct,
             }
         });
     }
@@ -807,7 +802,7 @@ impl Walk<'_> {
                 keys: keys.clone(),
                 origin: source_text(ast, self.text)
                     .unwrap_or_else(|| defined_in(self.package, keys)),
-                derived: false,
+                reach: Reach::Direct,
             }),
             _ => {
                 let read = self.reads(ast);
@@ -819,12 +814,12 @@ impl Walk<'_> {
                             .map(|name| ident_quoted(Ident::new(name)))
                             .collect::<Vec<_>>()
                             .join("."),
-                        derived: true,
+                        reach: Reach::Computed,
                     },
                     _ => Binding {
                         keys: keys.clone(),
                         origin: defined_in(self.package, keys),
-                        derived: false,
+                        reach: Reach::Direct,
                     },
                 };
                 self.into.push(binding);
@@ -888,7 +883,7 @@ fn declare(
     outputs: &NickelValue,
     binding: &Binding,
     place: &Placement,
-) -> Result<OutputDeclaration> {
+) -> Result<Output> {
     let mut value = outputs.clone();
     let mut policy = Policy::Enforce;
     let mut executable = false;
@@ -904,6 +899,7 @@ fn declare(
         }
         value = nickel::field(&record, key).ok_or(format!("{package}: no output {key}"))?;
     }
+    let origin = Origin::new(package.into(), binding.origin.clone());
     let evaluated = nickel.deep(value.clone())?;
     if let ([file], Some(text)) = (binding.keys.as_slice(), evaluated.as_string()) {
         let sources = nickel.sources();
@@ -914,26 +910,16 @@ fn declare(
             )
             .into());
         }
-        let declaration = FileDeclaration {
-            text: Some(Text {
-                body: text.as_str().to_owned(),
-                policy,
-                source: Source::Registry,
-                defined,
-                proposal: None,
-                set_in: None,
-                executable,
-            }),
-            ..FileDeclaration::default()
-        };
-        return Ok(OutputDeclaration {
-            origin: if binding.derived {
-                Origin::derived(package, &binding.origin)
-            } else {
-                Origin::new(package, &binding.origin)
-            },
-            registry: None,
-            files: BTreeMap::from([(ProjectFile::parse(file)?, declaration)]),
+        let text = OutputFile::Whole(Text {
+            body: text.as_str().to_owned(),
+            policy,
+            defined,
+            executable,
+        });
+        return Ok(Output {
+            origin,
+            reach: binding.reach,
+            files: BTreeMap::from([(ProjectFile::parse(file)?, text)]),
         });
     }
     if executable {
@@ -954,28 +940,21 @@ fn declare(
     let placed = nickel.apply(place.place.clone(), [nested]);
     let placed = nickel.deep(placed)?;
     let mut files = files_declared(&placed, &policy, nickel.sources())?;
-    for declaration in files.values_mut() {
-        declaration.inner = declaration
-            .units
-            .keys()
-            .filter_map(|unit| {
-                let at = unit.declared_at();
-                inner
-                    .iter()
-                    .filter(|inner| at.as_slice().ends_with(inner.as_slice()))
-                    .max_by_key(|inner| inner.as_slice().len())
-                    .map(|inner| (unit.clone(), inner.clone()))
-            })
-            .collect();
+    for (site, unit) in files.values_mut().flat_map(|values| &mut values.units) {
+        let at = site.declared_at();
+        unit.inner = inner
+            .iter()
+            .filter(|inner| at.as_slice().ends_with(inner.as_slice()))
+            .max_by_key(|inner| inner.as_slice().len())
+            .cloned();
     }
-    Ok(OutputDeclaration {
-        origin: if binding.derived {
-            Origin::derived(package, &binding.origin)
-        } else {
-            Origin::new(package, &binding.origin)
-        },
-        registry: None,
-        files,
+    Ok(Output {
+        origin,
+        reach: binding.reach,
+        files: files
+            .into_iter()
+            .map(|(file, values)| (file, OutputFile::Values(values)))
+            .collect(),
     })
 }
 
@@ -1029,10 +1008,10 @@ fn package_fields(record: &NickelValue) -> Result<Vec<(String, NickelValue)>> {
 /// as `& loqui.rust`.
 fn proposals(
     nickel: &mut Nickel,
-    registries: &BTreeMap<String, PathBuf>,
+    registries: &BTreeMap<RegistryName, PathBuf>,
     merged: &BTreeSet<Entry>,
     declaration: &NickelValue,
-) -> Result<(NickelValue, BTreeMap<String, String>)> {
+) -> Result<(NickelValue, BTreeMap<PackageName, RegistryName>)> {
     let project = nickel.shallow(declaration.clone())?;
     let mut proposed = nickel.record([]);
     let mut providers = BTreeMap::new();
@@ -1040,7 +1019,7 @@ fn proposals(
         let index = nickel.load_package(dir)?;
         let index = nickel.shallow(index)?;
         for (key, entry) in nickel::fields(&index) {
-            if !merged.contains(&Entry::of(name, key)) {
+            if !merged.contains(&Entry::of(name.as_str(), key)) {
                 continue;
             }
             let Some(entry) = entry.value_with_pending_contracts() else {
@@ -1050,7 +1029,7 @@ fn proposals(
             let packages: Vec<&str> = nickel::fields(&entry).map(|(name, _)| name).collect();
             if !packages.is_empty() {
                 for (package, value) in fields(&entry)? {
-                    defaults::require(nickel, name, &package, value)?;
+                    defaults::require(nickel, name.as_str(), &package, value)?;
                 }
                 let given = inputs(nickel, entry.clone(), project.clone())?;
                 let given = nickel.record(
@@ -1062,7 +1041,7 @@ fn proposals(
                 providers.extend(
                     packages
                         .iter()
-                        .map(|package| ((*package).to_owned(), name.clone())),
+                        .map(|package| ((*package).into(), name.clone())),
                 );
                 proposed = nickel.merge(proposed, entry);
             }
@@ -1117,7 +1096,7 @@ fn files_declared(
     files: &NickelValue,
     policy: &Policy,
     sources: Sources<'_>,
-) -> Result<BTreeMap<ProjectFile, FileDeclaration>> {
+) -> Result<BTreeMap<ProjectFile, OutputValues>> {
     let mut comments = Comments {
         sources,
         claimed: BTreeSet::new(),
@@ -1132,9 +1111,13 @@ fn files_declared(
                 return Err(format!("{file}: expected a record of values, or text").into());
             }
             let file = ProjectFile::parse(file)?;
-            file.format()?;
             let mut split = Split {
-                into: FileDeclaration::default(),
+                into: OutputValues {
+                    format: DataFormat::of(&file)?,
+                    units: BTreeMap::new(),
+                    containers: BTreeMap::new(),
+                    refused: BTreeMap::new(),
+                },
                 comments: &mut comments,
             };
             for (key, name, field) in nickel::named_fields(values) {
@@ -1150,7 +1133,7 @@ fn files_declared(
 /// Splits an output's values into the units one file declares, with the comments written
 /// beside them in data files.
 struct Split<'s, 'n> {
-    into: FileDeclaration,
+    into: OutputValues,
     comments: &'s mut Comments<'n>,
 }
 
@@ -1193,6 +1176,11 @@ impl Split<'_, '_> {
                     Ok(())
                 }
                 (tag @ ("Refuse" | "Alone"), Some(refused)) => {
+                    let holds = if tag == "Alone" {
+                        Holds::WhileCrowded
+                    } else {
+                        Holds::Always
+                    };
                     let field = |field_name| {
                         nickel::fields(refused)
                             .find(|(key, _)| *key == field_name)
@@ -1205,7 +1193,7 @@ impl Split<'_, '_> {
                         path.clone(),
                         Refusal {
                             reason: reason.as_str().to_owned(),
-                            crowded: tag == "Alone",
+                            holds,
                         },
                     );
                     let value = field("value").ok_or(format!("{path}: a refusal has a value"))?;
@@ -1301,22 +1289,20 @@ impl Split<'_, '_> {
         declared: Value,
         policy: &Policy,
     ) {
-        let named = || self.comments.sources.definition(name);
-        if let Some(defined) = own.first().cloned().or_else(named) {
-            self.into.defined.insert(path.clone(), defined);
-        }
-        self.into.own.insert(path.clone(), own);
         let mut comments = Vec::new();
         self.comments.line(name, expr, &[], &mut comments);
         self.comments.inside(expr, &mut Vec::new(), &mut comments);
-        self.into.units.insert(
-            path,
-            Declared {
+        let unit = OutputUnit {
+            declared: Declared {
                 value: declared,
                 policy: policy.clone(),
                 comments,
             },
-        );
+            inner: None,
+            own,
+            named: self.comments.sources.definition(name),
+        };
+        self.into.units.insert(path, unit);
     }
 }
 

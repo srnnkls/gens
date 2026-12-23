@@ -11,9 +11,9 @@ use std::path::PathBuf;
 
 use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Id, Parser, Subcommand};
+use gens_outputs::Address;
 
 use crate::init::Entry;
-use crate::trace::Address;
 
 /// Keeps a project's files aligned with the packages its `gens.ncl` declares.
 #[derive(Debug, Parser)]

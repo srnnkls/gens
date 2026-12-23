@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use codespan_reporting::diagnostic::Diagnostic;
 use codespan_reporting::term::termcolor::NoColor;
+use gens_outputs::Definition;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::{FieldDef, FieldPathElem, Record};
 use nickel_lang_core::ast::{Ast, AstAlloc, Node};
@@ -25,7 +26,6 @@ use nickel_lang_core::term::record::{Field, RecordData};
 use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
 use crate::Result;
-use gens_outputs::Definition;
 
 /// The file `import <package>` loads.
 const PACKAGE_INDEX: &str = "main.ncl";

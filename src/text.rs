@@ -4,21 +4,19 @@
 //! A seeded file is gens's on the same terms until its first edit, which leaves it to the project.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
+use gens_outputs::{
+    Address, ClaimedText, Declaration, Kept, ProjectFile, State, Text, TextHash, WrittenText,
+};
 use meros::{Cause, Policy, ValueCause};
-use sha2::{Digest, Sha256};
 
 use crate::Result;
 use crate::merge::{self, Merged};
-use crate::state::{Kept, State, WrittenText};
 use crate::sync::{self, Changed, Existing, Stop};
-use gens_outputs::ProjectFile;
-use gens_outputs::{Declaration, Text};
 
 /// What a sync does to one file written whole, and the record it leaves.
 #[derive(Debug)]
@@ -28,7 +26,7 @@ pub(crate) struct Planned {
     pub(crate) written: Option<WrittenText>,
     path: PathBuf,
     /// The hash of what the file held when planned.
-    pub(crate) read: Option<String>,
+    pub(crate) read: Option<TextHash>,
     write: Write,
     executable: bool,
 }
@@ -49,10 +47,13 @@ pub(crate) fn plan(
     state: &State,
     existing: &Existing,
 ) -> Result<Vec<Planned>> {
-    let declared: BTreeMap<&ProjectFile, &Text> = declaration.texts().collect();
-    let recorded: BTreeMap<&ProjectFile, &WrittenText> = state
+    let declared: BTreeMap<&ProjectFile, &ClaimedText> = declaration
         .files()
-        .filter_map(|file| Some((file, state.get(file)?.text.as_ref()?)))
+        .filter_map(|file| Some((file, declaration.whole(file)?)))
+        .collect();
+    let recorded: BTreeMap<&ProjectFile, &WrittenText> = state
+        .iter()
+        .filter_map(|(file, _)| Some((file, state.whole(file)?)))
         .collect();
     let files: BTreeSet<&ProjectFile> = declared.keys().chain(recorded.keys()).copied().collect();
     files
@@ -60,35 +61,35 @@ pub(crate) fn plan(
         .map(|file| {
             let path = file.under(root);
             let bytes = sync::held(root, file)?;
-            let read = bytes.as_deref().map(hash);
+            let read = bytes.as_deref().map(TextHash::of);
             let recorded = recorded.get(file).copied();
-            let executable = declared.get(file).is_some_and(|text| text.executable);
+            let executable = declared
+                .get(file)
+                .is_some_and(|claimed| claimed.text.executable);
             let bare = executable && read.is_some() && !executes(&path)?;
-            let (changed, write, written) = if let Some(text) = declared.get(file) {
-                let origin = declaration
-                    .text_lineage(file)
-                    .map(|lineage| lineage.origin)
-                    .ok_or("a declared text has an origin")?;
-                let agrees = read.as_deref() == Some(hash(text.body.as_bytes()).as_str());
-                let takes = existing.takes(file, None, agrees);
+            let (changed, write, written) = if let Some(claimed) = declared.get(file) {
+                let text = &claimed.text;
+                let agrees = read == Some(TextHash::of(text.body.as_bytes()));
+                let takes = existing.takes(&Address::whole(file.clone()), agrees);
                 let kept = recorded.map(|recorded| &recorded.kept);
                 let edits = bytes
                     .filter(|_| text.policy != Policy::CreateOnly && !agrees && !takes)
                     .and_then(|held| edits(root, file, text, held, kept, existing));
                 let (changed, write, kept) = match edits {
                     Some(edits) => edits.merged(text, bare),
-                    None => declared_text(text, read.as_deref(), bare, kept, takes),
+                    None => declared_text(text, read, bare, kept, takes),
                 };
                 let written = kept.map(|kept| WrittenText {
                     kept,
-                    origin,
-                    source: text.source,
+                    origin: claimed.origin.clone(),
+                    registry: claimed.setting.registry().cloned(),
+                    source: claimed.setting.source(),
                 });
                 (changed, write, written)
             } else {
                 let recorded = recorded.ok_or("an undeclared text was recorded")?;
-                let mine = read.as_deref() == Some(&*recorded.kept.hash());
-                let takes_values = declaration.file(file).is_some();
+                let mine = read == Some(recorded.kept.hash());
+                let takes_values = declaration.values(file).is_some();
                 if mine && !takes_values {
                     (Some(Changed::Removed), Write::Delete, None)
                 } else {
@@ -130,12 +131,12 @@ fn edits(
     existing: &Existing,
 ) -> Option<Edits> {
     let marks = *existing == Existing::Merge;
-    let kept = kept.filter(|kept| kept.hash() != hash(&held))?;
+    let kept = kept.filter(|kept| kept.hash() != TextHash::of(&held))?;
     let base = match kept {
         Kept::Merged(base) => Some(base.clone()),
         _ if !marks => return None,
-        kept if kept.hash() == hash(text.body.as_bytes()) => Some(text.body.clone()),
-        kept => merge::committed(root, file, &kept.hash()),
+        kept if kept.hash() == TextHash::of(text.body.as_bytes()) => Some(text.body.clone()),
+        kept => merge::committed(root, file, kept.hash()),
     };
     Some(match (base, String::from_utf8(held)) {
         (Some(base), Ok(held)) => Edits::Since { base, held, marks },
@@ -185,14 +186,14 @@ impl Edits {
 /// it. A file gens keeps that lacks the execute bits its text is marked with gets them.
 fn declared_text(
     text: &Text,
-    read: Option<&str>,
+    read: Option<TextHash>,
     bare: bool,
     recorded: Option<&Kept>,
     takes: bool,
 ) -> (Option<Changed>, Write, Option<Kept>) {
-    let desired = hash(text.body.as_bytes());
+    let desired = TextHash::of(text.body.as_bytes());
     let put = || Write::Put(text.body.clone());
-    let mine = recorded.is_some_and(|recorded| read == Some(&*recorded.hash()));
+    let mine = recorded.is_some_and(|recorded| read == Some(recorded.hash()));
     if text.policy == Policy::CreateOnly {
         return match (read, recorded) {
             (None, None) => (Some(Changed::Created), put(), Some(Kept::Seeded(desired))),
@@ -203,12 +204,12 @@ fn declared_text(
             (_, recorded) => (
                 None,
                 Write::Keep,
-                recorded.map(|recorded| Kept::Seeded(recorded.hash().into_owned())),
+                recorded.map(|recorded| Kept::Seeded(recorded.hash())),
             ),
         };
     }
     let claimed = takes && read.is_some();
-    let owned = Some(Kept::Written(desired.clone()));
+    let owned = Some(Kept::Written(desired));
     match (read, recorded) {
         (Some(read), _) if read == desired => {
             let kept = match recorded {
@@ -279,7 +280,7 @@ pub(crate) fn apply(
 fn write(root: &Path, planned: &Planned) -> std::result::Result<(), Stop> {
     let file = || planned.file.clone();
     let now = match fs::read(&planned.path) {
-        Ok(bytes) => Some(hash(&bytes)),
+        Ok(bytes) => Some(TextHash::of(&bytes)),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
         Err(error) => return Err(Stop::at(file(), &error)),
     };
@@ -337,14 +338,4 @@ fn execute(path: &Path) -> Result<()> {
     permissions.set_mode(mode | (mode & 0o444) >> 2);
     fs::set_permissions(path, permissions)?;
     Ok(())
-}
-
-/// The text's SHA-256, in hex.
-pub(crate) fn hash(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::with_capacity(64), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
 }
