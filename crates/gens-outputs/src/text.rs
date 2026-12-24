@@ -548,6 +548,18 @@ mod tests {
     }
 
     #[test]
+    fn a_file_without_edits_is_replaced_though_asked_to_merge() -> TestResult {
+        for kept in [Kept::Written(hash(WROTE)), Kept::Merged(WROTE.to_owned())] {
+            let decision = step(ENFORCED, Some(kept), Some(WROTE), &Settle::Merge, decided)?;
+            let decision = decision.ok_or("asks for a text")?;
+            assert_eq!(decision.change(), Some(TextChange::Wrote(Wrote::Replaced)));
+            let written = decision.written().ok_or("records nothing")?;
+            assert_eq!(written.kept, Kept::Written(hash(PACKAGE)));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_merged_file_goes_on_merging_until_both_change_a_line() -> TestResult {
         let change = |held: &str, settle: &Settle| -> Result<_, Box<dyn Error>> {
             let merged = Some(Kept::Merged(WROTE.to_owned()));

@@ -413,3 +413,124 @@ lint.toml#select[="E"]: removed "E", from no registry entry
 lint.toml#select[="F"]: removed "F", from no registry entry
 gens.ncl
 ```
+
+## From values to a file written whole
+
+One sync cannot take gens's values out of a file and write the file whole, so it stops before
+either. A sync without the output comes between.
+
+```scrut
+$ mkdir switched && echo '{ own.outputs."notes.toml" = { x = 1 } }' > switched/gens.ncl && gens -C switched sync
+notes.toml#x: created 1, from no registry entry
+```
+
+```scrut
+$ echo '{ own.outputs."notes.toml" = "x = 2\n" }' > switched/whole.ncl && cp switched/whole.ncl switched/gens.ncl && gens -C switched sync 2>&1
+error: notes.toml: switches from values to a whole file; sync once without it first
+[1]
+```
+
+```scrut
+$ echo '{}' > switched/gens.ncl && gens -C switched sync && cp switched/whole.ncl switched/gens.ncl && gens -C switched sync
+notes.toml#x: removed 1, from no registry entry
+notes.toml: created, from no registry entry
+```
+
+```scrut
+$ cat switched/notes.toml
+x = 2
+```
+
+## A file written whole that the project already has
+
+Holding the package's text does not make a file gens's. `--adopt` takes it over, and it stays
+adopted until gens writes it.
+
+```scrut
+$ mkdir held && echo '{ own.outputs."run.txt" = "go\n" }' > held/gens.ncl && echo go > held/run.txt && gens -C held sync && gens -C held trace run.txt | sed -n 2p
+  holds what gens writes, but gens did not write it
+```
+
+```scrut
+$ gens -C held sync --adopt && gens -C held trace run.txt | sed -n 2p
+  adopted by gens as the file held it
+```
+
+```scrut
+$ echo '{ own.outputs = { "run.txt" = "go\n", "b.txt" = "b\n" } }' > held/gens.ncl && gens -C held sync && gens -C held trace run.txt | sed -n 2p
+b.txt: created, from no registry entry
+  adopted by gens as the file held it
+```
+
+```scrut
+$ echo '{ own.outputs."run.txt" = "stop\n" }' > held/gens.ncl && gens -C held sync && gens -C held trace run.txt | sed -n 2p
+b.txt: removed, from no registry entry
+run.txt: replaced, from no registry entry
+  as gens wrote it
+```
+
+## What no package writes any more
+
+`trace` tells what the next sync does with it: gens removes its own, a seeded file without edits
+too, and leaves a seeded value to the project.
+
+```scrut
+$ mkdir gone && cat > gone/gens.ncl <<'NCL'
+> let gens = import gens in
+> { own.outputs = {
+>   "app.toml" = { port = 80, host = "a", name | gens.Seed = "app" },
+>   "run.sh" = "go\n",
+>   "NOTES.md" | gens.Seed = "notes\n",
+> } }
+> NCL
+```
+
+```scrut
+$ gens -C gone sync > /dev/null && cp gone/gens.ncl declared.ncl && echo '{ own.outputs."app.toml".host = "a" }' > gone/gens.ncl && for at in app.toml#port app.toml#name run.sh NOTES.md; do gens -C gone trace "$at" | sed -n 1,2p; done
+app.toml#port = 80
+  as gens wrote it; no package writes it any more, so gens removes it
+app.toml#name = "app"
+  no package writes it any more; gens leaves it to the project
+run.sh, written whole
+  as gens wrote it; no package writes it any more, so gens removes it
+NOTES.md, written whole
+  as gens wrote it; no package writes it any more, so gens removes it
+```
+
+## What trace tells while gens.ncl does not evaluate
+
+It then answers from what the last sync recorded: what the file still holds as gens wrote it, and
+what the project edited.
+
+```scrut
+$ cp declared.ncl gone/gens.ncl && echo '& {' >> gone/gens.ncl && for at in app.toml#port app.toml#name run.sh NOTES.md; do gens -C gone trace "$at" | sed -n 1,2p; done
+app.toml#port = 80
+  as gens wrote it
+app.toml#name = "app"
+  seeded by gens, the project's since
+run.sh, written whole
+  as gens wrote it
+NOTES.md, written whole
+  as gens wrote it
+```
+
+```scrut
+$ printf 'port = 81\nhost = "a"\nname = "mine"\n' > gone/app.toml && echo mine | tee gone/run.sh > gone/NOTES.md && for at in app.toml#port app.toml#name run.sh NOTES.md; do gens -C gone trace "$at" | sed -n 1,2p; done
+app.toml#port = 81
+  edited to 81 since gens wrote it; gens would write the package's version
+app.toml#name = "mine"
+  seeded by gens, the project's since
+run.sh, written whole
+  edited since gens wrote it; gens would write the package's version
+NOTES.md, written whole
+  seeded by gens, the project's since
+```
+
+A file that keeps its edits merged stays so:
+
+```scrut
+$ mkdir merged && echo '{ own.outputs."run.sh" = "go\n" }' > merged/gens.ncl && gens -C merged sync && echo mine >> merged/run.sh && gens -C merged sync --merge && echo '& {' >> merged/gens.ncl && gens -C merged trace run.sh | sed -n 1,2p
+run.sh: created, from no registry entry
+run.sh, written whole
+  the project's edits, merged with what gens writes
+```
