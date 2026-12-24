@@ -97,7 +97,7 @@ fn string(text: &str) -> Option<(String, &str)> {
         });
     }
     let rest = text.strip_prefix(&quoted(&held))?;
-    (rest == chars.as_str()).then_some((held, rest))
+    Some((held, rest))
 }
 
 /// What follows the number a text begins with.
@@ -131,6 +131,7 @@ mod tests {
             r#"["a",1,[]]"#,
             r#"{"$float":"1.5"}"#,
             r#"{"a":{},"b":[{"c":null}]}"#,
+            "{\"\u{10000}\":1,\"\u{e000}\":2}",
             "\"\u{7f}\"",
             "0",
             "-1.5",
@@ -156,6 +157,7 @@ mod tests {
             "[1",
             r#"{"b":1,"a":2}"#,
             r#"{"a":1,"a":2}"#,
+            "{\"\u{e000}\":1,\"\u{10000}\":2}",
             r#"{"a"}"#,
             r#""a"#,
             r#""\/""#,
