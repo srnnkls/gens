@@ -45,7 +45,7 @@ use crate::change::{Before, Change};
 use crate::cli::{Cli, Command, SyncArgs};
 use crate::sync::{Action, Verdict};
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
 fn run(project: &Path, command: Command) -> Result<ExitCode> {
     match command {
@@ -122,7 +122,7 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
                     }
                     Ok(report(&synced))
                 }
-                Err(error) => Err(before.failed(&*error, settle.command())?.into()),
+                Err(error) => Err(before.failed(&error, settle.command())?.into()),
             }
         }
     }

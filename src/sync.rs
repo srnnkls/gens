@@ -1,6 +1,7 @@
 //! Runs a sync: reads the project's files, decides, writes them and records what it wrote.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
 use std::fs;
 use std::path::Path;
 
@@ -45,18 +46,30 @@ pub(crate) struct Synced {
     pub(crate) verdict: Verdict,
 }
 
-/// A sync that stopped after the state recorded other files as gens's: `gens.ncl` has to go on
-/// declaring them.
 #[derive(Debug, thiserror::Error)]
-#[error(transparent)]
-pub(crate) struct Recorded(Stop);
+pub(crate) enum Failed {
+    /// The state records other files as gens's, which `gens.ncl` has to go on declaring.
+    #[error(transparent)]
+    Recorded(Stop),
+    #[error(transparent)]
+    Unrecorded(#[from] Box<dyn Error>),
+}
 
 pub(crate) fn sync(
     root: &Path,
     registries: &BTreeMap<RegistryName, Dir>,
     action: Action,
     settle: &Settle,
-) -> Result<Synced> {
+) -> Result<Synced, Failed> {
+    run(root, registries, action, settle)?.map_err(Failed::Recorded)
+}
+
+fn run(
+    root: &Path,
+    registries: &BTreeMap<RegistryName, Dir>,
+    action: Action,
+    settle: &Settle,
+) -> Result<Result<Synced, Stop>> {
     let pins = match action {
         Action::Check => Pins::Locked,
         Action::Apply => Pins::Keep,
@@ -78,7 +91,9 @@ pub(crate) fn sync(
                 Action::Check if changes.is_empty() => Verdict::Aligned,
                 Action::Check => Verdict::Pending,
                 Action::Apply => {
-                    carry_out(root, *writes)?;
+                    if let Err(stop) = carry_out(root, *writes)? {
+                        return Ok(Err(stop));
+                    }
                     if changes.iter().any(Change::marked) {
                         Verdict::Marked
                     } else {
@@ -89,7 +104,7 @@ pub(crate) fn sync(
             (changes, verdict)
         }
     };
-    Ok(Synced { changes, verdict })
+    Ok(Ok(Synced { changes, verdict }))
 }
 
 fn lined(changes: Vec<Change<Offset>>) -> Vec<Change> {
@@ -195,8 +210,9 @@ pub(crate) fn refusals(
     Ok(refusals)
 }
 
-/// Writes what a sync planned and records it. A write that fails stops the sync.
-fn carry_out(root: &Path, writes: Writes<'_>) -> Result<()> {
+/// Writes what a sync planned and records it, up to a write that fails; the inner error is one
+/// after which the state records other files.
+fn carry_out(root: &Path, writes: Writes<'_>) -> Result<Result<(), Stop>> {
     let Writes {
         plan,
         texts,
@@ -213,13 +229,13 @@ fn carry_out(root: &Path, writes: Writes<'_>) -> Result<()> {
         }
     }
     match records.ended(carried)? {
-        Ended::Done(state) => store::save(root, &state),
+        Ended::Done(state) => Ok(Ok(store::save(root, &state)?)),
         Ended::Stopped {
             stop,
             recorded: Some(state),
         } => {
             store::save(root, &state)?;
-            Err(Recorded(stop).into())
+            Ok(Err(stop))
         }
         Ended::Stopped {
             stop,

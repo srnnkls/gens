@@ -1,6 +1,5 @@
 //! A change of `gens.ncl`, which goes back when the sync after it fails.
 
-use std::error::Error;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -8,7 +7,7 @@ use std::path::Path;
 use gens_project::{Ending, Recorded};
 
 use crate::Result;
-use crate::sync;
+use crate::sync::Failed;
 
 /// A file gens changes, and the text it held before, none where there was no file.
 pub(crate) struct Before<'r> {
@@ -57,12 +56,11 @@ pub(crate) struct Change<'r> {
 impl Change<'_> {
     /// Ends the change when a sync failed with `error`, and says how, where `finish` is the command
     /// that syncs it.
-    pub(crate) fn failed(self, error: &(dyn Error + 'static), finish: &str) -> Result<String> {
+    pub(crate) fn failed(self, error: &Failed, finish: &str) -> Result<String> {
         let Self { declaration, lock } = self;
-        let recorded = if error.is::<sync::Recorded>() {
-            Recorded::Values
-        } else {
-            Recorded::Nothing
+        let recorded = match error {
+            Failed::Recorded(_) => Recorded::Values,
+            Failed::Unrecorded(_) => Recorded::Nothing,
         };
         let now = held(&declaration.root.join(declaration.name))?;
         let ending = Ending::of(recorded, declaration.text.as_deref(), now.as_deref());
