@@ -16,8 +16,5 @@ jsonc-parser = "0.33.2"
 saphyr-parser = "0.4.1"
 toml_edit.workspace = true
 
-[dev-dependencies]
-meros.workspace = true
-
 [lints]
 workspace = true

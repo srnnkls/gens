@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 
 use gens_registries::FilePath;
 use meros::{
-    AppliedTarget, ApplyError, Cause, Entry, Force, Outcome, Plan, Record, Target, TargetPlan,
-    UnitKey, ValueCause,
+    AppliedTarget, ApplyError, Cause, Force, Outcome, Plan, Target, TargetPlan, ValueCause,
 };
 
 use crate::address::{Address, Extent};
@@ -16,7 +15,8 @@ use crate::declaration::{Claim, ClaimedValues, Declaration};
 use crate::file::{FileError, ProjectFile};
 use crate::held::HeldValues;
 use crate::origin::Lineage;
-use crate::output::Holds;
+use crate::output::{Holds, Policy};
+use crate::record::{NotAKey, Record, UnitKey};
 use crate::state::{Acquired, State, Whence, Written, WrittenUnit, WrittenValues};
 use crate::target;
 use crate::text::{PlannedText, TextChange, TextConflict, WholeFile, Wrote};
@@ -68,9 +68,9 @@ pub enum SyncError {
     /// meros takes no value at a declared unit's keys.
     #[error(transparent)]
     Path(#[from] meros::PathError),
-    /// meros has no key for a unit gens wrote.
+    /// gens and meros write an address in different forms.
     #[error(transparent)]
-    Key(#[from] meros::UnitKeyError),
+    Key(#[from] NotAKey),
     /// An output writes a value into a file that no package can declare.
     #[error("invalid declaration for {}", .0.display())]
     Undeclarable(PathBuf),
@@ -412,6 +412,7 @@ impl<'a> Sync<'a> {
         record.entries.retain(|key, _| anew.contains(key));
         record.comments.retain(|key, _| anew.contains(key));
         record.containers.clear();
+        let record = record.try_into()?;
         Ok((target, Taken { file, record }))
     }
 
@@ -424,10 +425,10 @@ impl<'a> Sync<'a> {
         bytes: Option<&[u8]>,
         file: &ProjectFile,
         claimed: &ClaimedValues,
-    ) -> Result<Record, SyncError> {
+    ) -> Result<meros::Record, SyncError> {
         let snapshot = meros::read_bytes(vec![(target.clone(), bytes.map(<[u8]>::to_vec))])?;
         let plan = meros::plan(&snapshot, &Force::Off)?;
-        let open = |key: &UnitKey| {
+        let open = |key: &meros::UnitKey| {
             plan.targets()
                 .any(|planned| match planned.outcomes().get(key) {
                     Some(Outcome::Conflict(_)) => true,
@@ -514,8 +515,9 @@ impl<'a> Sync<'a> {
         for target in plan.targets() {
             let file = ProjectFile::within(self.root, target.file())?;
             let outcomes = target.outcomes().iter();
-            let left = outcomes.filter(|(_, outcome)| **outcome == Outcome::Unchanged);
-            unchanged.extend(left.map(|(key, _)| (file.clone(), key.clone())));
+            for (key, _) in outcomes.filter(|(_, outcome)| **outcome == Outcome::Unchanged) {
+                unchanged.insert((file.clone(), key.try_into()?));
+            }
         }
         Ok(unchanged)
     }
@@ -624,7 +626,7 @@ impl<'a> Sync<'a> {
                     if let Some(registry) = lineage.registry {
                         registries.insert(lineage.origin.package().clone(), registry);
                     }
-                    let owned = matches!(entry, Entry::Owned { .. });
+                    let owned = entry.policy == Policy::Enforce;
                     Whence::Recorded {
                         origin: lineage.origin,
                         source: lineage.source,
@@ -644,7 +646,7 @@ impl<'a> Sync<'a> {
             units,
             unaddressed: BTreeMap::new(),
             comments: record.comments,
-            made: record.containers,
+            made: record.made,
             registries,
             containers: target::containers(declared, last),
             created,
@@ -820,8 +822,8 @@ impl Records<'_> {
         };
         let values = settled
             .into_iter()
-            .map(|AppliedTarget { file, record, .. }| Ok((within(&file)?, record)))
-            .collect::<Result<_, FileError>>()?;
+            .map(|AppliedTarget { file, record, .. }| Ok((within(&file)?, record.try_into()?)))
+            .collect::<Result<_, SyncError>>()?;
         Ok(Carried {
             values,
             texts: Vec::new(),
@@ -1045,9 +1047,10 @@ mod tests {
     use std::error::Error;
 
     use crate::fixture::{declaration, file, origin, refusing, values};
+    use crate::hash::TextHash;
     use crate::held::HeldFile;
     use crate::origin::Source;
-    use crate::state::{Kept, TextHash, WrittenText};
+    use crate::state::{Kept, WrittenText};
     use crate::text::TextStep;
 
     use super::*;
@@ -1114,7 +1117,7 @@ mod tests {
         for target in plan.targets() {
             let file = ProjectFile::within(Path::new(ROOT), target.file())?;
             if carried.contains(&file) {
-                values.insert(file, target.record().clone());
+                values.insert(file, target.record().clone().try_into()?);
             }
         }
         let texts = texts.into_iter();

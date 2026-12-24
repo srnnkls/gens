@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use meros::{Identity, UnitKey};
+use meros::Identity;
 
 use crate::json;
+use crate::record::UnitKey;
 use crate::syntax::{self, Step};
 use crate::value::HeldValue;
 
@@ -341,7 +342,23 @@ impl TryFrom<&UnitKey> for UnitPath {
     type Error = MalformedUnit;
 
     fn try_from(key: &UnitKey) -> Result<Self, MalformedUnit> {
-        key.as_str().parse()
+        Self::of(key.steps().to_vec()).ok_or_else(|| MalformedUnit(key.to_string()))
+    }
+}
+
+impl From<&UnitPath> for UnitKey {
+    fn from(unit: &UnitPath) -> Self {
+        let Keys(keys) = unit.keys();
+        let picked = match unit {
+            UnitPath::Declared(UnitSite::Value(_)) => None,
+            UnitPath::Declared(UnitSite::Listed(table)) => Some(Step::Table {
+                by: table.by.clone(),
+                id: table.id.clone(),
+            }),
+            UnitPath::Element { literal, .. } => Some(Step::Element(literal.clone())),
+        };
+        let keys = keys.iter().cloned().map(Step::Key);
+        keys.chain(picked).collect::<Vec<_>>().into()
     }
 }
 
@@ -498,10 +515,8 @@ mod tests {
             assert_eq!(value.to_string(), text);
             assert_eq!(text.parse::<UnitPath>()?, value);
             assert_eq!(element.to_string().parse::<UnitPath>()?, element);
-            assert_eq!(
-                UnitPath::try_from(&UnitKey::try_from(element.to_string())?)?,
-                element
-            );
+            assert_eq!(UnitKey::from(&value).as_str(), text);
+            assert_eq!(UnitPath::try_from(&UnitKey::from(&element))?, element);
         }
         Ok(())
     }
@@ -556,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn a_table_of_a_keyed_list_reads_back_as_meros_writes_it() -> TestResult {
+    fn a_table_of_a_keyed_list_reads_back_as_written() -> TestResult {
         for text in [
             r#"bans.deny[crate="redb"]"#,
             r#"a."b.c"["the id"="x]"]"#,
@@ -567,10 +582,9 @@ mod tests {
             let table = site(text)?;
             assert!(matches!(table, UnitSite::Listed(_)), "{text}");
             assert_eq!(table.to_string(), text);
-            assert_eq!(
-                UnitPath::try_from(&UnitKey::try_from(text.to_owned())?)?,
-                table.into()
-            );
+            let table = UnitPath::from(table);
+            assert_eq!(UnitKey::from(&table).as_str(), text);
+            assert_eq!(UnitPath::try_from(&UnitKey::from(&table))?, table);
         }
         Ok(())
     }

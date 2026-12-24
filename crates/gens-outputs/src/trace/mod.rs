@@ -6,17 +6,18 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use gens_registries::FilePath;
-use meros::{Entry, Force, Format, Target, ValueCause};
+use meros::{Force, Format, Target, ValueCause};
 
 use crate::address::{Address, Extent};
 use crate::declaration::{ClaimedFile, ClaimedValues, Declaration};
 use crate::file::{DataFormat, ProjectFile};
+use crate::hash::TextHash;
 use crate::held::{HeldFile, HeldValues};
 use crate::json;
 use crate::origin::{Lineage, Provenance, Reach, Source};
 use crate::output::{Definition, Policy, Proposal, Setting};
 use crate::places::Places;
-use crate::state::{Acquired, Kept, State, TextHash, Written, WrittenUnit, WrittenValues};
+use crate::state::{Acquired, Kept, State, Written, WrittenUnit, WrittenValues};
 use crate::sync::{self, Settle, SyncError, UnitChange, UnitConflict};
 use crate::target;
 use crate::text::{PlannedText, TextChange, TextConflict, TextStep, WholeFile, Wrote};
@@ -418,11 +419,11 @@ impl<'a> Reader<'a> {
         let written = self.state.values(file);
         let format = target::format(claimed, written).map_or(Format::Json, DataFormat::meros);
         let recorded = written.and_then(|written| written.units.get(unit));
-        let entry = recorded.map(|recorded| &recorded.entry);
+        let last = recorded.map(|recorded| recorded.entry.policy);
         let standing = match (self.declaration, change) {
-            (None, change) => recorded_standing(change, entry, held),
+            (None, change) => recorded_standing(change, last, held),
             (Some(_), Some(change)) => changed_standing(change),
-            (Some(_), None) => UnitStanding::Shared(standing(entry)),
+            (Some(_), None) => UnitStanding::Shared(standing(last)),
         };
         let coming = declared.as_ref().filter(|_| !standing.gone());
         let next = coming.map(|declared| match unit {
@@ -437,9 +438,9 @@ impl<'a> Reader<'a> {
             } else {
                 UnitHold::Kept
             }),
-            None => entry.map(|entry| match entry {
-                Entry::Seeded { .. } => UnitHold::Seeded,
-                Entry::Owned { .. } => UnitHold::Kept,
+            None => last.map(|last| match last {
+                Policy::Seed => UnitHold::Seeded,
+                Policy::Enforce => UnitHold::Kept,
             }),
         };
         let known = match places.zip(claim) {
@@ -582,11 +583,11 @@ fn reaches(declared: &HeldValue, held: &HeldValue) -> bool {
     }
 }
 
-/// Where a unit the next sync leaves as it is stands.
-fn standing(entry: Option<&Entry>) -> Standing {
-    match entry {
-        Some(Entry::Seeded { .. }) => Standing::Seeded,
-        Some(Entry::Owned { .. }) => Standing::Written,
+/// Where a unit the next sync leaves as it is stands, by how gens held it `last`.
+fn standing(last: Option<Policy>) -> Standing {
+    match last {
+        Some(Policy::Seed) => Standing::Seeded,
+        Some(Policy::Enforce) => Standing::Written,
         None => Standing::Declared,
     }
 }
@@ -595,12 +596,12 @@ fn standing(entry: Option<&Entry>) -> Standing {
 /// gens wrote and leaves the rest, edited or deleted as the file `held` something there or not.
 fn recorded_standing(
     change: Option<&UnitChange>,
-    entry: Option<&Entry>,
+    last: Option<Policy>,
     held: Option<&HeldValue>,
 ) -> UnitStanding {
-    UnitStanding::Shared(match entry {
-        Some(Entry::Seeded { .. }) => Standing::Seeded,
-        Some(Entry::Owned { .. }) | None => match change {
+    UnitStanding::Shared(match last {
+        Some(Policy::Seed) => Standing::Seeded,
+        Some(Policy::Enforce) | None => match change {
             Some(UnitChange::Removed) => Standing::Written,
             None
             | Some(

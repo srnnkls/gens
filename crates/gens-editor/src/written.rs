@@ -185,8 +185,9 @@ impl Values {
 mod tests {
     use std::collections::BTreeMap;
 
-    use gens_outputs::{Acquired, DataFormat, Extent, Origin, Source, WrittenUnit, WrittenValues};
-    use meros::Entry;
+    use gens_outputs::{
+        Acquired, DataFormat, Entry, Extent, Origin, Policy, Source, WrittenUnit, WrittenValues,
+    };
 
     use super::*;
 
@@ -195,7 +196,10 @@ mod tests {
     fn found(units: &[&str], text: &str, marker: &str, crates: &[&str]) -> Option<Here> {
         let unit = |unit: &&str| {
             let written = WrittenUnit {
-                entry: Entry::Owned { hash: [0; 32] },
+                entry: Entry {
+                    hash: [0; 32].into(),
+                    policy: Policy::Enforce,
+                },
                 from: Whence::Recorded {
                     origin: Origin::new("p".into(), "p.outputs".to_owned()),
                     source: Source::Registry,

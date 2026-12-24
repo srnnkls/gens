@@ -1,9 +1,14 @@
 //! What gens declares and what files hold, as meros takes and gives it.
 
-use meros::{Slot as MerosSlot, Value as Edited, Within as MerosWithin};
+use meros::{
+    Entry as MerosEntry, Record as MerosRecord, Scheme, Slot as MerosSlot, UnitKey as MerosKey,
+    Value as Edited, Within as MerosWithin,
+};
 
 use crate::comment::{Comment, Slot, Within};
 use crate::output::Policy;
+use crate::record::{Entry, NotAKey, Record, UnitKey};
+use crate::unit::{MalformedUnit, UnitPath};
 use crate::value::{HeldValue, Value};
 
 impl From<Edited> for HeldValue {
@@ -65,5 +70,121 @@ impl From<Comment> for meros::Comment {
             },
             text: comment.text,
         }
+    }
+}
+
+impl From<meros::Comment> for Comment {
+    fn from(comment: meros::Comment) -> Self {
+        let within = comment.within.into_iter().map(|step| match step {
+            MerosWithin::Key(name) => Within::Key(name),
+            MerosWithin::Index(index) => Within::Index(index),
+        });
+        Self {
+            within: within.collect(),
+            slot: match comment.slot {
+                MerosSlot::Above => Slot::Above,
+                MerosSlot::Trailing => Slot::Trailing,
+            },
+            text: comment.text,
+        }
+    }
+}
+
+impl TryFrom<&MerosKey> for UnitKey {
+    type Error = NotAKey;
+
+    fn try_from(key: &MerosKey) -> Result<Self, NotAKey> {
+        key.as_str().parse()
+    }
+}
+
+impl TryFrom<&UnitKey> for MerosKey {
+    type Error = NotAKey;
+
+    fn try_from(key: &UnitKey) -> Result<Self, NotAKey> {
+        let text = key.to_string();
+        text.clone().try_into().map_err(|_| NotAKey(text))
+    }
+}
+
+impl TryFrom<&MerosKey> for UnitPath {
+    type Error = MalformedUnit;
+
+    fn try_from(key: &MerosKey) -> Result<Self, MalformedUnit> {
+        key.as_str().parse()
+    }
+}
+
+impl From<MerosEntry> for Entry {
+    fn from(entry: MerosEntry) -> Self {
+        let (hash, policy) = match entry {
+            MerosEntry::Owned { hash } => (hash, Policy::Enforce),
+            MerosEntry::Seeded { hash } => (hash, Policy::Seed),
+        };
+        Self {
+            hash: hash.into(),
+            policy,
+        }
+    }
+}
+
+impl From<Entry> for MerosEntry {
+    fn from(entry: Entry) -> Self {
+        let hash = entry.hash.into();
+        match entry.policy {
+            Policy::Enforce => Self::Owned { hash },
+            Policy::Seed => Self::Seeded { hash },
+        }
+    }
+}
+
+impl TryFrom<MerosRecord> for Record {
+    type Error = NotAKey;
+
+    fn try_from(record: MerosRecord) -> Result<Self, NotAKey> {
+        let entries = record.entries.into_iter();
+        let comments = record.comments.into_iter();
+        Ok(Self {
+            entries: entries
+                .map(|(key, entry)| Ok(((&key).try_into()?, entry.into())))
+                .collect::<Result<_, NotAKey>>()?,
+            made: record
+                .containers
+                .iter()
+                .map(UnitKey::try_from)
+                .collect::<Result<_, _>>()?,
+            comments: comments
+                .map(|(key, comments)| {
+                    let comments = comments.into_iter().map(Into::into);
+                    Ok(((&key).try_into()?, comments.collect()))
+                })
+                .collect::<Result<_, NotAKey>>()?,
+        })
+    }
+}
+
+impl TryFrom<Record> for MerosRecord {
+    type Error = NotAKey;
+
+    fn try_from(record: Record) -> Result<Self, NotAKey> {
+        let entries = record.entries.into_iter();
+        let comments = record.comments.into_iter();
+        Ok(Self {
+            scheme: Scheme::Meros1,
+            entries: entries
+                .map(|(key, entry)| Ok(((&key).try_into()?, entry.into())))
+                .collect::<Result<_, NotAKey>>()?,
+            containers: record
+                .made
+                .iter()
+                .map(MerosKey::try_from)
+                .collect::<Result<_, _>>()?,
+            comments: comments
+                .map(|(key, comments)| {
+                    let comments = comments.into_iter().map(Into::into);
+                    Ok(((&key).try_into()?, comments.collect()))
+                })
+                .collect::<Result<_, NotAKey>>()?,
+        })
     }
 }

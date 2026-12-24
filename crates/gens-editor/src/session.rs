@@ -1291,7 +1291,10 @@ mod tests {
         };
         let written = |unit: Keys| {
             let written = WrittenUnit {
-                entry: meros::Entry::Owned { hash: [0; 32] },
+                entry: gens_outputs::Entry {
+                    hash: [0; 32].into(),
+                    policy: Policy::Enforce,
+                },
                 from: Whence::Recorded {
                     origin: Origin::new("p".into(), "p.outputs".to_owned()),
                     source: Source::Registry,

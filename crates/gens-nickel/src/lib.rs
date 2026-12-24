@@ -20,6 +20,7 @@ mod nickel;
 mod outputs;
 pub mod project;
 mod proposals;
+mod recorded;
 mod sources;
 pub mod state;
 mod units;

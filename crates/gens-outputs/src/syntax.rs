@@ -1,7 +1,6 @@
 //! The text of an address: keys as TOML writes them, and what picks one table or element of a list.
 
 use std::borrow::Cow;
-use std::fmt;
 
 use toml_parser::decoder::ScalarKind;
 use toml_parser::lexer::TokenKind;
@@ -22,9 +21,9 @@ pub(crate) enum Step {
     Element(String),
 }
 
-/// The steps a text writes; an element only as `Steps` writes it, the rest in any form TOML has.
+/// The steps a text writes; an element only as `written` gives it, the rest in any form TOML has.
 pub(crate) fn steps(text: &str) -> Option<Vec<Step>> {
-    let element = element(text).filter(|steps| Steps(steps).to_string() == text);
+    let element = element(text).filter(|steps| written(steps) == text);
     element.or_else(|| path(text))
 }
 
@@ -164,19 +163,23 @@ pub(crate) fn selector(by: &str, id: &Id) -> String {
 }
 
 /// Steps as an address writes them.
-struct Steps<'s>(&'s [Step]);
-
-impl fmt::Display for Steps<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut separator = "";
-        for step in self.0 {
-            match step {
-                Step::Key(name) => write!(f, "{separator}{}", key(name))?,
-                Step::Table { by, id } => f.write_str(&selector(by, id))?,
-                Step::Element(literal) => write!(f, "[={literal}]")?,
+pub(crate) fn written(steps: &[Step]) -> String {
+    let mut text = String::new();
+    for step in steps {
+        match step {
+            Step::Key(name) => {
+                if !text.is_empty() {
+                    text.push('.');
+                }
+                text.push_str(&key(name));
             }
-            separator = ".";
+            Step::Table { by, id } => text.push_str(&selector(by, id)),
+            Step::Element(literal) => {
+                text.push_str("[=");
+                text.push_str(literal);
+                text.push(']');
+            }
         }
-        Ok(())
     }
+    text
 }

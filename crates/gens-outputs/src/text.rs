@@ -6,10 +6,11 @@
 use crate::address::Address;
 use crate::declaration::{ClaimedFile, ClaimedText};
 use crate::file::ProjectFile;
+use crate::hash::TextHash;
 use crate::held::HeldFile;
 use crate::merge::{self, Merged};
 use crate::output::Policy;
-use crate::state::{Kept, TextHash, Written, WrittenText};
+use crate::state::{Kept, Written, WrittenText};
 use crate::sync::Settle;
 
 /// A file an output writes whole, or one wrote whole last.
