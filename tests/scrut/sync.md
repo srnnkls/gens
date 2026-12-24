@@ -1671,6 +1671,11 @@ notice.txt, written whole
   path     page.notice, kept in sync
 ```
 
+```scrut
+$ perl -pi -e 's/public/open/' paged/gens.ncl && gens -C paged sync
+notice.txt: replaced, set in gens.ncl:4
+```
+
 A value the package computes from several the project sets has no single path to override, so an
 edit to it is kept by changing those.
 
