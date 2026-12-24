@@ -1,4 +1,5 @@
-//! Evaluates the project's `gens.ncl` with Nickel and reads what each package output declares.
+//! Resolves what a project imports, evaluates its `gens.ncl` with it, and declares what the packages
+//! write.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;

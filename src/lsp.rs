@@ -32,8 +32,8 @@ use lsp_types::{
 use serde::de::DeserializeOwned;
 
 use crate::Result;
+use crate::evaluation::{self, Unevaluated};
 use crate::locate::{self, Step};
-use crate::registry::{self, Unevaluated};
 use crate::trace;
 
 /// Serves the language server over stdin and stdout until the client shuts it down.
@@ -478,7 +478,7 @@ impl Server<'_> {
     }
 
     /// The text of each open Nickel document, by path.
-    fn drafts(&self) -> registry::Drafts {
+    fn drafts(&self) -> evaluation::Drafts {
         self.documents
             .iter()
             .filter_map(|(uri, text)| {
@@ -494,7 +494,7 @@ impl Server<'_> {
         let encoding = self.encoding;
         let project = self.projects.entry(root.to_owned()).or_default();
         if project.evaluated.is_none() {
-            let evaluated = registry::declaration(root, &BTreeMap::new(), Pins::Offline, &drafts);
+            let evaluated = evaluation::declaration(root, &BTreeMap::new(), Pins::Offline, &drafts);
             let errors = Errors {
                 declaration: root.join(DECLARATION),
                 drafts: &drafts,
@@ -552,7 +552,7 @@ impl Server<'_> {
 /// places they point at, and atop `gens.ncl` when none of those is `gens.ncl` or open.
 struct Errors<'d> {
     declaration: PathBuf,
-    drafts: &'d registry::Drafts,
+    drafts: &'d evaluation::Drafts,
     encoding: Encoding,
 }
 
@@ -910,7 +910,7 @@ mod tests {
     }
 
     fn errors(encoding: Encoding) -> Errors<'static> {
-        static NONE: registry::Drafts = registry::Drafts::new();
+        static NONE: evaluation::Drafts = evaluation::Drafts::new();
         Errors {
             declaration: "/project/gens.ncl".into(),
             drafts: &NONE,

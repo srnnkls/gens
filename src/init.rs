@@ -16,9 +16,9 @@ use crate::Result;
 use crate::ask;
 use crate::change::{self, Before, Change};
 use crate::cli::InitArgs;
+use crate::evaluation;
 use crate::graph;
 use crate::keep;
-use crate::registry;
 
 pub(crate) fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {
     let InitArgs {
@@ -107,7 +107,7 @@ fn set(Setting { path, given }: Setting) -> Result<(FieldPath, Term)> {
 /// Fills the values `gens.ncl` leaves out, in one record with the ones `--set` gives: as the
 /// person at the terminal answers, or from the host.
 fn fill(root: &Path, mut draft: Draft, interactive: bool) -> Result<Vec<Captured>> {
-    let unfilled = registry::unfilled(root)?;
+    let unfilled = evaluation::unfilled(root)?;
     let captured = if interactive {
         unfilled.answered(ask::ask)?
     } else {

@@ -13,7 +13,7 @@ use gens_registries::{Dir, Pins, RegistryName};
 use meros::{Force, Plan, ReadError};
 
 use crate::Result;
-use crate::registry::{self, Drafts};
+use crate::evaluation::{self, Drafts};
 use crate::store;
 use crate::trace;
 
@@ -60,7 +60,7 @@ pub(crate) fn sync(
         Action::Check => Pins::Locked,
         Action::Apply => Pins::Keep,
     };
-    let declaration = registry::declaration(root, registries, pins, &Drafts::new())?;
+    let declaration = evaluation::declaration(root, registries, pins, &Drafts::new())?;
     let state = state::load(root)?;
     let sync = Sync::new(root, &declaration, &state, settle)?;
     let found = find(root, sync)?;

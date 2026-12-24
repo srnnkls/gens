@@ -22,9 +22,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::cache;
+use crate::evaluation;
 use crate::graph;
 use crate::host::Access;
-use crate::registry;
 
 /// What gens answers for a file: its project's resolution, or `"NotHandled"`, which leaves the
 /// file to the language server.
@@ -77,7 +77,7 @@ pub(crate) fn answer(file: &Path) -> Result<Answer> {
         root.join(LOCK),
         std::env::current_exe()?,
     ];
-    let last = registry::project_dir(&root)?.join(LAST);
+    let last = evaluation::project_dir(&root)?.join(LAST);
     let packages = match resolve(&root, &store) {
         Ok((packages, inputs)) => {
             watch.extend(inputs);
@@ -120,7 +120,7 @@ fn remaining(path: &Path) -> Packages {
 
 /// The directories of the path registries `gens.ncl` declares, as far as it parses.
 fn path_registries(root: &Path) -> Vec<PathBuf> {
-    let Ok(registries) = registry::registries(root) else {
+    let Ok(registries) = evaluation::registries(root) else {
         return Vec::new();
     };
     registries
@@ -138,14 +138,14 @@ fn path_registries(root: &Path) -> Vec<PathBuf> {
 /// The package map of the project at `root`, with what gens generates for it written, and the
 /// files besides `gens.ncl`, `gens.lock` and gens itself whose change makes it stale.
 fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
-    let imports = registry::imports(
+    let imports = evaluation::imports(
         root,
         &BTreeMap::new(),
         Pins::Offline,
         Access::Denied,
-        &registry::Drafts::new(),
+        &evaluation::Drafts::new(),
     )?;
-    let project = registry::project_dir(root)?;
+    let project = evaluation::project_dir(root)?;
     let (mut top_level, mut packages) = (imports.top_level, imports.packages);
     for (dir, entries) in graph::indexed(&imports.graph) {
         if dir.starts_with(store) {
@@ -169,7 +169,7 @@ fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
         let dir = graph::path(&found.dir);
         if !dir.starts_with(store) {
             watch.push(dir.join(MANIFEST));
-            watch.extend(registry::sources(dir)?);
+            watch.extend(evaluation::sources(dir)?);
         }
     }
     watch.extend(imports.read.iter().map(|name| root.join(name)));

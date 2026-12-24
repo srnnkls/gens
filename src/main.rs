@@ -18,13 +18,13 @@ mod cache;
 mod change;
 mod cli;
 mod corelib;
+mod evaluation;
 mod graph;
 mod host;
 mod init;
 mod keep;
 mod locate;
 mod lsp;
-mod registry;
 mod resolve;
 mod store;
 mod sync;
@@ -56,8 +56,8 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
         } => {
             let root = fs::canonicalize(project)?;
             let registries = replaced(registries)?;
-            let drafts = registry::Drafts::new();
-            let evaluated = registry::declaration(&root, &registries, Pins::Offline, &drafts);
+            let drafts = evaluation::Drafts::new();
+            let evaluated = evaluation::declaration(&root, &registries, Pins::Offline, &drafts);
             let basis = match &evaluated {
                 Ok(declaration) => Basis::Evaluated(declaration),
                 Err(error) => Basis::Recorded(error.to_string()),
@@ -75,7 +75,7 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
         Command::Update { registries } => {
             let root = fs::canonicalize(project)?;
             let names = registries.into_iter().map(RegistryName::from).collect();
-            for moved in graph::update(&root, registry::registries(&root)?, names)? {
+            for moved in graph::update(&root, evaluation::registries(&root)?, names)? {
                 println!("{moved}");
             }
             Ok(ExitCode::SUCCESS)
