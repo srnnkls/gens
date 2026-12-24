@@ -693,7 +693,7 @@
         "bans.deny[crate=\"gens-files\"]" = { owned = "13e6f85f2d2bfb96a4d6f2266c248af9d7d8a349ebbf02f556a4f5aaae770a37" },
         "bans.deny[crate=\"gens-git\"]" = { owned = "bb296e3ba6a86f60df51bfb591a5422e1ef59ec6a541fd99676e523a611c8543" },
         "bans.deny[crate=\"gens-outputs\"]" = { owned = "b9d57855a3d15f948ae7585576c0ee9c85607af1ddf39b0cd771898c564cdbf3" },
-        "bans.deny[crate=\"gens-project\"]" = { owned = "eceb898654af6c96c292b132b18bc8af9ddbb03eaaab7441902c4025b82cf3a5" },
+        "bans.deny[crate=\"gens-project\"]" = { owned = "4145f6da1314f63274f341146892408f3973d3713344e0ab6c699ecad9f96ee0" },
         "bans.deny[crate=\"gens-registries\"]" = { owned = "16ac061fb0357479ff490d93ee484201043c91ffdeb193263260a01089abb84d" },
         "bans.multiple-versions" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
         "bans.wildcards" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },

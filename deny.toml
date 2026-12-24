@@ -29,7 +29,7 @@ wrappers = ["gens"]
 
 [[bans.deny]]
 crate = "gens-project"
-wrappers = ["gens"]
+wrappers = ["gens", "gens-files"]
 
 [graph]
 all-features = true

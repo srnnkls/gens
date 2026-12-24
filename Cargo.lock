@@ -914,8 +914,6 @@ dependencies = [
  "gens-outputs",
  "gens-project",
  "gens-registries",
- "glob",
- "ignore",
  "inquire",
  "jsonc-parser",
  "lsp-server",
@@ -938,7 +936,10 @@ dependencies = [
 name = "gens-files"
 version = "0.4.4"
 dependencies = [
+ "gens-project",
+ "ignore",
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]
@@ -969,6 +970,7 @@ version = "0.4.4"
 dependencies = [
  "gens-outputs",
  "gens-registries",
+ "glob",
  "meros",
  "serde_json",
  "thiserror",

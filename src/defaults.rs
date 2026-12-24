@@ -3,9 +3,6 @@
 //! refused. `gens.defaults` marks a record of data so by rebuilding its fields, which drops their
 //! other annotations: an annotated field inside one is refused before it is lost.
 
-use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use gens_registries::CORE;
@@ -21,7 +18,6 @@ use nickel_lang_core::traverse::{TraverseAlloc, TraverseControl};
 
 use crate::Result;
 use crate::nickel::{self, Nickel};
-use crate::sources::{self, MANIFEST};
 
 /// The fields of a package that hold no values of their own: the packages it requires, and the
 /// files its values go into.
@@ -194,14 +190,19 @@ fn undefaulted(
     Ok(())
 }
 
-/// Fails naming a field in a registry's Nickel files that `gens.defaults` would strip of its
-/// annotations.
-pub(crate) fn keep_marks(nickel: &mut Nickel, registry: &str, dir: &Path) -> Result<()> {
-    for file in sources(dir)? {
+/// Fails naming a field in the Nickel `files` of a registry at `dir` that `gens.defaults` would
+/// strip of its annotations.
+pub(crate) fn keep_marks(
+    nickel: &mut Nickel,
+    registry: &str,
+    dir: &Path,
+    files: &[PathBuf],
+) -> Result<()> {
+    for file in files {
         let mut stripped = Vec::new();
         let mut imported = Vec::new();
         let mut project = None;
-        nickel.parse(&file, |ast| {
+        nickel.parse(file, |ast| {
             let mut core = Vec::new();
             core_names(ast, &mut core);
             let mut arguments = Vec::new();
@@ -213,7 +214,7 @@ pub(crate) fn keep_marks(nickel: &mut Nickel, registry: &str, dir: &Path) -> Res
             Ok(())
         })?;
         if let Some(field) = project {
-            let file = file.strip_prefix(dir).unwrap_or(&file).display();
+            let file = file.strip_prefix(dir).unwrap_or(file).display();
             return Err(format!(
                 "registry {registry}: {file}: `gens.defaults` would read `gens.{field}` even where \
                  a project overrides the value; declare it `| default` beside `gens.defaults`"
@@ -228,7 +229,7 @@ pub(crate) fn keep_marks(nickel: &mut Nickel, registry: &str, dir: &Path) -> Res
             })?;
         }
         if let Some(field) = stripped.first() {
-            let file = file.strip_prefix(dir).unwrap_or(&file).display();
+            let file = file.strip_prefix(dir).unwrap_or(file).display();
             return Err(format!(
                 "registry {registry}: {file}: `gens.defaults` would drop the annotations on \
                  {field}; declare it `| default` beside `gens.defaults`"
@@ -237,45 +238,6 @@ pub(crate) fn keep_marks(nickel: &mut Nickel, registry: &str, dir: &Path) -> Res
         }
     }
     Ok(())
-}
-
-/// A registry's Nickel files: its manifest and those under each entry's directory, or every one
-/// under the registry when its manifest names no entries.
-pub(crate) fn sources(dir: &Path) -> Result<Vec<PathBuf>> {
-    let manifest = dir.join(MANIFEST);
-    let packages = if manifest.is_file() {
-        Nickel::new([])
-            .parse(&manifest, sources::manifest)?
-            .packages
-    } else {
-        BTreeMap::new()
-    };
-    if packages.is_empty() {
-        return nickel_files(dir);
-    }
-    let mut files = vec![manifest];
-    for package in packages.values() {
-        files.extend(nickel_files(&dir.join(package.as_str()))?);
-    }
-    Ok(files)
-}
-
-/// The Nickel files under a directory.
-fn nickel_files(dir: &Path) -> Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    let mut dirs = vec![dir.to_owned()];
-    while let Some(dir) = dirs.pop() {
-        for entry in fs::read_dir(&dir)? {
-            let path = entry?.path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if path.extension() == Some(OsStr::new("ncl")) {
-                files.push(path);
-            }
-        }
-    }
-    files.sort();
-    Ok(files)
 }
 
 /// The names a file binds to gens's core library, `let gens = import gens in`.

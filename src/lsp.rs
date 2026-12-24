@@ -976,11 +976,9 @@ mod tests {
         fs::write(&main, text)?;
         let mut nickel = Nickel::new([]);
         let project = nickel.load(&main)?;
-        let refused =
-            crate::unread::refuse(&mut nickel, dir.path(), &project, &BTreeSet::default());
-        let Err(error) = refused else {
-            return Err("a setting nothing reads passed".into());
-        };
+        let refusal =
+            crate::unread::refusal(&mut nickel, dir.path(), &project, &BTreeSet::default())?;
+        let error = refusal.ok_or("a setting nothing reads passed")?;
         let placed = errors(dir.path(), Encoding::Utf16).failure(error.as_ref());
         let ranges: Vec<_> = placed[&main].iter().map(|at| at.range).collect();
         let at = |start, end| lsp_types::Range::new(Position::new(0, start), Position::new(0, end));

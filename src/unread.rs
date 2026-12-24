@@ -17,7 +17,6 @@ use nickel_lang_core::pretty::ident_quoted;
 use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
 use crate::Result;
-use crate::files;
 use crate::nickel::{self, Nickel};
 use crate::registry::{DECLARATION, LAYOUTS_FIELD, OUTPUTS, REQUIRES};
 use crate::sources;
@@ -37,14 +36,14 @@ struct Written {
     names_read: BTreeSet<String>,
 }
 
-/// Fails naming each setting nothing reads. `served` names the project's files whose text the
-/// packages read.
-pub(crate) fn refuse(
+/// The error naming each setting nothing reads, unless another file gens loaded reads `gens.ncl`.
+/// `served` names the project's files whose text the packages read.
+pub(crate) fn refusal(
     nickel: &mut Nickel,
     root: &Path,
     declaration: &NickelValue,
     served: &BTreeSet<String>,
-) -> Result<()> {
+) -> Result<Option<Box<dyn std::error::Error>>> {
     let written = nickel.parse(&root.join(DECLARATION), |ast| {
         let mut written = Written::default();
         top_level(ast, &mut written);
@@ -52,10 +51,10 @@ pub(crate) fn refuse(
         Ok(written)
     })?;
     let Some(declared) = declared_by_packages(nickel, root, &written.literals) else {
-        return Ok(());
+        return Ok(None);
     };
     let Ok(project) = nickel.shallow(declaration.clone()) else {
-        return Ok(());
+        return Ok(None);
     };
     let required = required(nickel, &project);
     let unread: BTreeSet<String> = written
@@ -71,8 +70,8 @@ pub(crate) fn refuse(
         })
         .cloned()
         .collect();
-    if unread.is_empty() || may_be_imported(nickel, root, served) {
-        return Ok(());
+    if unread.is_empty() || is_read(nickel, root, served) {
+        return Ok(None);
     }
     let refused: Vec<(String, RawSpan)> = written
         .settings
@@ -97,7 +96,7 @@ pub(crate) fn refuse(
         "{DECLARATION} sets values nothing reads:\n  {}",
         lines.join("\n  ")
     );
-    Err(nickel.refusals(text, refused))
+    Ok(Some(nickel.refusals(text, refused)))
 }
 
 fn is_gens_field(name: &str) -> bool {
@@ -250,15 +249,12 @@ fn is_package_or_hidden(nickel: &mut Nickel, project: &NickelValue, name: &str) 
         })
 }
 
-/// Whether another file may read `gens.ncl`: a package reads its text, a file gens loaded imports
-/// it, or a Nickel file of the project names it, as a package of a registry that merges none of
-/// its own.
-fn may_be_imported(nickel: &Nickel, root: &Path, served: &BTreeSet<String>) -> bool {
+/// Whether another file reads `gens.ncl`: a package its text, or a file gens loaded by import.
+fn is_read(nickel: &Nickel, root: &Path, served: &BTreeSet<String>) -> bool {
     served
         .iter()
         .any(|file| Path::new(file).ends_with(DECLARATION))
         || nickel.imports(&root.join(DECLARATION))
-        || files::nickel_names(root, DECLARATION).unwrap_or(true)
 }
 
 /// The path a setting likely means: the same one under the only other top-level field that holds
@@ -352,15 +348,13 @@ mod tests {
         let served = served.iter().map(|file| (*file).to_owned()).collect();
         let mut nickel = Nickel::new([]);
         let project = nickel.load(&dir.path().join(DECLARATION))?;
-        Ok(match refuse(&mut nickel, dir.path(), &project, &served) {
-            Ok(()) => Vec::new(),
-            Err(error) => error
-                .to_string()
-                .lines()
-                .skip(1)
-                .map(|line| line.trim_start().to_owned())
-                .collect(),
-        })
+        let refusal = refusal(&mut nickel, dir.path(), &project, &served)?;
+        let text = refusal.map_or_else(String::new, |error| error.to_string());
+        Ok(text
+            .lines()
+            .skip(1)
+            .map(|line| line.trim_start().to_owned())
+            .collect())
     }
 
     fn refused(declaration: &str) -> Result<Vec<String>> {
@@ -424,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn a_field_another_file_may_read_passes() -> TestResult {
+    fn a_field_another_file_reads_passes() -> TestResult {
         let declaration = r#"{ versions.go = "1" } & (import "versions.ncl")"#;
         let importing = [(
             "versions.ncl",
@@ -433,7 +427,6 @@ mod tests {
         assert_eq!(refused_serving(declaration, &importing, &[])?, [""; 0]);
 
         let declaration = "{ versions.go = \"1\" }";
-        assert_eq!(refused_serving(declaration, &importing, &[])?, [""; 0]);
         assert_eq!(refused_serving(declaration, &[], &["gens.ncl"])?, [""; 0]);
         assert_eq!(refused(declaration)?.len(), 1);
         Ok(())

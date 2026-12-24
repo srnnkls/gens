@@ -9,7 +9,8 @@ use gens_outputs::{
     Reach, Refusal, Text, UnitSite,
 };
 use gens_project::{
-    Asking, Captured, Entry, Failure, FieldPath, Filled, FromHost, Giver, Step, settable,
+    Asking, Captured, Entry, FILES, Failure, FieldPath, Filled, FromHost, GLOB, Giver, Lookups,
+    PATHS, Step, settable,
 };
 use gens_registries::{CORE, Dir, Graph, MIN_VERSION, MinVersion, Pins, Registry, RegistryName};
 use meros::{Comment, Declared, Policy, Slot, Value, Within};
@@ -32,7 +33,7 @@ use crate::graph;
 use crate::host::{self, Access};
 use crate::nickel::{self, Line, Nickel, Sources};
 use crate::project;
-use crate::sources;
+use crate::sources::{self, MANIFEST};
 use crate::unread;
 
 pub(crate) const DECLARATION: &str = "gens.ncl";
@@ -60,7 +61,11 @@ pub(crate) fn declaration(
         declaration,
         read,
     } = load(root, overrides, pins, Access::Denied, drafts)?;
-    unread::refuse(&mut nickel, root, &declaration, &read)?;
+    if let Some(unread) = unread::refusal(&mut nickel, root, &declaration, &read)?
+        && !named_by_another(root)
+    {
+        return Err(unread);
+    }
     let (absent, unset): (Vec<Unset>, Vec<Unset>) = unset(&mut nickel, declaration.clone())?
         .into_iter()
         .partition(Unset::may_stay_absent);
@@ -108,13 +113,7 @@ pub(crate) fn declaration(
     if let Some(core) = dirs.remove(CORE) {
         dirs.insert("core".to_owned(), core);
     }
-    for name in [
-        files::FILES,
-        files::GLOB,
-        files::PATHS,
-        host::HOST,
-        MIN_VERSION,
-    ] {
+    for name in [FILES, GLOB, PATHS, host::HOST, MIN_VERSION] {
         dirs.insert(name.to_owned(), generated.join(name));
     }
     let places = Places {
@@ -141,6 +140,12 @@ pub(crate) fn declaration(
         })
         .collect();
     Ok(Declaration::combine(claims, places)?)
+}
+
+/// Whether a Nickel file of the project may import `gens.ncl`, as a package of a registry that
+/// merges none of its own does.
+fn named_by_another(root: &Path) -> bool {
+    gens_files::nickel_names(root, DECLARATION).unwrap_or(true)
 }
 
 /// The unsaved text of files an editor holds, by path.
@@ -191,14 +196,14 @@ pub(crate) fn imports(
     }
     let mut sources = vec![root.join(DECLARATION)];
     for (_, found) in &graph {
-        sources.extend(defaults::sources(graph::path(&found.dir))?);
+        sources.extend(self::sources(graph::path(&found.dir))?);
     }
-    let served = files::serve(&mut nickel, root, &sources)?;
+    let lookups = Lookups::try_from(files::named(&mut nickel, &sources)?)?;
+    let found = gens_files::look_up(root, &lookups)?;
     let host = host::serve(root, access)?;
     let dir = project_dir(root)?;
     let needed = graph.iter().filter_map(|(_, found)| found.gens.as_ref());
-    let generated: Vec<Generated> = served
-        .packages
+    let generated: Vec<Generated> = files::packages(&found)?
         .into_iter()
         .chain([
             (host::HOST, host),
@@ -227,8 +232,29 @@ pub(crate) fn imports(
         top_level,
         packages,
         generated,
-        read: served.files,
+        read: lookups.read(&found),
     })
+}
+
+/// A registry's Nickel files: its manifest and those under each entry's directory, or every one
+/// under the registry when its manifest names no entries.
+pub(crate) fn sources(dir: &Path) -> Result<Vec<PathBuf>> {
+    let manifest = dir.join(MANIFEST);
+    let packages = if manifest.is_file() {
+        Nickel::new([])
+            .parse(&manifest, sources::manifest)?
+            .packages
+    } else {
+        BTreeMap::new()
+    };
+    if packages.is_empty() {
+        return Ok(gens_files::nickel_files(dir)?);
+    }
+    let mut files = vec![manifest];
+    for package in packages.values() {
+        files.extend(gens_files::nickel_files(&dir.join(package.as_str()))?);
+    }
+    Ok(files)
 }
 
 /// The project's directory in gens's cache, which holds what gens writes for it.
@@ -261,7 +287,8 @@ fn load(
     } = imports(root, overrides, pins, access, drafts)?;
     for (key, found) in &graph {
         if graph.declares(key) {
-            defaults::keep_marks(&mut nickel, key.as_str(), graph::path(&found.dir))?;
+            let dir = graph::path(&found.dir);
+            defaults::keep_marks(&mut nickel, key.as_str(), dir, &sources(dir)?)?;
         }
     }
     let declaration = nickel

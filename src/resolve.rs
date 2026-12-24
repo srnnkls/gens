@@ -17,7 +17,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::cache;
-use crate::defaults;
 use crate::graph::{self, INDEX};
 use crate::host::Access;
 use crate::lock::{self, LOCK};
@@ -167,7 +166,7 @@ fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
         let dir = graph::path(&found.dir);
         if !dir.starts_with(store) {
             watch.push(dir.join(MANIFEST));
-            watch.extend(defaults::sources(dir)?);
+            watch.extend(registry::sources(dir)?);
         }
     }
     watch.extend(imports.read.iter().map(|name| root.join(name)));
