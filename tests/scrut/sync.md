@@ -2741,6 +2741,38 @@ error: registry bolts/threads/nuts: `path` leaves the repository; a `git` regist
 [1]
 ```
 
+One directory of a repository is one registry, however its path is written and however deep the
+registries importing it lie.
+
+```scrut
+$ mkdir -p bins/in/two trays && echo '{ size = 4 }' > bins/in/two/main.ncl && git -C bins init -q -b main && git -C bins add . && git -C bins commit -qm bins
+```
+
+```scrut
+$ for tray in low mid top; do mkdir -p trays/$tray/base && echo "{ registries.base.path = \"base\" }" > trays/$tray/gens.ncl && echo "let base = import base in { $tray = { $tray = { size | default = base.size, outputs = { \"$tray.toml\" = { size = $tray.size } } } } }" > trays/$tray/main.ncl && echo 'let bins = import bins in { size = bins.size }' > trays/$tray/base/main.ncl && echo "{ registries.bins = { git = \"$PWD/bins\", dir = \"in//two\" } }" > trays/$tray/base/gens.ncl; done
+```
+
+```scrut
+$ echo "{ registries.base = { git = \"$PWD/bins\", dir = \"in/two\" } }" > trays/low/gens.ncl
+```
+
+```scrut
+$ cat > trays/gens.ncl <<NCL
+> let low = import low in
+> let mid = import mid in
+> let top = import top in
+> { registries = { low.path = "low", mid.path = "mid", top.path = "top" } }
+> & low.low & mid.mid & top.top
+> NCL
+```
+
+```scrut
+$ gens -C trays sync && gens -C trays sync --check
+low.toml#size: created 4, low default
+mid.toml#size: created 4, mid default
+top.toml#size: created 4, top default
+```
+
 ## Outputs beyond a literal record
 
 gens reads which value an output writes from the record literal defining `outputs`. A file another

@@ -3,9 +3,7 @@
 use alloc::collections::{BTreeMap, BTreeSet, btree_map};
 use alloc::vec::Vec;
 
-use crate::{
-    CORE, Commit, Dir, Entries, Lock, MinVersion, Moved, RegistryKey, RegistryName, Scope,
-};
+use crate::{Commit, Dir, Entries, Lock, MinVersion, Moved, RegistryKey, RegistryName, Scope};
 
 /// A registry a project uses, where it was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,13 +16,14 @@ pub struct Found {
     pub gens: Option<MinVersion>,
     /// How it holds its entries.
     pub entries: Entries,
-    /// The key of the registry each of its imports finds.
-    pub imports: BTreeMap<RegistryName, RegistryKey>,
+    /// The directory of the registry each of its imports finds.
+    pub imports: BTreeMap<RegistryName, Dir>,
 }
 
 /// Every registry a project uses, gens's core library among them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Graph {
+    pub(crate) core: Dir,
     pub(crate) registries: BTreeMap<RegistryKey, Found>,
     pub(crate) declared: BTreeSet<RegistryKey>,
 }
@@ -55,7 +54,7 @@ impl Graph {
     /// The directory of gens's core library.
     #[must_use]
     pub fn core(&self) -> &Dir {
-        &self.registries[CORE].dir
+        &self.core
     }
 
     /// Whether the project's `gens.ncl` declares a registry.
@@ -75,10 +74,10 @@ impl Graph {
     /// The registries that registries import.
     pub fn imports(&self) -> impl Iterator<Item = Import<'_>> {
         self.registries.values().flat_map(|found| {
-            found.imports.iter().map(|(name, key)| Import {
+            found.imports.iter().map(|(name, to)| Import {
                 from: &found.dir,
                 name,
-                to: &self.registries[key].dir,
+                to,
             })
         })
     }

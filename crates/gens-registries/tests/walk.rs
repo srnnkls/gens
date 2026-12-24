@@ -287,6 +287,41 @@ fn two_directories_of_a_repository_are_two_sources() {
 }
 
 #[test]
+fn a_directory_spelled_two_ways_serves_every_import() {
+    let world = |spelled: &str| {
+        World::new([
+            ("a", path("../a")),
+            ("b", path("../b")),
+            ("c", path("../c")),
+        ])
+        .importing("/a", [("bolts", within("bolts", "in/two"))])
+        .importing("/b", [("mid", path("../bmid"))])
+        .importing("/c", [("mid", path("../cmid"))])
+        .importing("/bmid", [("bolts", within("bolts", spelled))])
+        .importing("/cmid", [("bolts", within("bolts", spelled))])
+        .head("bolts", OLD)
+    };
+    for spelled in ["in/two", "in//two"] {
+        let (asked, resolved) = world(spelled).walk();
+        let resolved = resolved.unwrap();
+        let bolts: Vec<_> = imports(&resolved)
+            .into_iter()
+            .filter(|(_, name, _)| name == "bolts")
+            .collect();
+        assert_eq!(
+            bolts,
+            triples([
+                ("/a", "bolts", "/store/0/in/two"),
+                ("/bmid", "bolts", "/store/0/in/two"),
+                ("/cmid", "bolts", "/store/0/in/two"),
+            ])
+        );
+        let reads = asked.iter().filter(|asked| asked.ends_with("in/two"));
+        assert_eq!(reads.count(), 1, "{asked:?}");
+    }
+}
+
+#[test]
 fn a_declared_registry_serves_its_source_at_every_revision() {
     let (asked, resolved) = World::new([("a", path("../a")), ("shared", git("shared"))])
         .importing("/a", [("shared", branch("shared", "next"))])

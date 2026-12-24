@@ -21,15 +21,17 @@ use crate::{
 pub struct Roots {
     by_name: BTreeMap<RegistryName, Root>,
     declared: BTreeSet<RegistryKey>,
-    sources: Sources,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Root {
     BuiltIn,
     Declared(Registry),
-    Replaced(Dir),
+    Replaced { dir: Dir, declared: Option<Place> },
 }
+
+/// A repository and the directory in it that holds a registry.
+type Place = (GitUrl, Option<Inside>);
 
 /// The project a walk is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,43 +166,43 @@ fn generated(name: &RegistryName) -> String {
     format!("`{name}` is a package gens writes for each project; name the registry otherwise")
 }
 
-/// The registry each source was fetched for.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Sources {
-    declared: BTreeMap<(GitUrl, Option<Inside>), RegistryKey>,
-    imported: BTreeMap<(GitUrl, Option<Inside>), (RegistryKey, Revision)>,
+/// The directory of the registry at each place found so far.
+#[derive(Debug, Default)]
+struct Served {
+    declared: BTreeMap<Place, Dir>,
+    imported: BTreeMap<Place, Imported>,
 }
 
-impl Sources {
-    /// The registry that serves an import, unless its source is new; then `key` serves it.
-    fn serving(
-        &mut self,
-        source: &Source,
-        key: &RegistryKey,
-    ) -> Result<Option<RegistryKey>, WalkError> {
-        let place = (source.url.clone(), source.dir.clone());
-        if let Some(declared) = self.declared.get(&place) {
-            return Ok(Some(declared.clone()));
+/// The registry a place was fetched for first.
+#[derive(Debug)]
+struct Imported {
+    key: RegistryKey,
+    revision: Revision,
+    dir: Dir,
+}
+
+impl Served {
+    /// The directory that serves the import `key` of a source, none when its place is new.
+    fn find(&self, source: &Source, key: &RegistryKey) -> Result<Option<&Dir>, WalkError> {
+        let place = place(source);
+        if let Some(dir) = self.declared.get(&place) {
+            return Ok(Some(dir));
         }
-        match self.imported.entry(place) {
-            btree_map::Entry::Vacant(vacant) => {
-                vacant.insert((key.clone(), source.revision.clone()));
-                Ok(None)
-            }
-            btree_map::Entry::Occupied(occupied) => {
-                let (first, at) = occupied.get();
-                if *at == source.revision {
-                    return Ok(Some(first.clone()));
-                }
-                Err(WalkError::Revisions {
-                    first: first.clone(),
-                    second: key.clone(),
-                    at: at.clone(),
-                    asked: source.revision.clone(),
-                })
-            }
+        match self.imported.get(&place) {
+            None => Ok(None),
+            Some(first) if first.revision == source.revision => Ok(Some(&first.dir)),
+            Some(first) => Err(WalkError::Revisions {
+                first: first.key.clone(),
+                second: key.clone(),
+                at: first.revision.clone(),
+                asked: source.revision.clone(),
+            }),
         }
     }
+}
+
+fn place(source: &Source) -> Place {
+    (source.url.clone(), source.dir.clone())
 }
 
 impl Roots {
@@ -217,13 +219,6 @@ impl Roots {
             return Err(WalkError::DeclaresGenerated { name: name.clone() });
         }
         let keys = declared.keys().cloned().map(RegistryKey::from).collect();
-        let mut sources = Sources::default();
-        for (name, registry) in &declared {
-            if let Registry::Git(source) = registry {
-                let place = (source.url.clone(), source.dir.clone());
-                sources.declared.insert(place, name.clone().into());
-            }
-        }
         let mut by_name = BTreeMap::from([(RegistryName::from(CORE), Root::BuiltIn)]);
         by_name.extend(
             declared
@@ -232,7 +227,13 @@ impl Roots {
         );
         for (name, root) in &mut by_name {
             if let Some(dir) = replaced.remove(name) {
-                *root = Root::Replaced(dir);
+                let declared = match root {
+                    Root::Declared(Registry::Git(source)) => Some(place(source)),
+                    Root::Declared(Registry::Path(_)) | Root::BuiltIn | Root::Replaced { .. } => {
+                        None
+                    }
+                };
+                *root = Root::Replaced { dir, declared };
             }
         }
         if let Some(name) = replaced.into_keys().next() {
@@ -241,7 +242,6 @@ impl Roots {
         Ok(Self {
             by_name,
             declared: keys,
-            sources,
         })
     }
 
@@ -251,14 +251,15 @@ impl Roots {
     /// A registry that must be pinned is not.
     pub fn walk(self, project: Project) -> Result<Step, WalkError> {
         let walk = Walk {
-            project,
             lock: Lock::default(),
             graph: Graph {
+                core: project.core.clone(),
                 registries: BTreeMap::new(),
                 declared: self.declared,
             },
-            sources: self.sources,
+            served: Served::default(),
             queue: VecDeque::new(),
+            project,
         };
         walk.locate_roots(self.by_name.into_iter())
     }
@@ -269,7 +270,7 @@ struct Walk {
     project: Project,
     lock: Lock,
     graph: Graph,
-    sources: Sources,
+    served: Served,
     queue: VecDeque<(RegistryKey, Located)>,
 }
 
@@ -346,8 +347,11 @@ impl Walk {
             let key = RegistryKey::from(name);
             let dir = match root {
                 Root::BuiltIn => self.project.core.clone(),
-                Root::Replaced(dir) => {
+                Root::Replaced { dir, declared } => {
                     self.keep_pin(&key);
+                    if let Some(place) = declared {
+                        self.served.declared.insert(place, dir.clone());
+                    }
                     dir
                 }
                 Root::Declared(Registry::Path(path)) => self.project.root.resolve(&path),
@@ -356,9 +360,16 @@ impl Walk {
                     return self.fetch(Wanted { key, source, by });
                 }
             };
-            self.queue.push_back((key, dir.into()));
+            self.root(key, dir.into());
         }
         Ok(self.visit_next())
+    }
+
+    fn root(&mut self, key: RegistryKey, located: Located) {
+        if key.as_str() == CORE {
+            self.graph.core = located.dir.clone();
+        }
+        self.queue.push_back((key, located));
     }
 
     fn keep_pin(&mut self, key: &RegistryKey) {
@@ -414,21 +425,30 @@ impl Walk {
             None => checkout.clone(),
         };
         let located = Located {
-            dir,
+            dir: dir.clone(),
             checkout: Some(Checkout {
                 dir: checkout,
                 commit: commit.clone(),
             }),
         };
+        let place = place(&source);
+        let revision = source.revision.clone();
         self.lock.insert(key.clone(), Pin { source, commit });
         match by {
             Importer::Project(rest) => {
-                self.queue.push_back((key, located));
+                self.served.declared.insert(place, dir);
+                self.root(key, located);
                 self.locate_roots(rest)
             }
             Importer::Registry { mut visit, name } => {
-                let target = self.place(&visit, key, located);
-                visit.found.imports.insert(name, target);
+                let first = Imported {
+                    key: key.clone(),
+                    revision,
+                    dir: dir.clone(),
+                };
+                self.served.imported.insert(place, first);
+                self.queue(&visit, key, located);
+                visit.found.imports.insert(name, dir);
                 self.locate_imports(visit)
             }
         }
@@ -445,39 +465,33 @@ impl Walk {
                 None => {}
             }
             let key = visit.key.import(&name);
-            let target = match registry {
+            let dir = match registry {
                 Registry::Path(path) => {
                     let located = visit.locate(&key, &path)?;
-                    self.place(&visit, key, located)
+                    let dir = located.dir.clone();
+                    self.queue(&visit, key, located);
+                    dir
                 }
                 Registry::Git(source) => {
-                    let Some(serving) = self.sources.serving(&source, &key)? else {
+                    let Some(dir) = self.served.find(&source, &key)?.cloned() else {
                         let by = Importer::Registry { visit, name };
                         return self.fetch(Wanted { key, source, by });
                     };
-                    serving
+                    dir
                 }
             };
-            visit.found.imports.insert(name, target);
+            visit.found.imports.insert(name, dir);
         }
         self.graph.registries.insert(visit.key, visit.found);
         Ok(self.visit_next())
     }
 
-    /// The key of the registry in a directory: one read already, or the one now queued as `key`.
-    fn place(&mut self, visit: &Visit, key: RegistryKey, located: Located) -> RegistryKey {
-        let read = self
-            .graph
-            .iter()
-            .chain([(&visit.key, &visit.found)])
-            .filter(|(_, found)| found.dir == located.dir)
-            .map(|(key, _)| key)
-            .min();
-        if let Some(read) = read {
-            return read.clone();
+    /// Queues the registry in a directory, unless that is read already.
+    fn queue(&mut self, visit: &Visit, key: RegistryKey, located: Located) {
+        let mut read = self.graph.registries.values().chain([&visit.found]);
+        if !read.any(|found| found.dir == located.dir) {
+            self.queue.push_back((key, located));
         }
-        self.queue.push_back((key.clone(), located));
-        key
     }
 
     fn finish(self) -> Resolved {
@@ -636,7 +650,7 @@ impl Reading {
         };
         let mut imports = BTreeMap::new();
         if key.as_str() != CORE {
-            imports.insert(CORE.into(), CORE.into());
+            imports.insert(CORE.into(), walk.graph.core.clone());
         }
         let commit = checkout.as_ref().map(|checkout| checkout.commit.clone());
         walk.locate_imports(Box::new(Visit {
