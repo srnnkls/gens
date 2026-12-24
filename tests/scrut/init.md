@@ -174,6 +174,32 @@ $ grep -c 'commit =' fetched/gens.lock
 1
 ```
 
+A pinned registry is called what its pinned commit calls it, though the branch renames it since:
+
+```scrut
+$ mkdir moving pinned && cp -R "$registry/loqui" moving/loqui && git -C moving/loqui init -q -b main && git -C moving/loqui add gens.ncl packages && git -C moving/loqui commit -qm loqui
+```
+
+```scrut
+$ gens -C pinned init --git "$PWD/moving/loqui" rust | tail -n 1
+rustfmt.toml#use_try_shorthand: created true, loqui default
+```
+
+```scrut
+$ perl -pi -e 's/name = "loqui"/name = "lingua"/' moving/loqui/gens.ncl && git -C moving/loqui commit -qm lingua gens.ncl
+```
+
+```scrut
+$ gens -C pinned init --git "$PWD/moving/loqui" rust && grep -c lingua pinned/gens.ncl
+0
+[1]
+```
+
+```scrut
+$ mkdir renamed && gens -C renamed init --git "$PWD/moving/loqui" rust | tail -n 1
+rustfmt.toml#use_try_shorthand: created true, lingua default
+```
+
 ## Declaring the registry
 
 A project without `gens.ncl` needs its registry declared.

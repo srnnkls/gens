@@ -221,7 +221,7 @@ mod tests {
         );
         assert_eq!(checkout.resolve(&"".into()), checkout);
         assert_eq!(checkout.resolve(&"/srv/../loqui".into()), dir("/loqui"));
-        assert_eq!(checkout.resolve(&"../../../../..".into()), dir("/"));
+        assert_eq!(checkout.resolve(&"../../../../..".into()).as_bytes(), b"/");
     }
 
     #[test]
