@@ -20,7 +20,7 @@ mod walk;
 
 pub use commit::{Commit, NotACommit};
 pub use graph::{Found, Graph, Import};
-pub use lock::{Lock, Moved, NotGit, Pin, Pins, Scope};
+pub use lock::{Lock, Moved, Naming, NotGit, Pin, Pins, Scope};
 pub use manifest::{Contents, Entries, Manifest};
 pub use name::{CORE, GENERATED, MIN_VERSION, RegistryKey, RegistryName, Reserved};
 pub use path::{Dir, Inside, LocalPath, NotAbsolute, Outside};
