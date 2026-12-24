@@ -12,15 +12,18 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use gens_project::DECLARATION;
 use gens_registries::{Pins, Registry};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::cache;
-use crate::graph::{self, INDEX};
+use crate::generated;
+use crate::graph;
 use crate::host::Access;
 use crate::lock::{self, LOCK};
-use crate::registry::{self, DECLARATION};
+use crate::nickel::INDEX;
+use crate::registry;
 use crate::sources::MANIFEST;
 
 /// What gens answers for a file: its project's resolution, or `"NotHandled"`, which leaves the
@@ -146,7 +149,7 @@ fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
     let (mut top_level, mut packages) = (imports.top_level, imports.packages);
     for (dir, entries) in graph::indexed(&imports.graph) {
         if dir.starts_with(store) {
-            write_index(&dir.join(INDEX), &graph::index(entries)?)?;
+            write_index(&dir.join(INDEX), &generated::index(entries)?)?;
             continue;
         }
         let stand_in = project
@@ -155,7 +158,7 @@ fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
         let absolute = entries
             .iter()
             .map(|(name, entry)| (name, format!("{}/{entry}", dir.display())));
-        write_index(&stand_in.join(INDEX), &graph::index(absolute)?)?;
+        write_index(&stand_in.join(INDEX), &generated::index(absolute)?)?;
         stand_in_for(dir, &stand_in, &mut top_level, &mut packages);
     }
     for package in &imports.generated {

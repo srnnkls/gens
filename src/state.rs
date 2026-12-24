@@ -4,19 +4,49 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gens_outputs::{
-    Acquired, Container, DataFormat, Kept, Origin, ProjectFile, Provenance, Source, State,
-    UnitPath, Written, WrittenText, WrittenUnit, WrittenValues,
+    Acquired, Container, DataFormat, FileError, Kept, MalformedOrigin, MalformedUnit, NoFormat,
+    NotAHash, Origin, ProjectFile, Provenance, Source, State, UnitPath, Written, WrittenText,
+    WrittenUnit, WrittenValues,
 };
-use gens_registries::RegistryName;
+use gens_registries::{NotACommit, RegistryName};
 use meros::Record;
 use serde::{Deserialize, Serialize};
 
-use crate::Result;
-use crate::data;
+use crate::data::{self, Printed, Unreadable};
 
-const STATE: &str = ".gens/state.ncl";
+pub(crate) const STATE: &str = ".gens/state.ncl";
 const HEADER: &str =
     "Written by gens sync: what it wrote into each file, and where each value came from.";
+
+type Result<T, E = BadRecord> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum StateError {
+    #[error(transparent)]
+    Unreadable(#[from] Unreadable),
+    #[error("{STATE}: {0}")]
+    File(#[from] FileError),
+    #[error("{STATE}: {file}: {why}")]
+    Record { file: ProjectFile, why: BadRecord },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum BadRecord {
+    #[error("recorded both as a file written whole and by its values")]
+    Twofold,
+    #[error("a file written whole is one of seeded, adopted and merged")]
+    KeptTwice,
+    #[error(transparent)]
+    Origin(#[from] MalformedOrigin),
+    #[error(transparent)]
+    Unit(#[from] MalformedUnit),
+    #[error(transparent)]
+    Hash(#[from] NotAHash),
+    #[error(transparent)]
+    Commit(#[from] NotACommit),
+    #[error(transparent)]
+    Format(#[from] NoFormat),
+}
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -107,9 +137,7 @@ impl FileRecord {
                     kept: text.kept()?,
                 }))
             }
-            Self { text: Some(_), .. } => {
-                Err("recorded both as a file written whole and by its values".into())
-            }
+            Self { text: Some(_), .. } => Err(BadRecord::Twofold),
             Self {
                 record,
                 origins,
@@ -224,7 +252,7 @@ impl TextRecord {
             (None, true, false) => Kept::Seeded(self.hash.parse()?),
             (Some(lines), false, false) => Kept::Merged(lines.join("\n")),
             (_, true, true) | (Some(_), true, _) | (Some(_), _, true) => {
-                return Err("a file written whole is one of seeded, adopted and merged".into());
+                return Err(BadRecord::KeptTwice);
             }
         })
     }
@@ -304,26 +332,28 @@ impl From<&Container> for ContainerRecord {
     }
 }
 
-pub(crate) fn load(root: &Path) -> Result<State> {
+/// What gens last wrote into a project's files; nothing before its first sync.
+pub(crate) fn load(root: &Path) -> Result<State, StateError> {
     let files: BTreeMap<PathBuf, FileRecord> = data::read(&root.join(STATE))?.unwrap_or_default();
     files
         .into_iter()
         .map(|(path, record)| {
-            let file = ProjectFile::parse(path).map_err(|why| format!("{STATE}: {why}"))?;
-            let written = record
-                .parse(&file)
-                .map_err(|why| format!("{STATE}: {file}: {why}"))?;
-            Ok((file, written))
+            let file = ProjectFile::parse(path)?;
+            match record.parse(&file) {
+                Ok(written) => Ok((file, written)),
+                Err(why) => Err(StateError::Record { file, why }),
+            }
         })
         .collect()
 }
 
-pub(crate) fn save(root: &Path, state: &State) -> Result<()> {
+/// The text of `.gens/state.ncl` holding a state.
+pub(crate) fn text(state: &State) -> Printed<String> {
     let files: BTreeMap<&Path, FileRecord> = state
         .iter()
         .map(|(file, written)| (file.as_path(), written.into()))
         .collect();
-    data::write(root, STATE, HEADER, &files)
+    data::file(HEADER, &files)
 }
 
 #[cfg(test)]
@@ -334,7 +364,9 @@ mod tests {
 
     use super::*;
 
-    fn text(fields: &str) -> Result<WrittenText> {
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    fn whole(fields: &str) -> TestResult<WrittenText> {
         let hash = TextHash::of(b"a\n");
         let record: FileRecord = serde_json::from_str(&format!(
             r#"{{"text":{{"hash":"{hash}",{fields}"origin":"rust/rust.ci","source":"registry"}}}}"#
@@ -346,29 +378,23 @@ mod tests {
     }
 
     #[test]
-    fn a_state_an_older_gens_wrote_is_written_back_unchanged() -> Result<()> {
+    fn a_state_an_older_gens_wrote_is_written_back_unchanged() -> TestResult {
         let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stored");
         for written in ["0.4.2", "merged"] {
-            let project = tempfile::tempdir()?;
-            save(project.path(), &load(&stored.join(written))?)?;
-            assert_eq!(
-                fs::read_to_string(project.path().join(STATE))?,
-                fs::read_to_string(stored.join(written).join(STATE))?,
-                "{written}"
-            );
+            let project = stored.join(written);
+            let before = fs::read_to_string(project.join(STATE))?;
+            assert_eq!(text(&load(&project)?)?, before, "{written}");
         }
         Ok(())
     }
 
     #[test]
-    fn files_are_stored_in_the_order_of_their_paths() -> Result<()> {
-        let project = tempfile::tempdir()?;
+    fn files_are_stored_in_the_order_of_their_paths() -> TestResult {
         let state = ["a-b/x.toml", "a/x.toml", "a.toml"].map(|file| {
-            let written = Written::Whole(text("").expect("reads"));
+            let written = Written::Whole(whole("").expect("reads"));
             (ProjectFile::parse(file).expect("a file"), written)
         });
-        save(project.path(), &state.into_iter().collect())?;
-        let stored = fs::read_to_string(project.path().join(STATE))?;
+        let stored = text(&state.into_iter().collect())?;
         let files: Vec<&str> = stored
             .lines()
             .filter_map(|line| line.strip_prefix("  \"")?.split_once("\" = {"))
@@ -387,11 +413,11 @@ mod tests {
             (r#""seeded":true,"#, Kept::Seeded(hash)),
             (r#""merged":["a",""],"#, Kept::Merged("a\n".to_owned())),
         ] {
-            assert_eq!(text(fields).expect("reads").kept, kept);
+            assert_eq!(whole(fields).expect("reads").kept, kept);
         }
-        assert!(text(r#""seeded":true,"adopted":true,"#).is_err());
-        assert!(text(r#""seeded":true,"merged":["a"],"#).is_err());
-        assert!(text(r#""adopted":true,"merged":["a"],"#).is_err());
+        assert!(whole(r#""seeded":true,"adopted":true,"#).is_err());
+        assert!(whole(r#""seeded":true,"merged":["a"],"#).is_err());
+        assert!(whole(r#""adopted":true,"merged":["a"],"#).is_err());
     }
 
     #[test]
@@ -414,7 +440,7 @@ mod tests {
     #[test]
     fn a_merged_text_comes_back_as_it_was() {
         for base in ["", "a", "a\n", "a\r\n\n\nb"] {
-            let mut written = text("").expect("reads");
+            let mut written = whole("").expect("reads");
             written.kept = Kept::Merged(base.to_owned());
             let record = TextRecord::from(&written);
             assert_eq!(record.kept().expect("reads"), written.kept);

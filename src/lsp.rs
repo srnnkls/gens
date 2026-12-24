@@ -12,6 +12,7 @@ use gens_outputs::{
     Address, Basis, Declaration, Definition, Keys, ProjectFile, UnitPath, UnitSite, Written,
     WrittenValues,
 };
+use gens_project::DECLARATION;
 use gens_registries::Pins;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
@@ -31,7 +32,7 @@ use serde::de::DeserializeOwned;
 
 use crate::Result;
 use crate::locate::{self, Step};
-use crate::nickel::Nickel;
+use crate::nickel::data_at;
 use crate::registry::{self, Unevaluated};
 use crate::report::{Finding, Label, Raised, Report, Role, Severity, SourceFile};
 use crate::state;
@@ -497,7 +498,7 @@ impl Server<'_> {
         if project.evaluated.is_none() {
             let evaluated = registry::declaration(root, &BTreeMap::new(), Pins::Offline, &drafts);
             let errors = Errors {
-                declaration: root.join(registry::DECLARATION),
+                declaration: root.join(DECLARATION),
                 drafts: &drafts,
                 encoding,
             };
@@ -519,7 +520,7 @@ impl Server<'_> {
         let _ = self.evaluated(root);
         let project = self.projects.entry(root.to_owned()).or_default();
         let mut errors = project.errors.clone();
-        errors.entry(root.join(registry::DECLARATION)).or_default();
+        errors.entry(root.join(DECLARATION)).or_default();
         let diagnostics: BTreeMap<Url, Vec<Diagnostic>> = errors
             .into_iter()
             .filter_map(|(path, diagnostics)| Some((Url::from_file_path(path).ok()?, diagnostics)))
@@ -743,9 +744,7 @@ fn table(
         })
         .peekable();
     recorded.peek()?;
-    let mut nickel = Nickel::new([]);
-    nickel.source(path, text.to_owned());
-    let held = nickel.data_at(path, list.as_slice()).ok()??;
+    let held = data_at(path, text.to_owned(), list.as_slice()).ok()??;
     let held = held.get(index)?;
     recorded
         .find(|(_, listed)| listed.names(held))
@@ -755,7 +754,7 @@ fn table(
 /// The root of the project whose `gens.ncl` a document is.
 fn declaration_root(uri: &Url) -> Option<PathBuf> {
     let path = local(uri)?;
-    (path.file_name()? == registry::DECLARATION).then(|| path.parent().map(Path::to_owned))?
+    (path.file_name()? == DECLARATION).then(|| path.parent().map(Path::to_owned))?
 }
 
 /// The file a document is, canonical as project roots are.
@@ -881,160 +880,107 @@ mod tests {
 
     use super::*;
     use crate::error::Error;
-    use crate::nickel;
 
-    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
-    /// The error evaluating `main` completely, with `files` written into `dir`.
-    fn evaluating(dir: &Path, files: &[(&str, &str)], main: &str) -> TestResult<Error> {
-        for (name, text) in files {
-            fs::write(dir.join(name), text)?;
-        }
-        let mut nickel = Nickel::new([]);
-        let evaluated = nickel
-            .load(&dir.join(main))
-            .and_then(|value| nickel.deep(value));
-        Ok(evaluated.err().ok_or("evaluates")?)
+    /// An error at the first `marker` of a file's `text`, or of no place at all.
+    fn report(raised: Raised, at: Option<(&str, &str, &str)>) -> Unevaluated {
+        let label = at.and_then(|(path, text, marker)| {
+            let start = text.find(marker)?;
+            Some(Label {
+                role: Role::Primary,
+                file: SourceFile {
+                    path: path.into(),
+                    text: text.into(),
+                },
+                span: start..start + marker.len(),
+                message: String::new(),
+            })
+        });
+        let finding = Finding {
+            severity: Severity::Error,
+            message: "dynamic type error".to_owned(),
+            notes: vec!["a note".to_owned()],
+            labels: label.into_iter().collect(),
+        };
+        let report = Report {
+            text: "dynamic type error, rendered".to_owned(),
+            raised,
+            findings: vec![finding],
+        };
+        Error::from(report).into()
     }
 
-    fn errors(dir: &Path, encoding: Encoding) -> Errors<'static> {
-        static NONE: std::sync::LazyLock<registry::Drafts> =
-            std::sync::LazyLock::new(registry::Drafts::new);
+    fn errors(encoding: Encoding) -> Errors<'static> {
+        static NONE: registry::Drafts = registry::Drafts::new();
         Errors {
-            declaration: dir.join(registry::DECLARATION),
+            declaration: "/project/gens.ncl".into(),
             drafts: &NONE,
             encoding,
         }
     }
 
-    #[test]
-    fn an_evaluation_error_lands_where_it_points() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let error = evaluating(dir.path(), &[("gens.ncl", "{ a = 1 + \"x\" }")], "gens.ncl")?;
-        let placed = errors(dir.path(), Encoding::Utf16).failure(&error.into());
-        let declaration = dir.path().join("gens.ncl");
-        assert_eq!(placed.keys().collect::<Vec<_>>(), [&declaration]);
-        let main = &placed[&declaration][0];
-        assert_eq!(main.severity, Some(DiagnosticSeverity::ERROR));
-        assert_eq!(main.source.as_deref(), Some(SOURCE));
-        assert_ne!(main.range, lsp_types::Range::default());
-        Ok(())
+    fn range(line: u32, from: u32, to: u32) -> lsp_types::Range {
+        lsp_types::Range::new(Position::new(line, from), Position::new(line, to))
     }
 
     #[test]
-    fn a_constant_in_a_package_outputs_lands_at_the_literal() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let text = "{ p = { outputs = { \"p.toml\" = { size = 42 } } } }";
-        let main = dir.path().join("main.ncl");
-        fs::write(&main, text)?;
-        let mut nickel = Nickel::new([]);
-        let record = nickel.load(&main)?;
-        let record = nickel.shallow(record)?;
-        let package = nickel::field(&record, "p").ok_or("no package p")?;
-        let Err(error) = crate::defaults::require(&mut nickel, "r", "p", package) else {
-            return Err("a constant passed".into());
-        };
-        let placed = errors(dir.path(), Encoding::Utf16).failure(&error.into());
-        let at = &placed[&main][0];
-        let size = text.find("42").ok_or("no literal")?;
-        let start = Position::new(0, u32::try_from(size)?);
-        let end = Position::new(0, u32::try_from(size + 2)?);
-        assert_eq!(at.range, lsp_types::Range::new(start, end));
-        assert!(
-            at.message
-                .contains("p.outputs.\"p.toml\".size is a constant")
+    fn an_evaluation_error_lands_where_it_points() {
+        let text = "{\n  \"😀\" = 1 + x }";
+        let error = report(
+            Raised::Evaluating,
+            Some(("/project/gens.ncl", text, "1 + x")),
         );
-        Ok(())
-    }
-
-    #[test]
-    fn a_setting_nothing_reads_lands_at_its_path() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let text = "{ rust.lints.todo = \"warn\", go.x = 1 }";
-        let main = dir.path().join("gens.ncl");
-        fs::write(&main, text)?;
-        let mut nickel = Nickel::new([]);
-        let project = nickel.load(&main)?;
-        let refusal =
-            crate::unread::refusal(&mut nickel, dir.path(), &project, &BTreeSet::default())?;
-        let error = Error::from(refusal.ok_or("a setting nothing reads passed")?);
-        let placed = errors(dir.path(), Encoding::Utf16).failure(&error.into());
-        let ranges: Vec<_> = placed[&main].iter().map(|at| at.range).collect();
-        let at = |start, end| lsp_types::Range::new(Position::new(0, start), Position::new(0, end));
-        assert_eq!(ranges, [at(2, 17), at(28, 32)]);
-        Ok(())
-    }
-
-    #[test]
-    fn an_error_is_placed_in_the_negotiated_encoding() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let main = dir.path().join("gens.ncl");
-        fs::write(&main, "{\n\"😀\" = 1 }")?;
-        let mut nickel = Nickel::new([]);
-        let project = nickel.load(&main)?;
-        let refusal =
-            crate::unread::refusal(&mut nickel, dir.path(), &project, &BTreeSet::default())?;
-        let error = Error::from(refusal.ok_or("a setting nothing reads passed")?).into();
-        for (encoding, end) in [(Encoding::Utf16, 4), (Encoding::Utf8, 6)] {
-            let placed = errors(dir.path(), encoding).failure(&error);
-            let range = lsp_types::Range::new(Position::new(1, 0), Position::new(1, end));
-            assert_eq!(placed[&main][0].range, range);
+        for (encoding, from) in [(Encoding::Utf16, 9), (Encoding::Utf8, 11)] {
+            let placed = errors(encoding).failure(&error);
+            let [(path, found)] = Vec::from_iter(placed).try_into().unwrap();
+            assert_eq!(path, Path::new("/project/gens.ncl"));
+            let expected = Diagnostic {
+                related_information: Some(Vec::new()),
+                ..super::error(
+                    range(1, from, from + 5),
+                    "dynamic type error\na note".into(),
+                )
+            };
+            assert_eq!(found, [expected]);
         }
-        Ok(())
     }
 
     #[test]
-    fn an_error_in_a_closed_file_also_lands_atop_gens_ncl() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let files = [
-            ("other.ncl", "{ a = 1 + \"x\" }"),
-            ("gens.ncl", "import \"other.ncl\""),
-        ];
-        let error = evaluating(dir.path(), &files, "gens.ncl")?;
-        let placed = errors(dir.path(), Encoding::Utf16).failure(&error.into());
-        let other = dir.path().join("other.ncl");
-        assert_ne!(placed[&other], []);
-        let atop = &placed[&dir.path().join("gens.ncl")][0];
+    fn an_error_in_a_closed_file_also_lands_atop_gens_ncl() {
+        let at = Some(("/project/other.ncl", "{ a = 1 + \"x\" }", "\"x\""));
+        let placed = errors(Encoding::Utf16).failure(&report(Raised::Evaluating, at));
+        let there = &placed[Path::new("/project/other.ncl")];
+        assert_eq!(there[0].range, range(0, 10, 13));
+        let atop = &placed[Path::new("/project/gens.ncl")][0];
         assert_eq!(atop.range, lsp_types::Range::default());
         let related = atop.related_information.as_deref().unwrap_or_default();
-        assert!(
-            related
-                .iter()
-                .any(|related| related.location.uri.path().ends_with("other.ncl"))
-        );
-        Ok(())
+        assert_eq!(related[0].location.range, range(0, 10, 13));
+        assert!(related[0].location.uri.path().ends_with("/other.ncl"));
     }
 
     #[test]
-    fn a_static_error_loading_gens_ncl_is_left_to_nls() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let error = evaluating(dir.path(), &[("gens.ncl", "{ a = ")], "gens.ncl")?;
-        let error = error.of_declaration();
-        assert!(
-            errors(dir.path(), Encoding::Utf16)
-                .failure(&error.into())
-                .is_empty()
-        );
-        Ok(())
+    fn an_error_loading_gens_ncl_is_left_to_nls() {
+        let at = Some(("/project/gens.ncl", "{ a = ", "="));
+        let error = report(Raised::LoadingDeclaration, at);
+        assert!(errors(Encoding::Utf16).failure(&error).is_empty());
     }
 
     #[test]
-    fn a_static_error_elsewhere_lands_atop_gens_ncl() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let error = evaluating(dir.path(), &[("broken.ncl", "{ a = ")], "broken.ncl")?;
-        let placed = errors(dir.path(), Encoding::Utf16).failure(&error.into());
-        let declaration = dir.path().join("gens.ncl");
-        assert_eq!(placed.keys().collect::<Vec<_>>(), [&declaration]);
-        let related = placed[&declaration][0]
-            .related_information
-            .as_deref()
-            .unwrap_or_default();
-        assert!(
-            related
-                .iter()
-                .any(|related| related.location.uri.path().ends_with("broken.ncl"))
-        );
-        Ok(())
+    fn an_error_loading_another_file_lands_atop_gens_ncl_alone() {
+        let at = Some(("/project/broken.ncl", "{ a = ", "="));
+        let placed = errors(Encoding::Utf16).failure(&report(Raised::Loading, at));
+        let [(path, found)] = Vec::from_iter(placed).try_into().unwrap();
+        assert_eq!(path, Path::new("/project/gens.ncl"));
+        let related = found[0].related_information.as_deref().unwrap_or_default();
+        assert!(related[0].location.uri.path().ends_with("/broken.ncl"));
+    }
+
+    #[test]
+    fn an_error_of_no_place_lands_atop_gens_ncl() {
+        let placed = errors(Encoding::Utf16).failure(&report(Raised::Evaluating, None));
+        let expected = error(range(0, 0, 0), "dynamic type error\na note".into());
+        assert_eq!(placed[Path::new("/project/gens.ncl")], [expected]);
     }
 
     /// The unit located at the first character of `marker` in a project's `deny.toml`.

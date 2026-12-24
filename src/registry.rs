@@ -6,32 +6,25 @@ use std::path::{Path, PathBuf};
 
 use gens_files::LookUpError;
 use gens_outputs::{Declaration, NotMerged, Overlap, Packages, Places, Proposals, Provenance};
-use gens_project::{BadLookup, Entry, FILES, GLOB, Lookups, PATHS};
+use gens_project::{BadLookup, DECLARATION, FILES, GLOB, Lookups, PATHS};
 use gens_registries::{
     Dir, Graph, MIN_VERSION, MinVersion, NeedsNewer, NotAVersion, Pins, Registry, RegistryName,
 };
-use nickel_lang_core::ast::Ast;
 
 use crate::cache;
 use crate::data::Unprintable;
 use crate::defaults;
 use crate::error::Error;
 use crate::evaluation::Loaded;
-use crate::files;
+use crate::generated;
 use crate::graph;
 use crate::host::{self, Access};
-use crate::nickel::Nickel;
+use crate::lookups::lookup_names;
+use crate::nickel::{INDEX, Nickel};
 use crate::project;
 use crate::report::Report;
 use crate::sources::{self, MANIFEST};
 use crate::unset::Unfilled;
-
-pub(crate) const DECLARATION: &str = "gens.ncl";
-/// The field of a package that names the values it writes into which files.
-pub(crate) const OUTPUTS: &str = "outputs";
-pub(crate) const REQUIRES: &str = "requires";
-/// The field of `gens.ncl` that sets the layouts' options.
-pub(crate) const LAYOUTS_FIELD: &str = "layouts";
 
 type Result<T, E = Unevaluated> = std::result::Result<T, E>;
 
@@ -96,7 +89,9 @@ pub(crate) fn declaration(
         .filter(|(key, _)| graph.declares(key))
         .map(|(key, found)| (key.as_str().into(), graph::path(&found.dir).to_owned()))
         .collect();
-    let (outputs, providers) = evaluated.proposals(&registries, &merged(root, drafts)?)?;
+    let file = root.join(DECLARATION);
+    let merged = project::merged(&file, drafts.get(&file))?;
+    let (outputs, providers) = evaluated.proposals(&registries, &merged)?;
     let provided = providers.into_iter().map(|(package, registry)| {
         let found = graph.get(registry.as_str());
         let commit = found.and_then(|found| found.commit.clone());
@@ -160,31 +155,31 @@ pub(crate) fn imports(
 ) -> Result<Imports> {
     let (declared, oldest) = declared(root, drafts)?;
     let graph = graph::resolve(root, declared, overrides.clone(), pins)?;
-    let mut nickel = Nickel::new([]);
+    let mut nickel = Nickel::default();
     for (path, text) in drafts {
         if path.extension().is_some_and(|extension| extension == "ncl") {
             nickel.source(path, text.clone());
         }
     }
     for (dir, entries) in graph::indexed(&graph) {
-        nickel.source(&dir.join(graph::INDEX), graph::index(entries)?);
+        nickel.source(&dir.join(INDEX), generated::index(entries)?);
     }
     let mut sources = vec![root.join(DECLARATION)];
     for (_, found) in &graph {
         sources.extend(self::sources(graph::path(&found.dir))?);
     }
-    let lookups = Lookups::try_from(files::named(&mut nickel, &sources)?)?;
+    let lookups = Lookups::try_from(lookup_names(&mut nickel, &sources)?)?;
     let found = gens_files::look_up(root, &lookups)?;
     let host = host::serve(root, access)?;
     let dir = project_dir(root)?;
     let needed = graph.iter().filter_map(|(_, found)| found.gens.as_ref());
-    let generated: Vec<Generated> = files::packages(&found)?
+    let generated: Vec<Generated> = generated::lookups(&found)?
         .into_iter()
         .chain([
             (host::HOST, host),
             (
                 MIN_VERSION,
-                graph::min_version(MinVersion::newest(oldest.iter().chain(needed)))?,
+                generated::min_version(MinVersion::newest(oldest.iter().chain(needed)))?,
             ),
         ])
         .map(|(name, text)| Generated {
@@ -196,7 +191,7 @@ pub(crate) fn imports(
     let (mut top_level, mut packages) = graph::package_map(&graph);
     let core = graph::path(graph.core()).to_owned();
     for package in &generated {
-        nickel.source(&package.dir.join(graph::INDEX), package.text.clone());
+        nickel.source(&package.dir.join(INDEX), package.text.clone());
         top_level.insert(package.name.to_owned(), package.dir.clone());
         packages.insert((core.clone(), package.name.to_owned()), package.dir.clone());
     }
@@ -273,36 +268,13 @@ fn declared(
     root: &Path,
     drafts: &Drafts,
 ) -> Result<(BTreeMap<RegistryName, Registry>, Option<MinVersion>)> {
-    let path = root.join(DECLARATION);
-    let mut nickel = Nickel::new([]);
-    let forges = gens_git::forges();
-    let read = |ast: &Ast<'_>| {
-        let registries = sources::project(ast, &forges)?;
-        Ok((registries, sources::manifest(ast, &forges)?.gens))
-    };
-    let (registries, oldest) = match drafts.get(&path) {
-        Some(text) => nickel.parse_text(&path, text.clone(), read),
-        None => nickel.parse(&path, read),
-    }
-    .map_err(Error::of_declaration)?
-    .map_err(Error::Manifest)?;
+    let file = root.join(DECLARATION);
+    let (registries, oldest) = project::declared(&file, drafts.get(&file), &gens_git::forges())?;
     let oldest = oldest
-        .map(|oldest: String| oldest.parse::<MinVersion>())
+        .map(|oldest| oldest.parse::<MinVersion>())
         .transpose()?;
     if let Some(oldest) = &oldest {
         oldest.admit(&graph::running()?)?;
     }
     Ok((registries, oldest))
-}
-
-/// The registry entries `gens.ncl` merges at its top level, read from its unsaved text when
-/// `drafts` holds it.
-fn merged(root: &Path, drafts: &Drafts) -> Result<BTreeSet<Entry>> {
-    let path = root.join(DECLARATION);
-    let mut nickel = Nickel::new([]);
-    let merged = match drafts.get(&path) {
-        Some(text) => nickel.parse_text(&path, text.clone(), project::merged),
-        None => nickel.parse(&path, project::merged),
-    };
-    Ok(merged.map_err(Error::of_declaration)?)
 }

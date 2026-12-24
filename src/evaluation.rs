@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gens_outputs::{Output, Package, PackageName};
-use gens_project::Entry;
+use gens_project::{DECLARATION, Entry};
 use gens_registries::RegistryName;
 use nickel_lang_core::eval::value::NickelValue;
 
@@ -12,7 +12,6 @@ use crate::error::{Error, Result};
 use crate::nickel::Nickel;
 use crate::outputs::{Evaluation, Placement, packages, placement};
 use crate::proposals::proposals;
-use crate::registry::DECLARATION;
 use crate::report::Report;
 use crate::unread;
 use crate::unset::{Unfilled, Unset, unset, without};

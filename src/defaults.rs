@@ -397,3 +397,33 @@ fn annotated(
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn a_constant_in_a_package_outputs_is_refused_at_the_literal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let text = "{ p = { outputs = { \"p.toml\" = { size = 42 } } } }";
+        let mut nickel = Nickel::default();
+        let record = nickel.load_text(Path::new("/reg/main.ncl"), text.to_owned())?;
+        let record = nickel.shallow(record)?;
+        let package = nickel::field(&record, "p").ok_or("no package p")?;
+        let Err(Error::Reported(report)) = require(&mut nickel, "r", "p", package) else {
+            return Err("a constant passed".into());
+        };
+        let finding = &report.findings[0];
+        assert!(
+            finding
+                .message
+                .contains("p.outputs.\"p.toml\".size is a constant")
+        );
+        let at = &finding.labels[0];
+        assert_eq!(at.file.path, Path::new("/reg/main.ncl"));
+        assert_eq!(&at.file.text[at.span.clone()], "42");
+        Ok(())
+    }
+}

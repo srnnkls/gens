@@ -60,6 +60,7 @@ mod tests {
     use meros::{Declared, Policy, Value};
 
     use super::*;
+    use crate::store;
 
     /// The trace of `address` in a project with one file, which holds `disk` while an editor
     /// holds `unsaved`.
@@ -79,7 +80,7 @@ mod tests {
         let declaration = Declaration::combine([output.claims(None)], Places::default())?;
         let dir = tempfile::tempdir()?;
         fs::write(address.file.under(dir.path()), disk)?;
-        state::save(dir.path(), state)?;
+        store::save(dir.path(), state)?;
         let basis = Basis::Evaluated(&declaration);
         let trace = trace(dir.path(), &basis, &address, unsaved, &BTreeMap::new())?;
         let terminal = Terminal {

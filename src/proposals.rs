@@ -11,8 +11,7 @@ use nickel_lang_core::eval::value::NickelValue;
 use crate::defaults;
 use crate::error::Result;
 use crate::nickel::{self, Nickel};
-use crate::outputs::fields;
-use crate::registry::OUTPUTS;
+use crate::outputs::{OUTPUTS, fields};
 use crate::unset::INIT;
 
 /// The registry entries the declaration merges, as the registries write them, and the registry

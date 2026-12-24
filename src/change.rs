@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gens_project::{Ending, Recorded};
 
@@ -11,32 +11,32 @@ use crate::Result;
 use crate::sync;
 
 /// A file gens changes, and the text it held before, none where there was no file.
-pub(crate) struct Before {
-    pub(crate) file: PathBuf,
+pub(crate) struct Before<'r> {
+    pub(crate) root: &'r Path,
+    pub(crate) name: &'static str,
     pub(crate) text: Option<String>,
 }
 
-impl Before {
-    pub(crate) fn read(file: PathBuf) -> Result<Self> {
-        let text = held(&file)?;
-        Ok(Self { file, text })
+impl<'r> Before<'r> {
+    pub(crate) fn read(root: &'r Path, name: &'static str) -> Result<Self> {
+        let text = held(&root.join(name))?;
+        Ok(Self { root, name, text })
     }
 
     fn put_back(self) -> Result<()> {
-        match self.text {
-            Some(text) => replace(&self.file, &text),
-            None if self.file.exists() => Ok(fs::remove_file(fs::canonicalize(self.file)?)?),
+        let Self { root, name, text } = self;
+        let file = root.join(name);
+        match text {
+            Some(text) => replace(root, name, &text),
+            None if file.exists() => Ok(fs::remove_file(fs::canonicalize(file)?)?),
             None => Ok(()),
         }
     }
 }
 
-/// Gives a file of the project's root a text.
-pub(crate) fn replace(file: &Path, text: &str) -> Result<()> {
-    gens_files::replace(file, text).map_err(|why| {
-        let name = file.file_name().unwrap_or_default().display();
-        format!("{name}: {why}").into()
-    })
+/// Gives the file `name` of the project at `root` a text.
+pub(crate) fn replace(root: &Path, name: &str, text: &str) -> Result<()> {
+    gens_files::replace(&root.join(name), text).map_err(|why| format!("{name}: {why}").into())
 }
 
 fn held(file: &Path) -> Result<Option<String>> {
@@ -48,13 +48,13 @@ fn held(file: &Path) -> Result<Option<String>> {
 }
 
 /// The files as they were before the change.
-pub(crate) struct Change {
-    pub(crate) declaration: Before,
+pub(crate) struct Change<'r> {
+    pub(crate) declaration: Before<'r>,
     /// `gens.lock`, where the change may pin a registry.
-    pub(crate) lock: Option<Before>,
+    pub(crate) lock: Option<Before<'r>>,
 }
 
-impl Change {
+impl Change<'_> {
     /// Ends the change when a sync failed with `error`, and says how, where `finish` is the command
     /// that syncs it.
     pub(crate) fn failed(self, error: &(dyn Error + 'static), finish: &str) -> Result<String> {
@@ -64,7 +64,7 @@ impl Change {
         } else {
             Recorded::Nothing
         };
-        let now = held(&declaration.file)?;
+        let now = held(&declaration.root.join(declaration.name))?;
         let ending = Ending::of(recorded, declaration.text.as_deref(), now.as_deref());
         match ending {
             Ending::PutBack => {

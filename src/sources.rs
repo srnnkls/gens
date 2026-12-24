@@ -69,7 +69,7 @@ pub(crate) fn manifest_in(dir: &Path, forges: &Forges) -> Result<Manifest> {
     if !file.is_file() {
         return Ok(Manifest::default());
     }
-    Ok(Nickel::new([]).parse(&file, |ast| manifest(ast, forges))??)
+    Ok(Nickel::default().parse(&file, |ast| manifest(ast, forges))??)
 }
 
 /// The registries the top-level records of a parsed `gens.ncl` declare. They are found through

@@ -23,13 +23,14 @@ mod data;
 mod defaults;
 mod error;
 mod evaluation;
-mod files;
+mod generated;
 mod graph;
 mod host;
 mod init;
 mod keep;
 mod locate;
 mod lock;
+mod lookups;
 mod lsp;
 mod nickel;
 mod outputs;
@@ -40,6 +41,7 @@ mod report;
 mod resolve;
 mod sources;
 mod state;
+mod store;
 mod sync;
 mod trace;
 mod units;
@@ -55,6 +57,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use gens_outputs::{Basis, Settle, Terminal};
+use gens_project::DECLARATION;
 use gens_registries::{Dir, Pins, RegistryName};
 
 use crate::change::{Before, Change};
@@ -123,11 +126,11 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
                 let synced = sync::sync(&root, &registries, action, &settle.0)?;
                 return Ok(report(&synced));
             };
-            let declaration = root.join(registry::DECLARATION);
             let before = Change {
                 declaration: Before {
-                    text: Some(fs::read_to_string(&declaration)?),
-                    file: declaration,
+                    text: Some(fs::read_to_string(root.join(DECLARATION))?),
+                    root: &root,
+                    name: DECLARATION,
                 },
                 lock: None,
             };
@@ -165,8 +168,7 @@ fn project(given: Option<PathBuf>, command: &Command) -> Result<PathBuf> {
     match command {
         Command::Init(_) | Command::Lsp | Command::Resolve { .. } => Ok(here),
         _ => Err(format!(
-            "no {} here or above, up to the repository's root; `gens init` writes one",
-            registry::DECLARATION
+            "no {DECLARATION} here or above, up to the repository's root; `gens init` writes one"
         )
         .into()),
     }
@@ -175,7 +177,7 @@ fn project(given: Option<PathBuf>, command: &Command) -> Result<PathBuf> {
 /// The nearest directory holding `gens.ncl`, from `start` up to the repository's root.
 pub(crate) fn root_of(start: &Path) -> Option<PathBuf> {
     for dir in start.ancestors() {
-        if dir.join(registry::DECLARATION).is_file() {
+        if dir.join(DECLARATION).is_file() {
             return Some(dir.to_owned());
         }
         if dir.join(".git").exists() {

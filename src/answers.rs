@@ -283,7 +283,7 @@ mod tests {
 
     /// The term answered for the field `v` of a Nickel record, and what was asked.
     fn asked(record: &str, answers: &[Answer]) -> TestResult<(Option<String>, Vec<String>)> {
-        let mut nickel = Nickel::new([]);
+        let mut nickel = Nickel::default();
         let record = nickel.load_text(Path::new("package"), record.to_owned())?;
         let record = nickel.shallow(record)?;
         let (_, field) = nickel::fields(&record)

@@ -9,9 +9,8 @@ use nickel_lang_core::term::record::Field;
 use crate::answers::{self, Known};
 use crate::error::{Error, Result};
 use crate::nickel::{self, Nickel, source_text};
-use crate::outputs::package_fields;
+use crate::outputs::{OUTPUTS, package_fields};
 use crate::project;
-use crate::registry::OUTPUTS;
 
 /// The marker of a value `gens init` fills from its default.
 pub(crate) const INIT: &str = "Init";

@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::Path;
 
+use gens_project::DECLARATION;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::{FieldDef, FieldPathElem, Record};
 use nickel_lang_core::ast::{Ast, Node};
@@ -18,7 +19,7 @@ use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
 use crate::error::Result;
 use crate::nickel::{self, Nickel};
-use crate::registry::{DECLARATION, LAYOUTS_FIELD, OUTPUTS, REQUIRES};
+use crate::outputs::{LAYOUTS_FIELD, OUTPUTS, REQUIRES};
 use crate::report::Report;
 use crate::sources;
 
@@ -347,7 +348,7 @@ mod tests {
             fs::write(dir.path().join(name), text)?;
         }
         let served = served.iter().map(|file| (*file).to_owned()).collect();
-        let mut nickel = Nickel::new([]);
+        let mut nickel = Nickel::default();
         let project = nickel.load(&dir.path().join(DECLARATION))?;
         let refusal = refusal(&mut nickel, dir.path(), &project, &served)?;
         let text = refusal.map_or_else(String::new, |error| error.to_string());
@@ -378,6 +379,23 @@ mod tests {
                  did you mean go.module?"
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_setting_nothing_reads_is_refused_where_it_is_named() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let main = dir.path().join(DECLARATION);
+        fs::write(&main, "{ rust.lints.todo = \"warn\", go.x = 1 }")?;
+        let mut nickel = Nickel::default();
+        let project = nickel.load(&main)?;
+        let refusal = refusal(&mut nickel, dir.path(), &project, &BTreeSet::default())?;
+        let findings = refusal.ok_or("a setting nothing reads passed")?.findings;
+        let labels = findings.iter().flat_map(|finding| &finding.labels);
+        let named: Vec<&str> = labels
+            .map(|label| &label.file.text[label.span.clone()])
+            .collect();
+        assert_eq!(named, ["rust.lints.todo", "go.x"]);
         Ok(())
     }
 

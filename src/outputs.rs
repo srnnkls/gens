@@ -19,9 +19,14 @@ use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
 use crate::error::{Error, Result};
 use crate::nickel::{self, Nickel, source_text};
-use crate::registry::{LAYOUTS_FIELD, OUTPUTS, REQUIRES};
 use crate::sources;
 use crate::units::{BadUnit, files_declared};
+
+/// The field of a package that names the values it writes into which files.
+pub(crate) const OUTPUTS: &str = "outputs";
+pub(crate) const REQUIRES: &str = "requires";
+/// The field of `gens.ncl` that sets the layouts' options.
+pub(crate) const LAYOUTS_FIELD: &str = "layouts";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum BadOutput {

@@ -7,7 +7,8 @@ use std::process::ExitCode;
 use std::{env, fs};
 
 use gens_project::{
-    Captured, Cleared, Draft, FieldPath, Filled, Given, ImportName, Named, Setting, Term,
+    Captured, Cleared, DECLARATION, Draft, FieldPath, Filled, Given, ImportName, Named, Setting,
+    Term,
 };
 
 use crate::Result;
@@ -16,7 +17,7 @@ use crate::change::{self, Before, Change};
 use crate::cli::InitArgs;
 use crate::graph;
 use crate::keep;
-use crate::lock;
+use crate::lock::LOCK;
 use crate::project;
 use crate::registry;
 
@@ -30,10 +31,10 @@ pub(crate) fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {
         yes,
     } = arguments;
     let root = fs::canonicalize(project)?;
-    let declaration = root.join(registry::DECLARATION);
+    let declaration = root.join(DECLARATION);
     let before = Change {
-        declaration: Before::read(declaration.clone())?,
-        lock: Some(Before::read(root.join(lock::LOCK))?),
+        declaration: Before::read(&root, DECLARATION)?,
+        lock: Some(Before::read(&root, LOCK)?),
     };
     let forges = gens_git::forges();
     let named = match registry.declared(&forges)? {
@@ -65,10 +66,10 @@ pub(crate) fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {
     }
     let text = draft.text();
     if let Some(text) = &text {
-        change::replace(&declaration, text)?;
+        change::replace(&root, DECLARATION, text)?;
     }
     let interactive = !yes && ask::possible();
-    let synced = fill(&root, &declaration, draft, interactive)
+    let synced = fill(&root, draft, interactive)
         .and_then(|captured| Ok((captured, keep::sync(&root, &BTreeMap::new(), &settle.0)?)));
     let (captured, (synced, kept)) = match synced {
         Ok(synced) => synced,
@@ -80,7 +81,7 @@ pub(crate) fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {
         } else {
             "created"
         };
-        println!("{}: {written}", registry::DECLARATION);
+        println!("{DECLARATION}: {written}");
     }
     for captured in &captured {
         println!("{captured}");
@@ -106,12 +107,7 @@ fn set(Setting { path, given }: Setting) -> Result<(FieldPath, Term)> {
 
 /// Fills the values `gens.ncl` leaves out, in one record with the ones `--set` gives: as the
 /// person at the terminal answers, or from the host.
-fn fill(
-    root: &Path,
-    declaration: &Path,
-    mut draft: Draft,
-    interactive: bool,
-) -> Result<Vec<Captured>> {
+fn fill(root: &Path, mut draft: Draft, interactive: bool) -> Result<Vec<Captured>> {
     let unfilled = registry::unfilled(root)?;
     let captured = if interactive {
         unfilled.answered(ask::ask)?
@@ -128,7 +124,7 @@ fn fill(
     if !captured.is_empty() {
         draft.fill(&captured)?;
         if let Some(text) = draft.text() {
-            change::replace(declaration, &text)?;
+            change::replace(root, DECLARATION, &text)?;
         }
     }
     Ok(captured)

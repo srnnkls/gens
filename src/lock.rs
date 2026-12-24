@@ -3,15 +3,22 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use gens_registries::{GitUrl, Inside, Lock, LockChange, Pin, RegistryKey, Revision, Source};
+use gens_registries::{GitUrl, Inside, Lock, NotACommit, Pin, RegistryKey, Revision, Source};
 use serde::{Deserialize, Serialize};
 
-use crate::Result;
-use crate::data;
+use crate::data::{self, Printed, Unreadable};
 
 pub(crate) const LOCK: &str = "gens.lock";
 const HEADER: &str =
     "Written by gens: the commit each git registry is pinned to. `gens update` moves pins.";
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LockError {
+    #[error(transparent)]
+    Unreadable(#[from] Unreadable),
+    #[error("{LOCK}: registry {key}: {why}; delete its entry there, and a sync pins it anew")]
+    Commit { key: RegistryKey, why: NotACommit },
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct LockRecord {
@@ -73,38 +80,28 @@ impl PinRecord {
 }
 
 /// A project's pins, or nothing when it has no `gens.lock`.
-pub(crate) fn read(root: &Path) -> Result<Option<Lock>> {
+pub(crate) fn read(root: &Path) -> Result<Option<Lock>, LockError> {
     let Some(LockRecord { registries }) = data::read(&root.join(LOCK))? else {
         return Ok(None);
     };
     let pins = registries.into_iter().filter_map(|(key, record)| {
         let source = record.source()?;
-        let pin = record.commit.parse().map(|commit| Pin { source, commit });
-        Some(match pin {
-            Ok(pin) => Ok((RegistryKey::from(key), pin)),
-            Err(why) => Err(format!(
-                "{LOCK}: registry {key}: {why}; delete its entry there, and a sync pins it anew"
-            )
-            .into()),
+        let key = RegistryKey::from(key);
+        Some(match record.commit.parse() {
+            Ok(commit) => Ok((key, Pin { source, commit })),
+            Err(why) => Err(LockError::Commit { key, why }),
         })
     });
-    Ok(Some(pins.collect::<Result<_>>()?))
+    Ok(Some(pins.collect::<Result<_, _>>()?))
 }
 
-/// Carries out what becomes of a project's `gens.lock`.
-pub(crate) fn change(root: &Path, change: &LockChange) -> Result<()> {
-    match change {
-        LockChange::Keep => Ok(()),
-        LockChange::Remove => gens_files::remove(root, &root.join(LOCK))
-            .map_err(|why| format!("{LOCK}: {why}").into()),
-        LockChange::Replace(lock) => {
-            let registries = lock
-                .iter()
-                .map(|(key, pin)| (key.to_string(), pin.into()))
-                .collect();
-            data::write(root, LOCK, HEADER, &LockRecord { registries })
-        }
-    }
+/// The text of the `gens.lock` holding a project's pins.
+pub(crate) fn text(lock: &Lock) -> Printed<String> {
+    let registries = lock
+        .iter()
+        .map(|(key, pin)| (key.to_string(), pin.into()))
+        .collect();
+    data::file(HEADER, &LockRecord { registries })
 }
 
 #[cfg(test)]
@@ -114,15 +111,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_lock_an_older_gens_wrote_is_written_back_unchanged() -> Result<()> {
+    fn a_lock_an_older_gens_wrote_is_written_back_unchanged()
+    -> Result<(), Box<dyn std::error::Error>> {
         let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stored/0.4.2");
         let lock = read(&stored)?.ok_or("no lock")?;
-        let project = tempfile::tempdir()?;
-        change(project.path(), &LockChange::Replace(lock))?;
-        assert_eq!(
-            fs::read_to_string(project.path().join(LOCK))?,
-            fs::read_to_string(stored.join(LOCK))?
-        );
+        assert_eq!(text(&lock)?, fs::read_to_string(stored.join(LOCK))?);
         Ok(())
     }
 }

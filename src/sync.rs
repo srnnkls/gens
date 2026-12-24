@@ -14,6 +14,7 @@ use meros::{Force, Plan, ReadError};
 use crate::Result;
 use crate::registry::{self, Drafts};
 use crate::state;
+use crate::store;
 use crate::trace;
 
 /// What a sync does with its plan: write it, or only report it.
@@ -66,7 +67,7 @@ pub(crate) fn sync(
     let (changes, verdict) = match sync.decide(found)? {
         Decided::Conflicted { changes, recorded } => {
             if let Some(state) = recorded {
-                state::save(root, &state)?;
+                store::save(root, &state)?;
             }
             (lined(changes), Verdict::Conflicted)
         }
@@ -208,12 +209,12 @@ fn carry_out(root: &Path, writes: Writes<'_>) -> Result<()> {
         }
     }
     match records.ended(carried)? {
-        Ended::Done(state) => state::save(root, &state),
+        Ended::Done(state) => store::save(root, &state),
         Ended::Stopped {
             stop,
             recorded: Some(state),
         } => {
-            state::save(root, &state)?;
+            store::save(root, &state)?;
             Err(Recorded(stop).into())
         }
         Ended::Stopped {

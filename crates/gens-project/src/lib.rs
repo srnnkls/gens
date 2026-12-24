@@ -9,6 +9,9 @@
 )]
 #![deny(clippy::wildcard_enum_match_arm)]
 
+/// The file a project declares its registries, its packages and its values in.
+pub const DECLARATION: &str = "gens.ncl";
+
 mod captured;
 mod declaration;
 mod ending;

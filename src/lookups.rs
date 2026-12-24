@@ -1,54 +1,28 @@
-//! What packages look up in the project's files, as Nickel sources write it, and what is found
-//! served to Nickel as packages of the core. gens finds only what a source names literally, before
-//! evaluating; a file the project lacks is absent, so a package that never reads it never fails
-//! on it.
+//! What packages look up in the project's files, as Nickel sources write it. gens finds only what
+//! a source names literally, before evaluating; a file the project lacks is absent, so a package
+//! that never reads it never fails on it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use gens_project::{FILES, Found, GLOB, LookupNames, PATHS};
+use gens_project::{FILES, GLOB, LookupNames, PATHS};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::{Ast, Node, StringChunk};
 use nickel_lang_core::traverse::{TraverseAlloc, TraverseControl};
-use serde::{Serialize, Serializer};
 
-use crate::data::{self, Printed};
 use crate::error::Result;
 use crate::nickel::Nickel;
 
 /// The names the Nickel files at `sources` look up.
-pub(crate) fn named(nickel: &mut Nickel, sources: &[impl AsRef<Path>]) -> Result<LookupNames> {
+pub(crate) fn lookup_names(
+    nickel: &mut Nickel,
+    sources: &[impl AsRef<Path>],
+) -> Result<LookupNames> {
     let mut named = LookupNames::default();
     for source in sources {
         nickel.parse(source.as_ref(), |ast| scan(ast, &mut named))?;
     }
     Ok(named)
-}
-
-/// The texts of `gens.files`, `gens.glob` and `gens.paths`, by name.
-pub(crate) fn packages(found: &Found) -> Printed<[(&'static str, String); 3]> {
-    let paths: BTreeMap<&String, Listed<'_>> = found
-        .paths
-        .iter()
-        .map(|(pattern, paths)| (pattern, Listed(paths)))
-        .collect();
-    Ok([
-        (FILES, data::print(&found.files)?),
-        (GLOB, data::print(&found.texts)?),
-        (PATHS, data::print(&paths)?),
-    ])
-}
-
-/// Paths as `gens.paths` holds them: a record of each to an empty one.
-struct Listed<'a>(&'a BTreeSet<String>);
-
-#[derive(Serialize)]
-struct Empty {}
-
-impl Serialize for Listed<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        serializer.collect_map(self.0.iter().map(|path| (path, Empty {})))
-    }
 }
 
 /// The paths and patterns read from `files`, `glob` and `paths`: by access, `files."go.mod"` or

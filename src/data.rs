@@ -3,8 +3,9 @@
 //! is written as an enum tag, a variant with data as a record of one field.
 
 use std::fmt::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use nickel_lang_core::deserialize::{EvalOrDeserError, from_path};
 use nickel_lang_core::identifier::Ident;
 use nickel_lang_core::pretty::{enum_tag_quoted, ident_quoted};
 use serde::de::DeserializeOwned;
@@ -14,27 +15,27 @@ use serde::ser::{
 };
 use serde::{Serialize, Serializer};
 
-use crate::Result;
+#[derive(Debug, thiserror::Error)]
+#[error("{}: {why:?}", .file.display())]
+pub(crate) struct Unreadable {
+    file: PathBuf,
+    why: Box<EvalOrDeserError>,
+}
 
 /// A data file's contents, or nothing when the file does not exist.
-pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, Unreadable> {
     if !path.exists() {
         return Ok(None);
     }
-    nickel_lang_core::deserialize::from_path(path)
-        .map(Some)
-        .map_err(|error| format!("{}: {error:?}", path.display()).into())
+    from_path(path).map(Some).map_err(|why| Unreadable {
+        file: path.to_owned(),
+        why: Box::new(why),
+    })
 }
 
-/// Writes the data file at `name` below `root` under a comment header.
-pub(crate) fn write<T: Serialize>(root: &Path, name: &str, header: &str, data: &T) -> Result<()> {
-    let mut text = String::new();
-    for line in header.lines() {
-        writeln!(text, "# {line}")?;
-    }
-    text.push_str(&print(data)?);
-    text.push('\n');
-    gens_files::replace(&root.join(name), &text).map_err(|why| format!("{name}: {why}").into())
+/// A data file's text, under a comment of one line.
+pub(crate) fn file<T: Serialize>(comment: &str, data: &T) -> Printed<String> {
+    Ok(format!("# {comment}\n{}\n", print(data)?))
 }
 
 /// Data as Nickel source.
@@ -45,7 +46,7 @@ pub(crate) fn print<T: Serialize + ?Sized>(data: &T) -> Printed<String> {
 }
 
 /// What printing a value gives.
-pub(crate) type Printed<T = ()> = std::result::Result<T, Unprintable>;
+pub(crate) type Printed<T = ()> = Result<T, Unprintable>;
 
 /// A value with no Nickel form, such as bytes or a record key that is not a string.
 #[derive(Debug)]
@@ -548,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn data_reads_back_as_written() -> std::result::Result<(), Box<dyn Error>> {
+    fn data_reads_back_as_written() -> Result<(), Box<dyn Error>> {
         let dir = tempfile::tempdir()?;
         let data = Data {
             version: 1,
@@ -567,13 +568,14 @@ mod tests {
             )]),
             empty: Vec::new(),
         };
-        write(dir.path(), "data.ncl", "Written by gens.", &data)?;
-        assert_eq!(read::<Data>(&dir.path().join("data.ncl"))?, Some(data));
+        let stored = dir.path().join("data.ncl");
+        std::fs::write(&stored, file("Written by gens.", &data)?)?;
+        assert_eq!(read::<Data>(&stored)?, Some(data));
         Ok(())
     }
 
     #[test]
-    fn a_missing_file_reads_as_nothing() -> std::result::Result<(), Box<dyn Error>> {
+    fn a_missing_file_reads_as_nothing() -> Result<(), Box<dyn Error>> {
         let dir = tempfile::tempdir()?;
         assert_eq!(read::<Data>(&dir.path().join("data.ncl"))?, None);
         Ok(())
