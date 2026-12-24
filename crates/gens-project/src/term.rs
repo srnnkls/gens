@@ -215,10 +215,10 @@ impl fmt::Display for Term {
 
 /// The values one record of `gens.ncl` sets, none inside another.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Settings(BTreeMap<String, Setting>);
+pub struct Settings(BTreeMap<String, Field>);
 
 #[derive(Debug, Clone, PartialEq)]
-enum Setting {
+enum Field {
     Value(Term),
     Within(Settings),
 }
@@ -236,18 +236,18 @@ impl Settings {
         let (name, inner) = path.split_first();
         match (self.0.entry(name), inner) {
             (Slot::Vacant(slot), None) => {
-                slot.insert(Setting::Value(value));
+                slot.insert(Field::Value(value));
                 Ok(())
             }
             (Slot::Vacant(slot), Some(inner)) => {
                 let mut settings = Self::default();
                 settings.set(inner, value)?;
-                slot.insert(Setting::Within(settings));
+                slot.insert(Field::Within(settings));
                 Ok(())
             }
             (Slot::Occupied(mut slot), Some(inner)) => match slot.get_mut() {
-                Setting::Within(settings) => settings.set(inner, value),
-                Setting::Value(_) => Err(Overlaps),
+                Field::Within(settings) => settings.set(inner, value),
+                Field::Value(_) => Err(Overlaps),
             },
             (Slot::Occupied(_), None) => Err(Overlaps),
         }
@@ -260,10 +260,10 @@ impl Settings {
     }
 
     fn record(&self) -> Term {
-        let field = |(name, setting): (&String, &Setting)| {
+        let field = |(name, setting): (&String, &Field)| {
             let value = match setting {
-                Setting::Value(value) => value.clone(),
-                Setting::Within(settings) => settings.record(),
+                Field::Value(value) => value.clone(),
+                Field::Within(settings) => settings.record(),
             };
             (name.clone(), value)
         };

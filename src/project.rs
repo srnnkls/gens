@@ -131,10 +131,10 @@ pub(crate) fn field_path(expression: &str) -> Option<FieldPath> {
 }
 
 /// The expression `--set` gives the value at a path, once Nickel can read it.
-pub(crate) fn expression(path: &str, source: String) -> Result<Term> {
+pub(crate) fn expression(path: &FieldPath, source: String) -> Result<Term> {
     Nickel::new([])
         .parse_text(Path::new("--set"), source.clone(), |_| Ok(()))
-        .map_err(|error| format!("--set {path}: {error}"))?;
+        .map_err(|error| format!("--set {}: {error}", path.dotted()))?;
     Ok(Term::Source(source))
 }
 

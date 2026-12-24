@@ -1,9 +1,16 @@
 //! Asks a person at the terminal, over standard error.
 
+use std::io::IsTerminal as _;
+
 use gens_project::{Asking, Choosing, Confirming, Question, Step, Typing};
 use inquire::{Confirm, Select, Text};
 
 use crate::Result;
+
+/// Whether someone can be asked: standard input and error are a terminal, not `TERM=dumb`.
+pub(crate) fn possible() -> bool {
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal() && !crate::dumb()
+}
 
 /// Asks one question, after why the answer before was refused, and goes on with the answer.
 pub(crate) fn ask<F>(asking: Asking<F>) -> Result<Step<F>> {
