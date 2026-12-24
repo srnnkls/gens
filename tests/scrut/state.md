@@ -201,6 +201,35 @@ ci.yml#name: "ci" → "cd", from no registry entry
 name: cd
 ```
 
+## A comment inside a value
+
+Its place in the value is recorded with it, so gens takes its own away again and leaves the
+project's:
+
+```scrut
+$ mkdir listed && printf 'steps:\n  - run: one\n  # by hand\n  - run: two\n' > listed/data.yml && echo 'let gens = import gens in { ci.outputs."ci.yml".steps = gens.freeze (import "data.yml").steps }' > listed/gens.ncl && gens -C listed sync && sed -n '/comments = /,/^      }/p' listed/.gens/state.ncl
+ci.yml#steps: created [{"run": "one"}, {"run": "two"}], from no registry entry
+      comments = {
+        steps = [
+          {
+            within = [
+              1,
+            ],
+            slot = "above",
+            text = "by hand",
+          },
+        ],
+      },
+```
+
+```scrut
+$ perl -pi -e 's/^( *)- run: one/$1# mine\n$&/' listed/ci.yml && perl -ni -e 'print unless /by hand/' listed/data.yml && gens -C listed sync; cat listed/ci.yml
+steps:
+  # mine
+  - run: one
+  - run: two
+```
+
 ## Flags
 
 `adopted` and `sources` tell more of a value with an origin, and nothing of any other:
@@ -216,6 +245,22 @@ $ for flags in 'adopted = ["a"]' 'adopted = ["zz", "a..b"]' "sources = { a = 'pr
 ```scrut
 $ edited "s/    origins = \{/    adopted = [\"a\"],\n    origins = {/; $(without origins a)"; gens -C "$at" trace 'm.toml#a' | sed -n 2p
   as gens wrote it
+```
+
+A value gens adopted is no longer one once a package only seeds it:
+
+```scrut
+$ mkdir seeded && echo 'a = 1' > seeded/s.toml && echo '{ own.outputs."s.toml".a = 1 }' > seeded/gens.ncl && gens -C seeded sync --adopt && sed -n '/adopted/,/]/p' seeded/.gens/state.ncl
+    adopted = [
+      "a",
+    ],
+```
+
+```scrut
+$ echo 'let gens = import gens in { own.outputs."s.toml" = { a | gens.Seed = 1 } }' > seeded/gens.ncl && gens -C seeded sync && grep -E 'a = |adopted' seeded/.gens/state.ncl
+        a = { seeded = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
+      a = "own/own.outputs.\"s.toml\".a",
+      a = 'unregistered,
 ```
 
 ## A table that becomes a value
@@ -291,4 +336,32 @@ error: edited.19/.gens/state.ncl: Deser(Other("`a..b` is not a canonical unit ke
 error: .gens/state.ncl: m.toml: a..b: a value's address is written `a.b`, a list element's `a.b[="x"]`, a table's in a keyed list `a.b[name="x"]`
 error: .gens/state.ncl: m.toml: kit: an origin is written package/path
 error: edited.22/.gens/state.ncl: Deser(Other("hash is not 64 hex digits"))
+```
+
+gens records nothing at an address inside a table of a keyed list, so it cannot say what becomes of
+a value recorded there:
+
+```scrut
+$ cp -R base inside && perl -pi -e 's/^( *)"rules\[id=\\"one\\"\]"( = \{ owned.*)/$&\n$1"rules[id=\\"one\\"].level"$2/' inside/.gens/state.ncl; diff base/.gens/state.ncl inside/.gens/state.ncl; gens -C inside sync 2>&1
+9a10
+>         "rules[id=\"one\"].level" = { owned = "65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6" },
+error: rules[id="one"].level: a value's address is written `a.b`, a list element's `a.b[="x"]`, a table's in a keyed list `a.b[name="x"]`
+[1]
+```
+
+A file is recorded as written whole or by its values, never both:
+
+```scrut
+$ mkdir -p both/.gens && echo '{ own.outputs."m.toml" = "a = 1\n" }' > both/gens.ncl && gens -C both sync && cp both/.gens/state.ncl whole.ncl
+m.toml: created, from no registry entry
+```
+
+```scrut
+$ for beside in '' "record = { scheme = 'meros-1, entries = { a = { owned = \"$(printf '%064d' 0)\" } } }," 'origins = { a = "own/own.a" },' "containers = { t = 'Members }," 'created = true,'; do sed "s|^  \"m.toml\" = {|&$beside|" whole.ncl > both/.gens/state.ncl; gens -C both sync --check 2>&1 && echo aligned; done
+aligned
+error: .gens/state.ncl: m.toml: recorded both as a file written whole and by its values
+error: .gens/state.ncl: m.toml: recorded both as a file written whole and by its values
+error: .gens/state.ncl: m.toml: recorded both as a file written whole and by its values
+error: .gens/state.ncl: m.toml: recorded both as a file written whole and by its values
+[1]
 ```
