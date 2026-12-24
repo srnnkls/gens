@@ -2,7 +2,8 @@
 //! link to each place.
 
 use std::fmt::Write as _;
-use std::path::Path;
+
+use gens_registries::FilePath;
 
 use crate::address::Extent;
 
@@ -10,7 +11,7 @@ use super::{Facts, Parts, Place, Trace, UnitPart, plain, settled_said};
 
 /// A trace as markdown, for hover: its first line answers alone; links open each place, where
 /// its file has a `url`.
-pub fn markdown(trace: &Trace, url: impl Fn(&Path) -> Option<String>) -> String {
+pub fn markdown(trace: &Trace, url: impl Fn(&FilePath) -> Option<String>) -> String {
     let link = |place: &Place| match url(&place.file) {
         Some(url) => format!("[{}]({url}#L{})", plain(place), place.at.0),
         None => plain(place),

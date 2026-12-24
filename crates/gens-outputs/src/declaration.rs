@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::path::Path;
 
+use gens_registries::FilePath;
 use meros::Declared;
 
 use crate::address::{Address, Extent};
@@ -182,7 +182,7 @@ impl ClaimedFile {
 }
 
 /// What all outputs declare, per file; no unit is declared twice or inside another.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Declaration {
     files: BTreeMap<ProjectFile, ClaimedFile>,
     /// The directories the values are written in.
@@ -328,10 +328,10 @@ impl Declaration {
     /// The units, and files written whole, whose value, or whose registries' default, is written
     /// at `offset` in `file`; or, when none is, those written on its line.
     #[must_use]
-    pub fn defined_at(&self, file: &Path, offset: usize, line: &Range<usize>) -> Vec<Address> {
-        let exact = self.holding(|defined| defined.file == file && defined.span.contains(&offset));
+    pub fn defined_at(&self, file: &FilePath, offset: usize, line: &Range<usize>) -> Vec<Address> {
+        let exact = self.holding(|defined| defined.file == *file && defined.span.contains(&offset));
         if exact.is_empty() {
-            self.holding(|defined| defined.file == file && line.contains(&defined.span.start))
+            self.holding(|defined| defined.file == *file && line.contains(&defined.span.start))
         } else {
             exact
         }
@@ -367,6 +367,7 @@ mod tests {
 
     use super::*;
     use crate::file::DataFormat;
+    use crate::fixture::places;
     use crate::output::{Output, OutputFile, OutputValues};
 
     type TestResult = Result<(), Box<dyn Error>>;
@@ -421,7 +422,7 @@ mod tests {
     }
 
     fn overlap(outputs: [Claims; 2]) -> Option<String> {
-        let combined = Declaration::combine(outputs, Places::default());
+        let combined = Declaration::combine(outputs, places());
         combined.err().map(|overlap| overlap.to_string())
     }
 
@@ -460,7 +461,7 @@ mod tests {
             output("a", values(&["lints"])?),
             output("b", values(&["profile"])?),
         ];
-        let declaration = Declaration::combine(outputs, Places::default())?;
+        let declaration = Declaration::combine(outputs, places())?;
         let profile = "Cargo.toml#profile".parse()?;
         let lineage = declaration.lineage(&profile);
         assert_eq!(

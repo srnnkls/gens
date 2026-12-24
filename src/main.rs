@@ -24,6 +24,7 @@ mod host;
 mod init;
 mod keep;
 mod lsp;
+mod paths;
 mod resolve;
 mod store;
 mod sync;
@@ -132,7 +133,7 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
 fn replaced(registries: Vec<(String, PathBuf)>) -> Result<BTreeMap<RegistryName, Dir>> {
     registries
         .into_iter()
-        .map(|(name, dir)| Ok((name.into(), graph::dir(&fs::canonicalize(dir)?)?)))
+        .map(|(name, dir)| Ok((name.into(), paths::dir(&fs::canonicalize(dir)?)?)))
         .collect()
 }
 

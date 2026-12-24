@@ -3,8 +3,9 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use gens_registries::FilePath;
 use meros::{Entry, Force, Format, Policy, Target, Value, ValueCause};
 
 use crate::address::{Address, Extent};
@@ -189,7 +190,7 @@ enum Alone<L> {
 /// project's own, the path below it, and where in the file.
 #[derive(Debug, Clone)]
 struct Place<L = Line> {
-    file: PathBuf,
+    file: FilePath,
     dir: Option<String>,
     path: String,
     at: L,
@@ -241,7 +242,7 @@ impl Place<Offset> {
     }
 
     /// The place with the line it lies on, the first where its file has no text.
-    fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Place {
+    fn lined(self, texts: &BTreeMap<FilePath, String>) -> Place {
         let text = texts.get(&self.file);
         let before = text.and_then(|text| text.get(..self.at.0));
         Place {
@@ -254,7 +255,7 @@ impl Place<Offset> {
 }
 
 impl Default<Offset> {
-    fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Default<Line> {
+    fn lined(self, texts: &BTreeMap<FilePath, String>) -> Default<Line> {
         Default {
             value: self.value,
             place: self.place.map(|place| place.lined(texts)),
@@ -279,7 +280,7 @@ impl Set<Offset> {
         set_at.into_iter().chain(default_at)
     }
 
-    fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Set<Line> {
+    fn lined(self, texts: &BTreeMap<FilePath, String>) -> Set<Line> {
         match self {
             Self::Registry(default) => Set::Registry(default.lined(texts)),
             Self::Project { at, alone } => Set::Project {
@@ -297,16 +298,16 @@ impl Set<Offset> {
 
 impl Known<Offset> {
     /// The files its places lie in.
-    fn sources(&self) -> impl Iterator<Item = &Path> {
+    fn sources(&self) -> impl Iterator<Item = &FilePath> {
         let set = match self {
             Self::Declared(_, set) => Some(set),
             Self::Recorded(_) | Self::Nothing => None,
         };
         let places = set.into_iter().flat_map(Set::places);
-        places.map(|place| place.file.as_path())
+        places.map(|place| &place.file)
     }
 
-    fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Known<Line> {
+    fn lined(self, texts: &BTreeMap<FilePath, String>) -> Known<Line> {
         match self {
             Self::Declared(lineage, set) => Known::Declared(lineage, set.lined(texts)),
             Self::Recorded(lineage) => Known::Recorded(lineage),
@@ -317,12 +318,12 @@ impl Known<Offset> {
 
 impl UnitPart<Offset> {
     /// The files its places lie in.
-    pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
+    pub(crate) fn sources(&self) -> impl Iterator<Item = &FilePath> {
         self.known.sources()
     }
 
     /// The part with the lines its places lie on, counted in the `texts` of their files.
-    pub(crate) fn lined(self, texts: &BTreeMap<PathBuf, String>) -> UnitPart {
+    pub(crate) fn lined(self, texts: &BTreeMap<FilePath, String>) -> UnitPart {
         UnitPart {
             unit: self.unit,
             held: self.held,
@@ -338,12 +339,12 @@ impl UnitPart<Offset> {
 
 impl TextPart<Offset> {
     /// The files its places lie in.
-    pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
+    pub(crate) fn sources(&self) -> impl Iterator<Item = &FilePath> {
         self.known.sources()
     }
 
     /// The part with the lines its places lie on, counted in the `texts` of their files.
-    pub(crate) fn lined(self, texts: &BTreeMap<PathBuf, String>) -> TextPart {
+    pub(crate) fn lined(self, texts: &BTreeMap<FilePath, String>) -> TextPart {
         TextPart {
             standing: self.standing,
             acquired: self.acquired,
@@ -355,7 +356,7 @@ impl TextPart<Offset> {
 
 impl Trace<Offset> {
     /// The files the places it names lie in.
-    pub fn sources(&self) -> impl Iterator<Item = &Path> {
+    pub fn sources(&self) -> impl Iterator<Item = &FilePath> {
         let known: Vec<&Known<Offset>> = match &self.parts {
             Parts::Units(parts) => parts.iter().map(|part| &part.known).collect(),
             Parts::File(part) => vec![&part.known],
@@ -365,7 +366,7 @@ impl Trace<Offset> {
 
     /// The trace with the lines its places lie on, counted in the `texts` of their files.
     #[must_use]
-    pub fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Trace {
+    pub fn lined(self, texts: &BTreeMap<FilePath, String>) -> Trace {
         Trace {
             address: self.address,
             parts: match self.parts {
@@ -1502,7 +1503,7 @@ impl Trace {
 mod tests {
     use std::collections::BTreeSet;
 
-    use crate::fixture::{declaration, file, text};
+    use crate::fixture::{declaration, file, source, text};
     use crate::origin::Origin;
 
     use super::*;
@@ -1547,7 +1548,7 @@ mod tests {
 
     fn place() -> Place {
         Place {
-            file: PathBuf::from("/project/gens.ncl"),
+            file: source("/project/gens.ncl"),
             dir: None,
             path: "gens.ncl".to_owned(),
             at: Line(5),
@@ -1626,7 +1627,7 @@ mod tests {
         let default = Default {
             value: Some("100".to_owned()),
             place: Some(Place {
-                file: PathBuf::from("/store/rust/rustfmt.toml"),
+                file: source("/store/rust/rustfmt.toml"),
                 dir: Some("loqui".to_owned()),
                 path: "rust/rustfmt.toml".to_owned(),
                 at: Line(2),

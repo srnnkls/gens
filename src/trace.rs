@@ -2,12 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gens_nickel::state;
 use gens_outputs::{Address, Basis, HeldFile, Trace, Tracing};
+use gens_registries::FilePath;
 
 use crate::Result;
+use crate::evaluation::Drafts;
+use crate::paths;
 use crate::sync;
 
 /// Traces an address: every value it covers, by the plan of the next sync, or by the record of
@@ -18,7 +21,7 @@ pub(crate) fn trace(
     basis: &Basis<'_>,
     address: &Address,
     held: Option<&str>,
-    drafts: &BTreeMap<PathBuf, String>,
+    drafts: &Drafts,
 ) -> Result<Trace> {
     let state = state::load(root)?;
     let tracing = Tracing::of(root, basis, &state, address)?;
@@ -36,16 +39,16 @@ pub(crate) fn trace(
 
 /// The texts of the files places lie in: an editor's unsaved text first, then the disk.
 pub(crate) fn texts<'p>(
-    sources: impl IntoIterator<Item = &'p Path>,
-    drafts: &BTreeMap<PathBuf, String>,
-) -> BTreeMap<PathBuf, String> {
-    let sources: BTreeSet<&Path> = sources.into_iter().collect();
+    sources: impl IntoIterator<Item = &'p FilePath>,
+    drafts: &Drafts,
+) -> BTreeMap<FilePath, String> {
+    let sources: BTreeSet<&FilePath> = sources.into_iter().collect();
     sources
         .into_iter()
         .filter_map(|path| {
             let text = drafts.get(path).cloned();
-            let text = text.or_else(|| fs::read_to_string(path).ok())?;
-            Some((path.to_owned(), text))
+            let text = text.or_else(|| fs::read_to_string(paths::of_file(path)).ok())?;
+            Some((path.clone(), text))
         })
         .collect()
 }
@@ -77,12 +80,13 @@ mod tests {
             reach: Reach::Direct,
             files: BTreeMap::from([(address.file.clone(), declared)]),
         };
-        let declaration = Declaration::combine([output.claims(None)], Places::default())?;
         let dir = tempfile::tempdir()?;
+        let places = Places::new(paths::dir(dir.path())?, [], []);
+        let declaration = Declaration::combine([output.claims(None)], places)?;
         fs::write(address.file.under(dir.path()), disk)?;
         store::save(dir.path(), state)?;
         let basis = Basis::Evaluated(&declaration);
-        let trace = trace(dir.path(), &basis, &address, unsaved, &BTreeMap::new())?;
+        let trace = trace(dir.path(), &basis, &address, unsaved, &Drafts::new())?;
         let terminal = Terminal {
             trace: &trace,
             color: false,

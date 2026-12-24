@@ -427,7 +427,7 @@ mod tests {
                 .contains("p.outputs.\"p.toml\".size is a constant")
         );
         let at = &finding.labels[0];
-        assert_eq!(at.file.path, Path::new("/reg/main.ncl"));
+        assert_eq!(at.file.path.to_string(), "/reg/main.ncl");
         assert_eq!(&at.file.text[at.span.clone()], "42");
         Ok(())
     }

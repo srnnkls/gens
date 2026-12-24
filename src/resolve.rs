@@ -25,6 +25,7 @@ use crate::cache;
 use crate::evaluation;
 use crate::graph;
 use crate::host::Access;
+use crate::paths;
 
 /// What gens answers for a file: its project's resolution, or `"NotHandled"`, which leaves the
 /// file to the language server.
@@ -166,7 +167,7 @@ fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
     }
     let mut watch = Vec::new();
     for (_, found) in &imports.graph {
-        let dir = graph::path(&found.dir);
+        let dir = paths::of_dir(&found.dir);
         if !dir.starts_with(store) {
             watch.push(dir.join(MANIFEST));
             watch.extend(evaluation::sources(dir)?);

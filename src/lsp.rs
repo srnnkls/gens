@@ -13,7 +13,7 @@ use gens_editor::{
 };
 use gens_nickel::{data_at, state};
 use gens_outputs::{Declaration, ProjectFile};
-use gens_registries::Pins;
+use gens_registries::{FilePath, Pins};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
@@ -32,6 +32,7 @@ use serde::de::DeserializeOwned;
 
 use crate::Result;
 use crate::evaluation;
+use crate::paths;
 use crate::sync;
 use crate::trace;
 
@@ -110,25 +111,29 @@ struct Server<'c> {
 
 /// The file each open document is, canonical as project roots are.
 #[derive(Default)]
-struct Documents(BTreeMap<Url, PathBuf>);
+struct Documents(BTreeMap<Url, FilePath>);
 
 impl Documents {
-    fn file(&self, uri: &Url) -> Option<PathBuf> {
+    fn file(&self, uri: &Url) -> Option<FilePath> {
         let open = self.0.get(uri).cloned();
-        open.or_else(|| Some(canonical(uri.to_file_path().ok()?)))
+        open.or_else(|| paths::file(&canonical(uri.to_file_path().ok()?)).ok())
     }
 
-    fn opened(&mut self, uri: Url) -> Option<PathBuf> {
+    fn opened(&mut self, uri: Url) -> Option<FilePath> {
         let file = self.file(&uri)?;
         self.0.insert(uri, file.clone());
         Some(file)
     }
 
     /// The file a closed document was, unless another open document is that file too.
-    fn closed(&mut self, uri: &Url) -> Option<PathBuf> {
+    fn closed(&mut self, uri: &Url) -> Option<FilePath> {
         let file = self.0.remove(uri)?;
         (!self.0.values().any(|open| *open == file)).then_some(file)
     }
+}
+
+fn url(file: &FilePath) -> Option<Url> {
+    Url::from_file_path(paths::of_file(file)).ok()
 }
 
 fn canonical(path: PathBuf) -> PathBuf {
@@ -265,7 +270,7 @@ impl Server<'_> {
                     evaluating.evaluated(evaluation)
                 }
                 Step::Read(reading) => {
-                    let text = fs::read_to_string(reading.file());
+                    let text = fs::read_to_string(paths::of_file(reading.file()));
                     reading.read(text.map_err(|why| why.to_string()))
                 }
                 Step::Publish(publishing) => {
@@ -273,7 +278,7 @@ impl Server<'_> {
                     publishing.published()
                 }
                 Step::LookUp(looking_up) => {
-                    let record = recorded(looking_up.file());
+                    let record = recorded(paths::of_file(looking_up.file()));
                     looking_up.looked_up(record.map_err(|why| why.to_string()))
                 }
                 Step::List(listing) => {
@@ -283,7 +288,8 @@ impl Server<'_> {
                 Step::Trace(tracing) => {
                     let markdown = traced(&tracing);
                     let unsaved = tracing.drafts().iter().any(|(path, text)| {
-                        fs::read_to_string(path).ok().as_deref() != Some(text.as_str())
+                        fs::read_to_string(paths::of_file(path)).ok().as_deref()
+                            != Some(text.as_str())
                     });
                     tracing.traced(markdown, unsaved)
                 }
@@ -291,9 +297,9 @@ impl Server<'_> {
         }
     }
 
-    fn publish(&self, diagnostics: &[(PathBuf, Vec<Diagnostic>)]) -> Result<()> {
+    fn publish(&self, diagnostics: &[(FilePath, Vec<Diagnostic>)]) -> Result<()> {
         for (file, diagnostics) in diagnostics {
-            let Ok(uri) = Url::from_file_path(file) else {
+            let Some(uri) = url(file) else {
                 continue;
             };
             let diagnostics = diagnostics.iter().map(diagnostic).collect();
@@ -312,7 +318,7 @@ impl Server<'_> {
 
 /// A project evaluated as a check evaluates it, with the Nickel files the editor holds.
 fn evaluated(evaluating: &Evaluating) -> Evaluation {
-    let (root, drafts) = (evaluating.root(), evaluating.drafts());
+    let (root, drafts) = (paths::of_dir(evaluating.root()), evaluating.drafts());
     match evaluation::declaration(root, &BTreeMap::new(), Pins::Offline, drafts) {
         Ok(declaration) => Evaluation::Declared {
             refused: refused(root, &declaration).unwrap_or_default(),
@@ -340,6 +346,7 @@ fn recorded(path: &Path) -> Result<Option<Record>> {
     };
     let state = state::load(&root)?;
     let written = state.get(&file).cloned();
+    let root = paths::dir(&root)?;
     Ok(written.map(|written| Record {
         root,
         file,
@@ -349,21 +356,25 @@ fn recorded(path: &Path) -> Result<Option<Record>> {
 
 fn held(listing: &Listing) -> Option<serde_json::Value> {
     let text = listing.text().to_owned();
-    data_at(listing.file(), text, listing.list().as_slice()).ok()?
+    data_at(
+        paths::of_file(listing.file()),
+        text,
+        listing.list().as_slice(),
+    )
+    .ok()?
 }
 
 /// A trace as markdown, against the project as the editor holds it.
 fn traced(tracing: &Tracing) -> Option<String> {
     let trace = trace::trace(
-        tracing.root(),
+        paths::of_dir(tracing.root()),
         &tracing.basis(),
         tracing.address(),
         tracing.held(),
         tracing.drafts(),
     );
-    Some(gens_outputs::markdown(&trace.ok()?, |file| {
-        Url::from_file_path(file).ok().map(String::from)
-    }))
+    let url = |file: &FilePath| url(file).map(String::from);
+    Some(gens_outputs::markdown(&trace.ok()?, url))
 }
 
 fn params<P: DeserializeOwned>(request: Request) -> Result<P> {
@@ -427,7 +438,7 @@ fn related(related: &Related) -> Option<DiagnosticRelatedInformation> {
 
 fn location(place: &Place) -> Option<Location> {
     Some(Location {
-        uri: Url::from_file_path(&place.file).ok()?,
+        uri: url(&place.file)?,
         range: range(place.range),
     })
 }
@@ -455,7 +466,7 @@ mod tests {
         symlink(root.join("project"), root.join("link"))?;
         let uri = |name: &str| Url::from_file_path(root.join(name)).map_err(|()| "no file URL");
         let (named, linked) = (uri("project/gens.ncl")?, uri("link/gens.ncl")?);
-        let file = Some(root.join("project/gens.ncl"));
+        let file = Some(paths::file(&root.join("project/gens.ncl"))?);
         let mut open = Documents::default();
         assert_eq!(open.opened(linked.clone()), file);
         fs::write(root.join("project/gens.ncl"), "{}")?;

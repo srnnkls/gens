@@ -10,6 +10,7 @@ use codespan_reporting::term::termcolor::NoColor;
 use gens_editor::{Finding, Label as Labelled, Raised, Report, Role, Severity, SourceFile};
 use gens_outputs::Definition;
 use gens_project::FieldPath;
+use gens_registries::FilePath;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::{FieldDef, FieldPathElem, Record};
 use nickel_lang_core::ast::{Ast, AstAlloc, Node};
@@ -417,14 +418,18 @@ fn finding(files: &Files, diagnostic: Diagnostic<FileId>) -> Finding {
     }
 }
 
+/// The path of a file Nickel read; none for a text it read from elsewhere.
+fn source_path(files: &Files, id: FileId) -> Option<FilePath> {
+    files.name(id).as_encoded_bytes().try_into().ok()
+}
+
 /// A label at its place; none for one in a text Nickel generated, or that points into no
 /// character of its file.
 fn labelled(files: &Files, label: diagnostic::Label<FileId>) -> Option<Labelled> {
-    let path = PathBuf::from(files.name(label.file_id));
+    let path = source_path(files, label.file_id)?;
     let text = files.clone_source(label.file_id);
     let span = label.range.start.min(text.len())..label.range.end.min(text.len());
-    let points =
-        path.is_absolute() && text.is_char_boundary(span.start) && text.is_char_boundary(span.end);
+    let points = text.is_char_boundary(span.start) && text.is_char_boundary(span.end);
     points.then_some(Labelled {
         role: match label.style {
             LabelStyle::Primary => Role::Primary,
@@ -466,9 +471,8 @@ impl Sources<'_> {
     /// The file and byte range a position lies in, when Nickel read it from a file.
     pub(crate) fn definition(&self, pos: TermPos) -> Option<Definition> {
         let span = pos.into_opt()?;
-        let file = Path::new(self.files.name(span.src_id));
-        file.is_absolute().then(|| Definition {
-            file: file.to_owned(),
+        Some(Definition {
+            file: source_path(self.files, span.src_id)?,
             span: span.start.to_usize()..span.end.to_usize(),
         })
     }
@@ -724,9 +728,19 @@ pub(crate) fn accessed(ast: &Ast<'_>) -> Option<FieldPath> {
 mod tests {
     use std::collections::BTreeSet;
 
+    use gens_registries::NoFile;
+
     use super::*;
 
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    fn source(dir: &tempfile::TempDir, name: &str) -> Result<FilePath, NoFile> {
+        dir.path()
+            .join(name)
+            .as_os_str()
+            .as_encoded_bytes()
+            .try_into()
+    }
 
     /// The report of evaluating `main` completely, with `files` written into `dir`.
     fn evaluating(dir: &Path, files: &[(&str, &str)], main: &str) -> Option<Report> {
@@ -751,11 +765,11 @@ mod tests {
         let report = evaluating(dir.path(), &files, "main.ncl").ok_or("evaluates")?;
         assert_eq!(report.raised, Raised::Evaluating);
         let labels = report.findings.iter().flat_map(|finding| &finding.labels);
-        let at: Vec<(&Path, &str)> = labels
+        let at: Vec<(&FilePath, &str)> = labels
             .filter(|label| label.role == Role::Primary)
-            .map(|label| (&*label.file.path, &label.file.text[label.span.clone()]))
+            .map(|label| (&label.file.path, &label.file.text[label.span.clone()]))
             .collect();
-        assert_eq!(at, [(&*dir.path().join("other.ncl"), "\"x\"")]);
+        assert_eq!(at, [(&source(&dir, "other.ncl")?, "\"x\"")]);
         Ok(())
     }
 
@@ -765,8 +779,8 @@ mod tests {
         let files = [("main.ncl", "std.string.length 1")];
         let report = evaluating(dir.path(), &files, "main.ncl").ok_or("evaluates")?;
         let labels = report.findings.iter().flat_map(|finding| &finding.labels);
-        let files: BTreeSet<&Path> = labels.map(|label| &*label.file.path).collect();
-        assert_eq!(files, BTreeSet::from([&*dir.path().join("main.ncl")]));
+        let files: BTreeSet<&FilePath> = labels.map(|label| &label.file.path).collect();
+        assert_eq!(files, BTreeSet::from([&source(&dir, "main.ncl")?]));
         Ok(())
     }
 

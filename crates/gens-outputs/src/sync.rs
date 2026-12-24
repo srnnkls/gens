@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use gens_registries::FilePath;
 use meros::{
     AppliedTarget, ApplyError, Cause, Entry, Force, Outcome, Plan, Policy, Record, Target,
     TargetPlan, UnitKey, Value, ValueCause,
@@ -929,7 +930,7 @@ impl<L> Change<L> {
 
 impl Change<Offset> {
     /// The files the places it names lie in.
-    pub fn sources(&self) -> impl Iterator<Item = &Path> {
+    pub fn sources(&self) -> impl Iterator<Item = &FilePath> {
         let (unit, whole) = match &self.changed {
             Changed::Unit(_, part) => (Some(part.sources()), None),
             Changed::Whole(_, part) => (None, Some(part.sources())),
@@ -941,7 +942,7 @@ impl Change<Offset> {
 
     /// The change with the lines its places lie on, counted in the `texts` of their files.
     #[must_use]
-    pub fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Change {
+    pub fn lined(self, texts: &BTreeMap<FilePath, String>) -> Change {
         Change {
             file: self.file,
             changed: match self.changed {
