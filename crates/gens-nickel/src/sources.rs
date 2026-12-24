@@ -330,7 +330,7 @@ mod tests {
     type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     fn declared_in(source: &str) -> TestResult<BTreeMap<RegistryName, Registry>> {
-        let forges = std::iter::empty().collect();
+        let forges = BTreeMap::new().into();
         let read = |ast: &Ast<'_>| declared(ast, &forges);
         Ok(Nickel::default().parse_text(Path::new("gens.ncl"), source.to_owned(), read)??)
     }
@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn a_manifest_gens_cannot_read_is_refused_by_the_field_at_fault() -> TestResult {
-        let forges = std::iter::empty().collect();
+        let forges = BTreeMap::new().into();
         for (source, said) in [
             ("{ gens = true }", r#"`gens` is a version, as in "0.1""#),
             ("{ gens = 0.4 }", r#"`gens` is a version, as in "0.1""#),

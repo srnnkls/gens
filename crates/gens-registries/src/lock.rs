@@ -87,9 +87,9 @@ impl<'a> IntoIterator for &'a Lock {
     }
 }
 
-impl FromIterator<(RegistryKey, Pin)> for Lock {
-    fn from_iter<I: IntoIterator<Item = (RegistryKey, Pin)>>(pins: I) -> Self {
-        Self(pins.into_iter().collect())
+impl From<BTreeMap<RegistryKey, Pin>> for Lock {
+    fn from(pins: BTreeMap<RegistryKey, Pin>) -> Self {
+        Self(pins)
     }
 }
 
@@ -129,9 +129,10 @@ impl Scope {
         names: BTreeSet<RegistryName>,
         declared: &BTreeMap<RegistryName, Registry>,
     ) -> Result<Self, NotGit> {
-        let stranger = names
-            .iter()
-            .find(|name| !matches!(declared.get(*name), Some(Registry::Git(_))));
+        let stranger = names.iter().find(|name| match declared.get(*name) {
+            Some(Registry::Git(_)) => false,
+            Some(Registry::Path(_)) | None => true,
+        });
         match stranger {
             Some(name) => Err(NotGit(name.clone())),
             None if names.is_empty() => Ok(Self::Every),

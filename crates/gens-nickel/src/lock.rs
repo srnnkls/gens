@@ -105,7 +105,7 @@ pub fn read(root: &Path) -> Result<Option<Lock>, LockError> {
             Err(why) => Err(LockError::Commit { key, why }),
         })
     });
-    Ok(Some(pins.collect::<Result<_, _>>()?))
+    Ok(Some(pins.collect::<Result<BTreeMap<_, _>, _>>()?.into()))
 }
 
 /// The text of the `gens.lock` holding a project's pins.

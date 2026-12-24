@@ -10,6 +10,7 @@
 )]
 #![expect(clippy::disallowed_types, reason = "adapter: runs git")]
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -225,10 +226,11 @@ pub fn versions<'r>(root: &'r Path, file: &Path) -> impl Iterator<Item = Vec<u8>
 /// The forges whose short form a registry's `git` may take, as phora knows them.
 #[must_use]
 pub fn forges() -> Forges {
-    phora::config::builtin_forges()
-        .into_iter()
+    let hosts = phora::config::builtin_forges().into_iter();
+    let templates: BTreeMap<_, _> = hosts
         .filter_map(|(name, host)| Some((name, host.remote?.https_template()?.to_owned())))
-        .collect()
+        .collect();
+    templates.into()
 }
 
 #[cfg(test)]

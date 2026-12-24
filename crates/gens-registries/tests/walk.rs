@@ -56,18 +56,17 @@ fn named<const N: usize>(registries: [(&str, Registry); N]) -> BTreeMap<Registry
 }
 
 fn pinned<const N: usize>(pins: [(&str, Registry, &str); N]) -> Lock {
-    pins.into_iter()
-        .map(|(key, registry, id)| match registry {
-            Registry::Git(source) => (
-                key.into(),
-                Pin {
-                    source,
-                    commit: commit(id),
-                },
-            ),
-            Registry::Path(_) => panic!("{key} is no git registry"),
-        })
-        .collect()
+    let pins = pins.map(|(key, registry, id)| match registry {
+        Registry::Git(source) => (
+            key.into(),
+            Pin {
+                source,
+                commit: commit(id),
+            },
+        ),
+        Registry::Path(_) => panic!("{key} is no git registry"),
+    });
+    BTreeMap::from(pins).into()
 }
 
 #[derive(Debug)]
