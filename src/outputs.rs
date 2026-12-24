@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use gens_outputs::{
-    FileError, Keys, NoFormat, Origin, Output, OutputFile, ProjectFile, Reach, Text,
+    FileError, Keys, NoFormat, Origin, Output, OutputFile, Package, PackageName, ProjectFile,
+    Reach, Text,
 };
 use gens_project::FieldPath;
 use meros::Policy;
@@ -44,12 +45,6 @@ pub(crate) enum BadOutput {
     Format(#[from] NoFormat),
     #[error("{file}#{why}")]
     Unit { file: ProjectFile, why: BadUnit },
-}
-
-/// A package as evaluated: the packages it requires and what its outputs declare.
-pub(crate) struct Package {
-    pub(crate) requires: Vec<String>,
-    pub(crate) outputs: Vec<Output>,
 }
 
 /// How outputs are placed into the project's files: `gens.place` given the core library's layouts,
@@ -98,7 +93,7 @@ pub(crate) fn packages(
     record: NickelValue,
     place: &Placement,
     evaluation: Evaluation,
-) -> Result<BTreeMap<String, Package>> {
+) -> Result<BTreeMap<PackageName, Package>> {
     let record = nickel.shallow(record)?;
     let mut packages = BTreeMap::new();
     let fields = package_fields(&record)?;
@@ -110,7 +105,7 @@ pub(crate) fn packages(
             None => nickel.record([]),
         };
         let requires = nickel::fields(&requires)
-            .map(|(required, _)| required.to_owned())
+            .map(|(required, _)| required.into())
             .collect();
         let mut declared = Vec::new();
         if let Some(outputs) = nickel::field(&package, OUTPUTS) {
@@ -123,7 +118,7 @@ pub(crate) fn packages(
             }
         }
         packages.insert(
-            name,
+            name.into(),
             Package {
                 requires,
                 outputs: declared,

@@ -22,6 +22,7 @@ mod corelib;
 mod data;
 mod defaults;
 mod error;
+mod evaluation;
 mod files;
 mod graph;
 mod host;

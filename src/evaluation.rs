@@ -1,0 +1,121 @@
+//! A project's `gens.ncl` and the packages it merges, evaluated.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use gens_outputs::{Output, Package, PackageName};
+use gens_project::Entry;
+use gens_registries::RegistryName;
+use nickel_lang_core::eval::value::NickelValue;
+
+use crate::error::{Error, Result};
+use crate::nickel::Nickel;
+use crate::outputs::{Evaluation, Placement, packages, placement};
+use crate::proposals::proposals;
+use crate::registry::DECLARATION;
+use crate::report::Report;
+use crate::unread;
+use crate::unset::{Unfilled, Unset, unset, without};
+
+/// A project's `gens.ncl`, loaded and not evaluated yet.
+pub(crate) struct Loaded {
+    nickel: Nickel,
+    root: PathBuf,
+    declaration: NickelValue,
+}
+
+/// A project whose packages are evaluated, to compare with what the registries write alone.
+pub(crate) struct Evaluated {
+    nickel: Nickel,
+    declaration: NickelValue,
+    place: Placement,
+    absent: Vec<Unset>,
+    absences: PathBuf,
+}
+
+impl Loaded {
+    /// Loads the `gens.ncl` at `root` with the imports `nickel` knows.
+    pub(crate) fn new(mut nickel: Nickel, root: &Path) -> Result<Self> {
+        let declaration = nickel
+            .load(&root.join(DECLARATION))
+            .map_err(Error::of_declaration)?;
+        Ok(Self {
+            nickel,
+            root: root.to_owned(),
+            declaration,
+        })
+    }
+
+    /// The error naming each setting nothing reads; `served` names the project's files whose
+    /// text the packages read.
+    pub(crate) fn unread(&mut self, served: &BTreeSet<String>) -> Result<Option<Report>> {
+        unread::refusal(&mut self.nickel, &self.root, &self.declaration, served)
+    }
+
+    /// The values `gens.ncl` leaves out.
+    pub(crate) fn unfilled(mut self) -> Result<Unfilled> {
+        let unset = unset(&mut self.nickel, self.declaration)?;
+        Ok(Unfilled {
+            nickel: self.nickel,
+            unset,
+        })
+    }
+
+    /// The packages `gens.ncl` merges, whose outputs the core library at `core` places. A value
+    /// it may leave out fails where it is read, as if written in a file of `absences`.
+    pub(crate) fn packages(
+        self,
+        core: &Path,
+        absences: PathBuf,
+    ) -> Result<(BTreeMap<PackageName, Package>, Evaluated)> {
+        let Self {
+            mut nickel,
+            root: _,
+            declaration,
+        } = self;
+        let (absent, unset): (Vec<Unset>, Vec<Unset>) = unset(&mut nickel, declaration.clone())?
+            .into_iter()
+            .partition(Unset::may_stay_absent);
+        if !unset.is_empty() {
+            return Err(Error::Unset(unset.iter().map(Unset::to_string).collect()));
+        }
+        let left_out: Vec<&Unset> = absent.iter().collect();
+        let file = absences.join("absent.ncl");
+        let declaration = without(&mut nickel, &file, declaration, &left_out)?;
+        let place = placement(&mut nickel, &declaration, core)?;
+        let packages = packages(&mut nickel, declaration.clone(), &place, Evaluation::Whole)?;
+        let evaluated = Evaluated {
+            nickel,
+            declaration,
+            place,
+            absent,
+            absences,
+        };
+        Ok((packages, evaluated))
+    }
+}
+
+impl Evaluated {
+    /// What the entries `gens.ncl` merges of the registries at `registries` write alone, and the
+    /// registry providing each of their packages.
+    pub(crate) fn proposals(
+        mut self,
+        registries: &BTreeMap<RegistryName, PathBuf>,
+        merged: &BTreeSet<Entry>,
+    ) -> Result<(Vec<Output>, BTreeMap<PackageName, RegistryName>)> {
+        let nickel = &mut self.nickel;
+        let (proposed, providers) = proposals(nickel, registries, merged, &self.declaration)?;
+        let provided: Vec<&Unset> = self
+            .absent
+            .iter()
+            .filter(|unset| providers.contains_key(unset.path.first()))
+            .collect();
+        let file = self.absences.join("proposed.ncl");
+        let proposed = without(nickel, &file, proposed, &provided)?;
+        let outputs = packages(nickel, proposed, &self.place, Evaluation::Partial)?
+            .into_values()
+            .flat_map(|package| package.outputs)
+            .collect();
+        Ok((outputs, providers))
+    }
+}

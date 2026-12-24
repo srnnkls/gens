@@ -19,6 +19,7 @@ mod held;
 mod merge;
 mod origin;
 mod output;
+mod package;
 mod places;
 mod state;
 mod sync;
@@ -38,6 +39,7 @@ pub use output::{
     Definition, Holds, Output, OutputFile, OutputUnit, OutputValues, Proposal, Provider, Refusal,
     Setting, Text,
 };
+pub use package::{NotMerged, Package, Packages, Proposals};
 pub use places::Places;
 pub use state::{
     Acquired, Kept, NotAHash, State, TextHash, Written, WrittenText, WrittenUnit, WrittenValues,

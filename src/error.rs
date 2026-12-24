@@ -37,6 +37,8 @@ pub(crate) enum Error {
     NoValue(String),
     #[error("core has no `{0}`")]
     Core(&'static str),
+    #[error("gens.ncl leaves values to set:\n  {}", .0.join("\n  "))]
+    Unset(Vec<String>),
     #[error(transparent)]
     Path(#[from] MalformedPath),
     #[error(transparent)]
