@@ -310,6 +310,29 @@ $ tail -n 5 noted/gens.ncl && cat noted/settings.jsonc
 }
 ```
 
+A `gens.ncl` that is a link stays one, and keeps the permissions of the file it names.
+
+```scrut
+$ mkdir linked shared && cp noted/gens.ncl shared && chmod 600 shared/gens.ncl && ln -s ../shared/gens.ncl linked
+```
+
+```scrut
+$ gens -C linked init --set editor.ruler:=90 --refresh editor.ruler
+gens.ncl: replaced
+settings.jsonc#ruler: created 90, set in gens.ncl:17
+```
+
+```scrut
+$ readlink linked/gens.ncl && ls -l shared/gens.ncl | cut -c 1-10 && tail -n 5 shared/gens.ncl
+../shared/gens.ncl
+-rw-------
+& {
+  editor = {
+    ruler = 90,
+  },
+}
+```
+
 ## A registry that is a project too
 
 A `gens.ncl` naming its registry and entries is a registry's manifest and, evaluated, a project's

@@ -64,7 +64,7 @@ pub(crate) fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {
     }
     let text = draft.text();
     if let Some(text) = &text {
-        fs::write(&declaration, text)?;
+        gens_files::replace(&declaration, text)?;
     }
     let interactive = !yes && ask::possible();
     let synced = fill(&root, &declaration, draft, interactive)
@@ -127,7 +127,7 @@ fn fill(
     if !captured.is_empty() {
         draft.fill(&captured)?;
         if let Some(text) = draft.text() {
-            fs::write(declaration, text)?;
+            gens_files::replace(declaration, &text)?;
         }
     }
     Ok(captured)

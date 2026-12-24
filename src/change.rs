@@ -24,7 +24,7 @@ impl Before {
 
     fn put_back(self) -> std::io::Result<()> {
         match self.text {
-            Some(text) => fs::write(self.file, text),
+            Some(text) => gens_files::replace(&self.file, &text),
             None if self.file.exists() => fs::remove_file(self.file),
             None => Ok(()),
         }

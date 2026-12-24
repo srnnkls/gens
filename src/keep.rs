@@ -30,7 +30,7 @@ pub(crate) fn sync(
     }
     let declaration = root.join(registry::DECLARATION);
     let current = fs::read_to_string(&declaration)?;
-    fs::write(&declaration, gens_project::merged(&current, &overrides))?;
+    gens_files::replace(&declaration, &gens_project::merged(&current, &overrides))?;
     let taken = Settle::Keep(kept.iter().map(|kept| kept.address().clone()).collect());
     let again = sync::sync(root, registries, Action::Apply, &taken)?;
     Ok((again, kept))
