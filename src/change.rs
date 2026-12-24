@@ -25,7 +25,7 @@ impl Before {
     fn put_back(self) -> Result<()> {
         match self.text {
             Some(text) => replace(&self.file, &text),
-            None if self.file.exists() => Ok(fs::remove_file(self.file)?),
+            None if self.file.exists() => Ok(fs::remove_file(fs::canonicalize(self.file)?)?),
             None => Ok(()),
         }
     }

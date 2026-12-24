@@ -333,6 +333,23 @@ $ readlink linked/gens.ncl && ls -l shared/gens.ncl | cut -c 1-10 && tail -n 5 s
 }
 ```
 
+One that leads to no file yet still leads there when the sync fails, and the file is gone again.
+
+```scrut
+$ mkdir leading && ln -s ../led.ncl leading/gens.ncl
+```
+
+```scrut
+$ gens -C leading init --path ../tidy missing 2>&1 | tail -n 1
+gens.ncl is left as it was
+```
+
+```scrut
+$ readlink leading/gens.ncl && test ! -e led.ncl && echo gone
+../led.ncl
+gone
+```
+
 A `gens.ncl` that cannot be written is named.
 
 ```scrut
