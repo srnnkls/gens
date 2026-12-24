@@ -60,9 +60,6 @@ pub enum BadOutput {
     /// An output is something else than a record of files.
     #[error("an output is a record of files")]
     NoFiles,
-    /// A file is declared and given no values.
-    #[error("{0}: no values")]
-    NoValues(String),
     /// A file is given neither a record of values nor a text.
     #[error("{0}: expected a record of values, or text")]
     NoRecord(String),

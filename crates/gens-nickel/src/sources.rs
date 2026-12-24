@@ -315,22 +315,15 @@ fn insert(
 #[cfg(test)]
 mod tests {
     use gens_registries::{Revision, Source};
-    use nickel_lang_core::ast::AstAlloc;
-    use nickel_lang_core::cache::{InputFormat, SourceCache, SourcePath};
 
     use super::*;
 
     type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     fn declared_in(source: &str) -> TestResult<BTreeMap<RegistryName, Registry>> {
-        let mut sources = SourceCache::new();
-        let path = SourcePath::Path("gens.ncl".into(), InputFormat::Nickel);
-        let file = sources.add_string(path, source.to_owned());
-        let alloc = AstAlloc::new();
-        let ast = sources
-            .parse_nickel(&alloc, file)
-            .map_err(|errors| format!("{errors:?}"))?;
-        Ok(declared(&ast, &std::iter::empty().collect())?)
+        let forges = std::iter::empty().collect();
+        let read = |ast: &Ast<'_>| declared(ast, &forges);
+        Ok(Nickel::default().parse_text(Path::new("gens.ncl"), source.to_owned(), read)??)
     }
 
     #[test]
@@ -371,5 +364,62 @@ mod tests {
         let declared =
             declared_in(r#"{ registries.loqui = { git = "u", branch = "a", tag = "b" } }"#);
         assert!(declared.is_err_and(|error| error.to_string().contains("one of `branch`")));
+    }
+
+    #[test]
+    fn a_manifest_gens_cannot_read_is_refused_by_the_field_at_fault() -> TestResult {
+        let forges = std::iter::empty().collect();
+        for (source, said) in [
+            ("{ gens = true }", r#"`gens` is a version, as in "0.1""#),
+            ("{ name = [] }", r#"`name` is a string, as in "loqui""#),
+            (
+                r#"{ packages = "rust" }"#,
+                "`packages` maps entries to directories",
+            ),
+            (
+                r#"{ packages = { rust = "../rust" } }"#,
+                "`packages.rust` is a directory inside the registry",
+            ),
+            (
+                "{ packages = { rust = true } }",
+                "`packages.rust` is a directory inside the registry",
+            ),
+            ("{ registries.r = true }", "registry r: expected a record"),
+            ("{ registries.r.git = [] }", "registry r: `git` is a string"),
+            (
+                r#"{ registries.r = { path = "r", url = "u" } }"#,
+                "registry r: unknown field `url`",
+            ),
+            ("{ registries.r.path }", "`registries.r.path` has no value"),
+            (
+                "{ registries.r = { path } }",
+                "`registries.r.path` has no value",
+            ),
+            (
+                r#"{ registries.r = { path | default = "r" } }"#,
+                "`registries.r.path` holds literal data only",
+            ),
+            (
+                r#"{ registries.r.path = "%{here}/r" }"#,
+                "`registries.r.path` holds literal data only",
+            ),
+            (
+                r#"{ registries."%{r}".path = "r" }"#,
+                "literal field names only",
+            ),
+            (
+                r#"{ name = "a" } & { name = "b" }"#,
+                "`name` is defined twice",
+            ),
+            (
+                r#"{ registries.r = "r", registries.r.path = "r" }"#,
+                "`r` is defined twice",
+            ),
+        ] {
+            let read = |ast: &Ast<'_>| manifest(ast, &forges).map(|_| ());
+            let read = Nickel::default().parse_text(Path::new("gens.ncl"), source.into(), read)?;
+            assert_eq!(read.unwrap_err().to_string(), said, "{source}");
+        }
+        Ok(())
     }
 }

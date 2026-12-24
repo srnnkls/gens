@@ -83,10 +83,8 @@ pub(crate) fn files_declared(
             let values = values
                 .value
                 .as_ref()
-                .ok_or_else(|| BadOutput::NoValues(file.to_owned()))?;
-            if values.as_record().is_none() {
-                return Err(BadOutput::NoRecord(file.to_owned()));
-            }
+                .filter(|values| values.as_record().is_some())
+                .ok_or_else(|| BadOutput::NoRecord(file.to_owned()))?;
             let file = ProjectFile::parse(file)?;
             let mut split = Split {
                 into: OutputValues {
@@ -393,5 +391,49 @@ fn value(path: &Keys, expr: &NickelValue) -> Result<Value, BadUnit> {
         Err(Unfit::Tag(tag).at(path))
     } else {
         Err(Unfit::NotData.at(path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::nickel::Nickel;
+
+    #[test]
+    fn an_output_no_file_can_hold_is_refused_by_the_value_at_fault()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let keyed = r#"'Keyed { by = "id", tables = {} }"#;
+        for (output, said) in [
+            ("1", "an output is a record of files"),
+            (
+                r#"{ "a.toml" = 1 }"#,
+                "a.toml: expected a record of values, or text",
+            ),
+            (
+                r#"{ "a.toml" = { t = { x = 'Refuse { value = 1 } } } }"#,
+                "a.toml#t.x: a refusal gives its reason",
+            ),
+            (
+                r#"{ "a.toml" = { t = { x = 'Alone { reason = "r" } } } }"#,
+                "a.toml#t.x: a refusal has a value",
+            ),
+            (
+                &format!(r#"{{ "a.toml" = {{ t = 'Freeze {{ x = {keyed} }} }} }}"#),
+                "a.toml#t.x: gens.Keyed marks no list inside a value written whole; write the list",
+            ),
+            (
+                r#"{ "a.toml" = { x = fun y => y } }"#,
+                "a.toml#x: holds a value no data file can, such as a function",
+            ),
+        ] {
+            let mut nickel = Nickel::default();
+            let files = nickel.load_text(Path::new("output"), output.to_owned())?;
+            let files = nickel.deep(files)?;
+            let declared = files_declared(&files, &Policy::Enforce, nickel.sources());
+            assert_eq!(declared.unwrap_err().to_string(), said);
+        }
+        Ok(())
     }
 }
