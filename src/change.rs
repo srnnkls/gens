@@ -22,13 +22,21 @@ impl Before {
         Ok(Self { file, text })
     }
 
-    fn put_back(self) -> std::io::Result<()> {
+    fn put_back(self) -> Result<()> {
         match self.text {
-            Some(text) => gens_files::replace(&self.file, &text),
-            None if self.file.exists() => fs::remove_file(self.file),
+            Some(text) => replace(&self.file, &text),
+            None if self.file.exists() => Ok(fs::remove_file(self.file)?),
             None => Ok(()),
         }
     }
+}
+
+/// Gives a file of the project's root a text.
+pub(crate) fn replace(file: &Path, text: &str) -> Result<()> {
+    gens_files::replace(file, text).map_err(|why| {
+        let name = file.file_name().unwrap_or_default().display();
+        format!("{name}: {why}").into()
+    })
 }
 
 fn held(file: &Path) -> Result<Option<String>> {

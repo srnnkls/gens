@@ -12,7 +12,7 @@ use gens_project::{
 
 use crate::Result;
 use crate::ask;
-use crate::change::{Before, Change};
+use crate::change::{self, Before, Change};
 use crate::cli::InitArgs;
 use crate::graph;
 use crate::keep;
@@ -64,7 +64,7 @@ pub(crate) fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {
     }
     let text = draft.text();
     if let Some(text) = &text {
-        gens_files::replace(&declaration, text)?;
+        change::replace(&declaration, text)?;
     }
     let interactive = !yes && ask::possible();
     let synced = fill(&root, &declaration, draft, interactive)
@@ -127,7 +127,7 @@ fn fill(
     if !captured.is_empty() {
         draft.fill(&captured)?;
         if let Some(text) = draft.text() {
-            gens_files::replace(declaration, &text)?;
+            change::replace(declaration, &text)?;
         }
     }
     Ok(captured)

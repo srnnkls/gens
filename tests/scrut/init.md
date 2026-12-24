@@ -333,6 +333,22 @@ $ readlink linked/gens.ncl && ls -l shared/gens.ncl | cut -c 1-10 && tail -n 5 s
 }
 ```
 
+A `gens.ncl` that cannot be written is named.
+
+```scrut
+$ mkdir closed && cp noted/* closed && chmod 555 closed
+```
+
+```scrut
+$ gens -C closed init --set editor.ruler:=90 --refresh editor.ruler 2>&1; chmod 755 closed
+error: gens.ncl: Permission denied (os error 13)
+```
+
+```scrut
+$ cmp noted/gens.ncl closed/gens.ncl && echo unchanged
+unchanged
+```
+
 ## A registry that is a project too
 
 A `gens.ncl` naming its registry and entries is a registry's manifest and, evaluated, a project's

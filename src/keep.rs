@@ -9,6 +9,7 @@ use gens_project::{Held, Kept, Term};
 use gens_registries::{Dir, RegistryName};
 
 use crate::Result;
+use crate::change;
 use crate::project;
 use crate::registry;
 use crate::sync::{self, Action, Synced};
@@ -30,7 +31,7 @@ pub(crate) fn sync(
     }
     let declaration = root.join(registry::DECLARATION);
     let current = fs::read_to_string(&declaration)?;
-    gens_files::replace(&declaration, &gens_project::merged(&current, &overrides))?;
+    change::replace(&declaration, &gens_project::merged(&current, &overrides))?;
     let taken = Settle::Keep(kept.iter().map(|kept| kept.address().clone()).collect());
     let again = sync::sync(root, registries, Action::Apply, &taken)?;
     Ok((again, kept))
