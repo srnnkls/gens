@@ -9,5 +9,9 @@ name = "gens"
 git_only = true
 
 [[package]]
+name = "gens-git"
+release = false
+
+[[package]]
 name = "gens-registries"
 release = false

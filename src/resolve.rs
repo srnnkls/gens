@@ -12,15 +12,17 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use gens_registries::{Pins, Registry};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
+use crate::cache;
 use crate::defaults;
-use crate::fetch::{self, Fetcher, LOCK, Pins};
 use crate::graph::{self, INDEX};
 use crate::host::Access;
+use crate::lock::{self, LOCK};
 use crate::registry::{self, DECLARATION};
-use crate::sources::{MANIFEST, Registry};
+use crate::sources::MANIFEST;
 
 /// What gens answers for a file: its project's resolution, or `"NotHandled"`, which leaves the
 /// file to the language server.
@@ -61,7 +63,7 @@ const LAST: &str = "resolved.json";
 /// its error printed, and with the files whose change may resolve it watched.
 pub(crate) fn answer(file: &Path) -> Result<Answer> {
     let file = std::path::absolute(file)?;
-    let store = fetch::store()?;
+    let store = cache::store()?;
     if file.starts_with(&store) {
         return Ok(Answer::NotHandled("NotHandled"));
     }
@@ -82,12 +84,11 @@ pub(crate) fn answer(file: &Path) -> Result<Answer> {
         }
         Err(error) => {
             eprintln!("error: {error}");
-            let pinned = Fetcher::open(&root, Pins::Offline).map(|fetcher| fetcher.before());
+            let pinned = lock::read(&root).ok().flatten().unwrap_or_default();
             watch.extend(
                 pinned
-                    .unwrap_or_default()
-                    .into_values()
-                    .map(|commit| store.join(commit)),
+                    .iter()
+                    .map(|(_, pin)| store.join(pin.commit.as_str())),
             );
             watch.extend(path_registries(&root));
             remaining(&last)
@@ -124,10 +125,10 @@ fn path_registries(root: &Path) -> Vec<PathBuf> {
         .into_values()
         .filter_map(|registry| match registry {
             Registry::Path(dir) => {
-                let dir = root.join(dir);
+                let dir = root.join(dir.as_str());
                 Some(fs::canonicalize(&dir).unwrap_or(dir))
             }
-            Registry::Git { .. } => None,
+            Registry::Git(_) => None,
         })
         .collect()
 }
@@ -138,13 +139,13 @@ fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
     let imports = registry::imports(
         root,
         &BTreeMap::new(),
-        &Pins::Offline,
+        Pins::Offline,
         Access::Denied,
         &registry::Drafts::new(),
     )?;
     let project = registry::project_dir(root)?;
     let (mut top_level, mut packages) = (imports.top_level, imports.packages);
-    for (dir, entries) in &imports.graph.indexes {
+    for (dir, entries) in graph::indexed(&imports.graph) {
         if dir.starts_with(store) {
             write_index(&dir.join(INDEX), &graph::index(entries)?)?;
             continue;
@@ -154,16 +155,16 @@ fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
             .join(&crate::text::hash(dir.as_os_str().as_encoded_bytes())[..16]);
         let absolute = entries
             .iter()
-            .map(|(name, entry)| (name.clone(), dir.join(entry)))
-            .collect();
-        write_index(&stand_in.join(INDEX), &graph::index(&absolute)?)?;
+            .map(|(name, entry)| (name, format!("{}/{entry}", dir.display())));
+        write_index(&stand_in.join(INDEX), &graph::index(absolute)?)?;
         stand_in_for(dir, &stand_in, &mut top_level, &mut packages);
     }
     for package in &imports.generated {
         write(&package.dir.join(INDEX), &package.text)?;
     }
     let mut watch = Vec::new();
-    for dir in imports.graph.dirs.values() {
+    for (_, found) in &imports.graph {
+        let dir = graph::path(&found.dir);
         if !dir.starts_with(store) {
             watch.push(dir.join(MANIFEST));
             watch.extend(defaults::sources(dir)?);
@@ -186,7 +187,7 @@ fn stand_in_for(
     dir: &Path,
     stand_in: &Path,
     top_level: &mut BTreeMap<String, PathBuf>,
-    packages: &mut BTreeMap<(PathBuf, String), PathBuf>,
+    packages: &mut graph::Packages,
 ) {
     for path in top_level.values_mut().chain(packages.values_mut()) {
         if path == dir {

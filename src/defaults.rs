@@ -8,6 +8,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use gens_registries::CORE;
 use nickel_lang_core::ast::record::{FieldDef, FieldPathElem};
 use nickel_lang_core::ast::typ::{Type, TypeF};
 use nickel_lang_core::ast::{Ast, Import, MergePriority, Node, primop::PrimOp};
@@ -19,7 +20,6 @@ use nickel_lang_core::pretty::ident_quoted;
 use nickel_lang_core::traverse::{TraverseAlloc, TraverseControl};
 
 use crate::Result;
-use crate::graph::CORE;
 use crate::nickel::{self, Nickel};
 use crate::sources::{self, MANIFEST};
 
@@ -255,7 +255,7 @@ pub(crate) fn sources(dir: &Path) -> Result<Vec<PathBuf>> {
     }
     let mut files = vec![manifest];
     for package in packages.values() {
-        files.extend(nickel_files(&dir.join(package))?);
+        files.extend(nickel_files(&dir.join(package.as_str()))?);
     }
     Ok(files)
 }

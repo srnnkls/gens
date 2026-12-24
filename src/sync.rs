@@ -7,6 +7,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use gens_registries::{Dir, Pins, RegistryName};
 use meros::{
     AppliedTarget, ApplyError, Cause, Force, Outcome, Plan, Policy, Record, Target, UnitKey, Value,
     ValueCause,
@@ -14,7 +15,6 @@ use meros::{
 
 use crate::Result;
 use crate::declaration::{ClaimedFile, Declaration};
-use crate::fetch::Pins;
 use crate::nickel::Nickel;
 use crate::registry::{self, Drafts};
 use crate::state::{self, State, Written, WrittenText};
@@ -187,7 +187,7 @@ impl Error for Recorded {}
 
 pub(crate) fn sync(
     root: &Path,
-    registries: &BTreeMap<String, PathBuf>,
+    registries: &BTreeMap<RegistryName, Dir>,
     action: Action,
     existing: &Existing,
 ) -> Result<Synced> {
@@ -195,7 +195,7 @@ pub(crate) fn sync(
         Action::Check => Pins::Locked,
         Action::Apply => Pins::Keep,
     };
-    let declaration = registry::declaration(root, registries, &pins, &Drafts::new())?;
+    let declaration = registry::declaration(root, registries, pins, &Drafts::new())?;
     let state = state::load(root)?;
     switched(&declaration, &state)?;
     let mut targets = target::targets(root, &declaration, &state)?;

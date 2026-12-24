@@ -2,10 +2,10 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::Result;
-use crate::fetch;
+use crate::cache;
 use crate::text::hash;
 
 /// The core library's files, by their path inside it.
@@ -25,21 +25,23 @@ const FILES: [(&str, &str); 6] = [
 ];
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The core library's directory, named by the files' digest and written on first use.
-pub(crate) fn dir() -> Result<PathBuf> {
+/// The core library's directory, named by the files' digest.
+pub(crate) fn path() -> Result<PathBuf> {
     let bytes: Vec<u8> = FILES
         .iter()
         .flat_map(|(path, text)| [path.as_bytes(), b"\0", text.as_bytes(), b"\0"])
         .flatten()
         .copied()
         .collect();
-    let store = fetch::store()?;
-    let dir = store.join(format!("gens-{VERSION}-{}", &hash(&bytes)[..16]));
+    Ok(cache::store()?.join(format!("gens-{VERSION}-{}", &hash(&bytes)[..16])))
+}
+
+/// Writes the core library to its directory, unless it is there.
+pub(crate) fn install(dir: &Path) -> Result<()> {
     if dir.is_dir() {
-        return Ok(dir);
+        return Ok(());
     }
-    fs::create_dir_all(&store)?;
-    let partial = store.join(format!(".gens-{VERSION}.{}", std::process::id()));
+    let partial = dir.with_file_name(format!(".gens-{VERSION}.{}", std::process::id()));
     for (path, text) in FILES {
         let path = partial.join(path);
         if let Some(parent) = path.parent() {
@@ -48,21 +50,19 @@ pub(crate) fn dir() -> Result<PathBuf> {
         fs::write(&path, text)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o444))?;
     }
-    if let Err(error) = fs::rename(&partial, &dir) {
+    if let Err(error) = fs::rename(&partial, dir) {
         fs::remove_dir_all(&partial)?;
         if !dir.is_dir() {
             return Err(error.into());
         }
     }
-    Ok(dir)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-    use std::path::Path;
-
     use super::*;
+    use std::collections::BTreeSet;
 
     fn sources(core: &Path, dir: &Path, into: &mut BTreeSet<String>) {
         for entry in fs::read_dir(dir).unwrap() {

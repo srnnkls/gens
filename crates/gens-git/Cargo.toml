@@ -1,0 +1,17 @@
+[package]
+name = "gens-git"
+description = "Fetches the registries a project uses from git into a store every project shares"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+gens-registries.workspace = true
+phora = "0.8.0"
+thiserror.workspace = true
+
+[lints]
+workspace = true

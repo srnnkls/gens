@@ -9,6 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 
+use gens_registries::{Commit, GitUrl, Registry, RegistryName};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Import, Node};
@@ -23,7 +24,7 @@ use crate::ask::Prompts;
 use crate::data;
 use crate::nickel::{self, Nickel};
 use crate::registry;
-use crate::sources::{self, Registry};
+use crate::sources;
 use crate::sync::Change;
 use crate::unit::{ProjectFile, UnitPath, UnitSite};
 
@@ -128,7 +129,10 @@ impl Declared {
     pub(crate) fn registry(&self) -> Result<Registry> {
         const NAME: &str = "registry";
         if let Some(url) = &self.git {
-            sources::expand(url)?;
+            GitUrl::expand(url, &gens_git::forges())?;
+        }
+        if let Some(rev) = &self.rev {
+            rev.parse::<Commit>()?;
         }
         let text = self.record(NAME)?;
         let mut declared =
@@ -139,7 +143,7 @@ impl Declared {
 
 /// What a `gens.ncl` declares and merges at its top level.
 struct Top {
-    declared: BTreeMap<String, Registry>,
+    declared: BTreeMap<RegistryName, Registry>,
     /// The names bound to a registry, as `let loqui = import loqui in`.
     imported: BTreeSet<String>,
     merged: BTreeSet<Entry>,
