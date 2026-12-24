@@ -15,6 +15,7 @@ mod host;
 mod init;
 mod locate;
 mod lsp;
+mod merge;
 mod nickel;
 mod registry;
 mod resolve;
@@ -107,13 +108,13 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
                 .map(|(name, dir)| Ok((name, fs::canonicalize(dir)?)))
                 .collect::<std::io::Result<_>>()?;
             let root = fs::canonicalize(project)?;
-            if !settle.keep {
-                let synced = sync::sync(&root, &registries, action, &existing(&settle))?;
+            if settle != Some(Settle::Keep) {
+                let synced = sync::sync(&root, &registries, action, &existing(settle))?;
                 return Ok(report(&synced));
             }
             let declaration = root.join(registry::DECLARATION);
             let held = fs::read_to_string(&declaration)?;
-            match sync_keeping(&root, &declaration, &registries, &existing(&settle), true) {
+            match sync_keeping(&root, &declaration, &registries, &existing(settle), true) {
                 Ok((synced, kept)) => {
                     for kept in &kept {
                         println!("{kept}");
@@ -122,7 +123,7 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
                 }
                 Err(error) => {
                     let before = (declaration.as_path(), Some(held));
-                    Err(undo(&*error, before, None, settle.command())?.into())
+                    Err(undo(&*error, before, None, Settle::command(settle))?.into())
                 }
             }
         }
@@ -180,13 +181,12 @@ fn dumb() -> bool {
 
 /// What a sync does with the values gens did not write: `--keep` adopts those that agree before
 /// keeping the rest.
-fn existing(settle: &Settle) -> Existing {
-    if settle.replace {
-        Existing::Replace
-    } else if settle.adopt || settle.keep {
-        Existing::Adopt
-    } else {
-        Existing::Leave
+fn existing(settle: Option<Settle>) -> Existing {
+    match settle {
+        None => Existing::Leave,
+        Some(Settle::Adopt | Settle::Keep) => Existing::Adopt,
+        Some(Settle::Replace) => Existing::Replace,
+        Some(Settle::Merge) => Existing::Merge,
     }
 }
 
@@ -196,12 +196,12 @@ fn report(synced: &sync::Synced) -> ExitCode {
     }
     match synced.verdict {
         Verdict::Aligned => ExitCode::SUCCESS,
-        Verdict::Pending | Verdict::Conflicted => ExitCode::FAILURE,
+        Verdict::Pending | Verdict::Conflicted | Verdict::Marked => ExitCode::FAILURE,
     }
 }
 
 /// Syncs; with `keep`, writes the values gens did not write that `gens.ncl` can keep into it as
-/// overrides and syncs again, recording them as gens's, reporting both syncs' changes once.
+/// overrides and syncs again, recording them as gens's; the first sync, in conflict, wrote nothing.
 fn sync_keeping(
     root: &std::path::Path,
     declaration: &std::path::Path,
@@ -223,14 +223,7 @@ fn sync_keeping(
         format!("{}\n& {overrides}\n", current.trim_end()),
     )?;
     let taken = Existing::Kept(kept.iter().map(init::Kept::address).collect());
-    let mut again = sync::sync(root, registries, Action::Apply, &taken)?;
-    let mut changes: Vec<_> = synced
-        .changes
-        .into_iter()
-        .filter(|change| !change.left())
-        .collect();
-    changes.append(&mut again.changes);
-    again.changes = changes;
+    let again = sync::sync(root, registries, Action::Apply, &taken)?;
     Ok((again, kept))
 }
 
@@ -366,8 +359,8 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
                 &root,
                 &declaration,
                 &BTreeMap::new(),
-                &existing(&settle),
-                settle.keep,
+                &existing(settle),
+                settle == Some(Settle::Keep),
             )?,
         ))
     });
@@ -393,7 +386,7 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
             let [declared, pinned] = held;
             let before = (declaration.as_path(), declared);
             let lock = Some((lock.as_path(), pinned));
-            Err(undo(&*error, before, lock, settle.command())?.into())
+            Err(undo(&*error, before, lock, Settle::command(settle))?.into())
         }
     }
 }

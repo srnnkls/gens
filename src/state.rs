@@ -1,5 +1,6 @@
 //! What gens last wrote, kept between runs in `.gens/state.ncl`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -8,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::data;
+use crate::text;
 use crate::unit::{Container, Keys, Lineage, Origin, ProjectFile, Provenance, Source, UnitPath};
 
 const STATE: &str = ".gens/state.ncl";
@@ -39,18 +41,87 @@ pub(crate) struct Written {
     pub(crate) created: bool,
 }
 
-/// A file written whole: the hash of the text written, whether it was seeded or adopted as the
-/// file held it, where it is defined and who set it.
+/// A file written whole: how gens keeps it, where it is defined and who set it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "TextRecord", into = "TextRecord")]
 pub(crate) struct WrittenText {
-    pub(crate) hash: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) seeded: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) adopted: bool,
+    pub(crate) kept: Kept,
     pub(crate) origin: Origin,
-    #[serde(default)]
     pub(crate) source: Source,
+}
+
+/// How gens keeps a file written whole, with what it takes to tell the project's edits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Kept {
+    /// Gens's while its text has this hash.
+    Written(String),
+    /// Gens's while its text has this hash, which it had before gens wrote it.
+    Adopted(String),
+    /// Gens's until its text has another hash than this, then the project's.
+    Seeded(String),
+    /// Edited by the project; gens merges into it what the package changes in this text.
+    Merged(String),
+}
+
+/// A file written whole as `.gens/state.ncl` holds it.
+#[derive(Serialize, Deserialize)]
+struct TextRecord {
+    hash: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    seeded: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    adopted: bool,
+    /// The lines of the text the project's edits were last merged with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merged: Option<Vec<String>>,
+    origin: Origin,
+    #[serde(default)]
+    source: Source,
+}
+
+impl Kept {
+    /// The hash of the package's text gens last wrote, adopted or merged.
+    pub(crate) fn hash(&self) -> Cow<'_, str> {
+        match self {
+            Self::Written(hash) | Self::Adopted(hash) | Self::Seeded(hash) => hash.into(),
+            Self::Merged(base) => text::hash(base.as_bytes()).into(),
+        }
+    }
+}
+
+impl TryFrom<TextRecord> for WrittenText {
+    type Error = &'static str;
+
+    fn try_from(record: TextRecord) -> std::result::Result<Self, Self::Error> {
+        let kept = match (record.merged, record.seeded, record.adopted) {
+            (None, false, false) => Kept::Written(record.hash),
+            (None, false, true) => Kept::Adopted(record.hash),
+            (None, true, false) => Kept::Seeded(record.hash),
+            (Some(lines), false, false) => Kept::Merged(lines.join("\n")),
+            _ => return Err("a file written whole is one of seeded, adopted and merged"),
+        };
+        Ok(Self {
+            kept,
+            origin: record.origin,
+            source: record.source,
+        })
+    }
+}
+
+impl From<WrittenText> for TextRecord {
+    fn from(text: WrittenText) -> Self {
+        Self {
+            hash: text.kept.hash().into_owned(),
+            seeded: matches!(text.kept, Kept::Seeded(_)),
+            adopted: matches!(text.kept, Kept::Adopted(_)),
+            merged: match text.kept {
+                Kept::Merged(base) => Some(base.split('\n').map(str::to_owned).collect()),
+                Kept::Written(_) | Kept::Adopted(_) | Kept::Seeded(_) => None,
+            },
+            origin: text.origin,
+            source: text.source,
+        }
+    }
 }
 
 fn unrecorded(record: &Record) -> bool {
@@ -169,4 +240,40 @@ pub(crate) fn save(root: &Path, state: &State) -> Result<()> {
 /// Whether two states are stored as the same text.
 pub(crate) fn same(state: &State, other: &State) -> Result<bool> {
     Ok(data::print(state)? == data::print(other)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(fields: &str) -> std::result::Result<WrittenText, serde_json::Error> {
+        serde_json::from_str(&format!(
+            r#"{{"hash":"5f",{fields}"origin":"rust/rust.ci","source":"registry"}}"#
+        ))
+    }
+
+    #[test]
+    fn a_text_is_kept_one_way() {
+        for (fields, kept) in [
+            ("", Kept::Written("5f".to_owned())),
+            (r#""adopted":true,"#, Kept::Adopted("5f".to_owned())),
+            (r#""seeded":true,"#, Kept::Seeded("5f".to_owned())),
+            (r#""merged":["a",""],"#, Kept::Merged("a\n".to_owned())),
+        ] {
+            assert_eq!(text(fields).expect("reads").kept, kept);
+        }
+        assert!(text(r#""seeded":true,"adopted":true,"#).is_err());
+        assert!(text(r#""seeded":true,"merged":["a"],"#).is_err());
+    }
+
+    #[test]
+    fn a_merged_text_comes_back_as_it_was() {
+        for base in ["", "a", "a\n", "a\r\n\n\nb"] {
+            let mut written = text("").expect("reads");
+            written.kept = Kept::Merged(base.to_owned());
+            let json = serde_json::to_string(&written).expect("writes");
+            let read: WrittenText = serde_json::from_str(&json).expect("reads");
+            assert_eq!(read, written);
+        }
+    }
 }

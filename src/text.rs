@@ -15,8 +15,9 @@ use sha2::{Digest, Sha256};
 
 use crate::Result;
 use crate::declaration::{Declaration, Text};
-use crate::state::{State, WrittenText};
-use crate::sync::{Changed, Existing, Stop};
+use crate::merge::{self, Merged};
+use crate::state::{Kept, State, WrittenText};
+use crate::sync::{self, Changed, Existing, Stop};
 use crate::unit::ProjectFile;
 
 /// What a sync does to one file written whole, and the record it leaves.
@@ -58,11 +59,8 @@ pub(crate) fn plan(
         .into_iter()
         .map(|file| {
             let path = file.under(root);
-            let read = match fs::read(&path) {
-                Ok(bytes) => Some(hash(&bytes)),
-                Err(error) if error.kind() == ErrorKind::NotFound => None,
-                Err(error) => return Err(format!("{file}: {error}").into()),
-            };
+            let bytes = sync::held(root, file)?;
+            let read = bytes.as_deref().map(hash);
             let recorded = recorded.get(file).copied();
             let executable = declared.get(file).is_some_and(|text| text.executable);
             let bare = executable && read.is_some() && !executes(&path)?;
@@ -71,28 +69,25 @@ pub(crate) fn plan(
                     .text_lineage(file)
                     .map(|lineage| lineage.origin)
                     .ok_or("a declared text has an origin")?;
-                let (changed, write, record) = declared_text(
-                    text,
-                    read.as_deref(),
-                    bare,
-                    recorded,
-                    existing.takes(
-                        file,
-                        None,
-                        read.as_deref() == Some(hash(text.body.as_bytes()).as_str()),
-                    ),
-                );
-                let written = record.map(|record| WrittenText {
-                    hash: record.hash,
-                    seeded: record.seeded,
-                    adopted: record.adopted,
+                let agrees = read.as_deref() == Some(hash(text.body.as_bytes()).as_str());
+                let takes = existing.takes(file, None, agrees);
+                let kept = recorded.map(|recorded| &recorded.kept);
+                let edits = bytes
+                    .filter(|_| text.policy != Policy::CreateOnly && !agrees && !takes)
+                    .and_then(|held| edits(root, file, text, held, kept, existing));
+                let (changed, write, kept) = match edits {
+                    Some(edits) => edits.merged(text, bare),
+                    None => declared_text(text, read.as_deref(), bare, kept, takes),
+                };
+                let written = kept.map(|kept| WrittenText {
+                    kept,
                     origin,
                     source: text.source,
                 });
                 (changed, write, written)
             } else {
                 let recorded = recorded.ok_or("an undeclared text was recorded")?;
-                let mine = read.as_deref() == Some(recorded.hash.as_str());
+                let mine = read.as_deref() == Some(&*recorded.kept.hash());
                 let takes_values = declaration.file(file).is_some();
                 if mine && !takes_values {
                     (Some(Changed::Removed), Write::Delete, None)
@@ -113,12 +108,74 @@ pub(crate) fn plan(
         .collect()
 }
 
-/// The record a text leaves: the hash, and whether gens seeded it or adopted it as the file held
-/// it without writing it.
-struct Record {
-    hash: String,
-    seeded: bool,
-    adopted: bool,
+/// A file holding the project's edits of a text gens wrote, which gens merges or is asked to.
+enum Edits {
+    /// Edited since `base`; an overlap is written into the file where `marks`.
+    Since {
+        base: String,
+        held: String,
+        marks: bool,
+    },
+    /// Edited in a way gens cannot merge, and why.
+    Unmergeable(&'static str),
+}
+
+/// The edits a file holds, where gens merges them already or `--merge` has it start to.
+fn edits(
+    root: &Path,
+    file: &ProjectFile,
+    text: &Text,
+    held: Vec<u8>,
+    kept: Option<&Kept>,
+    existing: &Existing,
+) -> Option<Edits> {
+    let marks = *existing == Existing::Merge;
+    let kept = kept.filter(|kept| kept.hash() != hash(&held))?;
+    let base = match kept {
+        Kept::Merged(base) => Some(base.clone()),
+        _ if !marks => return None,
+        kept if kept.hash() == hash(text.body.as_bytes()) => Some(text.body.clone()),
+        kept => merge::committed(root, file, &kept.hash()),
+    };
+    Some(match (base, String::from_utf8(held)) {
+        (Some(base), Ok(held)) => Edits::Since { base, held, marks },
+        (_, Err(_)) => Edits::Unmergeable(
+            "gens cannot merge it, since it is not UTF-8 text; --replace replaces it",
+        ),
+        (None, _) => Edits::Unmergeable(
+            "gens cannot merge it, since git's history lacks the text gens last wrote; \
+             gens sync names the other ways to settle it",
+        ),
+    })
+}
+
+impl Edits {
+    /// What the package's text does to the file: the change, the write, and the record after.
+    fn merged(self, text: &Text, bare: bool) -> (Option<Changed>, Write, Option<Kept>) {
+        let refused = |reason: &str| {
+            let refused = Changed::Refused(reason.to_owned());
+            (Some(refused), Write::Keep, None)
+        };
+        let (since, held, marks) = match self {
+            Self::Since { base, held, marks } => (base, held, marks),
+            Self::Unmergeable(reason) => return refused(reason),
+        };
+        if merge::marked(&held) {
+            return refused("it holds overlapping changes between markers; resolve them there");
+        }
+        let kept = Some(Kept::Merged(text.body.clone()));
+        match merge::merge(&since, &held, &text.body) {
+            Merged::Clean(merged) if merged == held && bare => {
+                (Some(Changed::Executable), Write::Execute, kept)
+            }
+            Merged::Clean(merged) if merged == held => (None, Write::Keep, kept),
+            Merged::Clean(merged) => (Some(Changed::Merged), Write::Put(merged), kept),
+            Merged::Overlapping(merged) if marks => {
+                (Some(Changed::Marked), Write::Put(merged), kept)
+            }
+            Merged::Overlapping(_) => (Some(Changed::Overlaps), Write::Keep, None),
+        }
+    }
 }
 
 /// What a declared text does to its file: the change, the write, and the record after. A seeded
@@ -130,46 +187,36 @@ fn declared_text(
     text: &Text,
     read: Option<&str>,
     bare: bool,
-    recorded: Option<&WrittenText>,
+    recorded: Option<&Kept>,
     takes: bool,
-) -> (Option<Changed>, Write, Option<Record>) {
+) -> (Option<Changed>, Write, Option<Kept>) {
     let desired = hash(text.body.as_bytes());
     let put = || Write::Put(text.body.clone());
-    let record = |hash: String, seeded, adopted| Record {
-        hash,
-        seeded,
-        adopted,
-    };
-    let mine = recorded.is_some_and(|recorded| read == Some(recorded.hash.as_str()));
+    let mine = recorded.is_some_and(|recorded| read == Some(&*recorded.hash()));
     if text.policy == Policy::CreateOnly {
         return match (read, recorded) {
-            (None, None) => (
-                Some(Changed::Created),
-                put(),
-                Some(record(desired, true, false)),
-            ),
+            (None, None) => (Some(Changed::Created), put(), Some(Kept::Seeded(desired))),
             (Some(read), Some(_)) if read == desired => {
-                (None, Write::Keep, Some(record(desired, true, false)))
+                (None, Write::Keep, Some(Kept::Seeded(desired)))
             }
-            _ if mine => (
-                Some(Changed::Replaced),
-                put(),
-                Some(record(desired, true, false)),
-            ),
+            _ if mine => (Some(Changed::Replaced), put(), Some(Kept::Seeded(desired))),
             (_, recorded) => (
                 None,
                 Write::Keep,
-                recorded.map(|recorded| record(recorded.hash.clone(), true, false)),
+                recorded.map(|recorded| Kept::Seeded(recorded.hash().into_owned())),
             ),
         };
     }
     let claimed = takes && read.is_some();
-    let owned = Some(record(desired.clone(), false, false));
+    let owned = Some(Kept::Written(desired.clone()));
     match (read, recorded) {
         (Some(read), _) if read == desired => {
-            let adopted = !mine || recorded.is_some_and(|recorded| recorded.adopted);
-            let kept = mine || claimed;
-            let kept = kept.then(|| record(desired.clone(), false, adopted));
+            let kept = match recorded {
+                Some(Kept::Merged(_)) => owned,
+                Some(Kept::Adopted(_)) if mine => Some(Kept::Adopted(desired)),
+                _ if mine => owned,
+                _ => claimed.then_some(Kept::Adopted(desired)),
+            };
             if bare && kept.is_some() {
                 (Some(Changed::Executable), Write::Execute, kept)
             } else {

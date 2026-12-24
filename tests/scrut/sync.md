@@ -1104,7 +1104,7 @@ $ perl -pi -e 's/this repository/this checkout/' common/common.ncl
 
 ```scrut
 $ gens -C whole sync
-.loqui/hk/common.pkl: conflict, edited since gens wrote it; gens would write the package's version, common default; --keep keeps it, --replace replaces it
+.loqui/hk/common.pkl: conflict, edited since gens wrote it; gens would write the package's version, common default; --merge merges it, --keep keeps it, --replace replaces it
 [1]
 ```
 
@@ -1189,6 +1189,295 @@ $ ls terms
 LICENSE
 LICENSE-APACHE
 gens.ncl
+```
+
+An edited file keeps its edits under `--merge`, and takes what the package changes later.
+
+```scrut
+$ mkdir flows flowing && git -C flowing init -q && echo '{ ci = import "ci.ncl" }' > flows/main.ncl
+```
+
+```scrut
+$ echo "{ ci.flow | default = import \"ci.yml\" as 'Text, ci.outputs.\"ci.yml\" = ci.flow }" > flows/ci.ncl
+```
+
+```scrut
+$ printf 'name: ci\non: push\njobs:\n  test:\n    runs-on: linux\n' > flows/ci.yml
+```
+
+```scrut
+$ cat > flowing/gens.ncl <<'NCL'
+> let flows = import flows in
+> { registries.flows.path = "../flows" } & flows.ci
+> NCL
+```
+
+```scrut
+$ gens -C flowing sync
+ci.yml: created, flows default
+```
+
+```scrut
+$ echo '    timeout-minutes: 5' >> flowing/ci.yml
+```
+
+```scrut
+$ gens -C flowing sync
+ci.yml: conflict, edited since gens wrote it; gens would write the package's version, flows default; --merge merges it, --keep keeps it, --replace replaces it
+[1]
+```
+
+```scrut
+$ gens -C flowing sync --merge
+```
+
+```scrut
+$ gens -C flowing trace ci.yml
+ci.yml, written whole
+  the project's edits, merged with what gens writes
+  default  flows ci.yml:1
+  path     ci.flow, merged with the project's edits
+```
+
+```scrut
+$ perl -pi -e 's/on: push/on: [push, pull_request]/' flows/ci.yml
+```
+
+```scrut
+$ gens -C flowing sync --check
+ci.yml: merged with the project's edits, flows default
+[1]
+```
+
+```scrut
+$ gens -C flowing trace ci.yml | sed -n 2p
+  edited by the project; gens merges what the package changes into it
+```
+
+```scrut
+$ gens -C flowing sync
+ci.yml: merged with the project's edits, flows default
+```
+
+```scrut
+$ cat flowing/ci.yml
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: linux
+    timeout-minutes: 5
+```
+
+```scrut
+$ gens -C flowing sync --check
+```
+
+The state holds the text of the last merge, line by line.
+
+```scrut
+$ sed -n '/merged = /,/^ *],$/p' flowing/.gens/state.ncl
+      merged = [
+        "name: ci",
+        "on: [push, pull_request]",
+        "jobs:",
+        "  test:",
+        "    runs-on: linux",
+        "",
+      ],
+```
+
+A change to a line the project edited conflicts, and leaves the file alone.
+
+```scrut
+$ perl -pi -e 's/runs-on: linux/runs-on: macos/' flowing/ci.yml && perl -pi -e 's/runs-on: linux/runs-on: windows/' flows/ci.yml
+```
+
+```scrut
+$ gens -C flowing sync
+ci.yml: conflict, the package changes lines the project edited, flows default; --merge marks both versions in it, --replace replaces it
+[1]
+```
+
+```scrut
+$ gens -C flowing trace ci.yml | tail -1
+  to mark both versions in the file, run gens sync --merge; to write the package's version, run gens sync --replace
+```
+
+`--merge` marks both versions in the file, which conflicts until the markers are gone.
+
+```scrut
+$ gens -C flowing sync --merge
+ci.yml: merged with the project's edits, which overlap; resolve the marked lines, flows default
+[1]
+```
+
+```scrut
+$ cat flowing/ci.yml
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+<<<<<<< ours
+    runs-on: macos
+    timeout-minutes: 5
+||||||| original
+    runs-on: linux
+=======
+    runs-on: windows
+>>>>>>> theirs
+```
+
+```scrut
+$ gens -C flowing sync --merge
+ci.yml: conflict, it holds overlapping changes between markers; resolve them there
+[1]
+```
+
+```scrut
+$ perl -0pi -e 's/<<<<<<< ours\n(.*?)\|{7}.*>>>>>>> theirs\n/$1/s' flowing/ci.yml
+```
+
+```scrut
+$ gens -C flowing sync
+```
+
+```scrut
+$ tail -2 flowing/ci.yml
+    runs-on: macos
+    timeout-minutes: 5
+```
+
+`--replace` makes the file gens's again.
+
+```scrut
+$ gens -C flowing sync --replace
+ci.yml: replaced, flows default
+```
+
+```scrut
+$ gens -C flowing trace ci.yml | sed -n '2p;4p'
+  as gens wrote it
+  path     ci.flow, kept in sync
+```
+
+A file edited before the package changed merges from the version git's history holds.
+
+```scrut
+$ git -C flowing add ci.yml && git -C flowing commit -qm "Add the workflow"
+```
+
+```scrut
+$ echo '    timeout-minutes: 5' >> flowing/ci.yml && git -C flowing commit -qam "Time out"
+```
+
+```scrut
+$ perl -pi -e 's/name: ci/name: tests/' flows/ci.yml
+```
+
+```scrut
+$ gens -C flowing sync --merge
+ci.yml: merged with the project's edits, flows default
+```
+
+```scrut
+$ cat flowing/ci.yml
+name: tests
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: windows
+    timeout-minutes: 5
+```
+
+A conflict over a value beside it stays under `--merge`; `--keep` settles that one, and the sync
+merges the file.
+
+```scrut
+$ cat > flows/ci.ncl <<'NCL'
+> {
+>   ci.width | default = 100,
+>   ci.flow | default = import "ci.yml" as 'Text,
+>   ci.outputs = { "ci.yml" = ci.flow, "rustfmt.toml" = { max_width = ci.width } },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C flowing sync
+rustfmt.toml#max_width: created 100, flows default
+```
+
+```scrut
+$ perl -pi -e 's/100/90/' flowing/rustfmt.toml && perl -pi -e 's/name: tests/name: checks/' flows/ci.yml
+```
+
+```scrut
+$ gens -C flowing sync --merge
+ci.yml: merged with the project's edits, flows default
+rustfmt.toml#max_width: conflict, edited to 90 since gens wrote it; gens would write 100, flows default; --keep keeps it, --replace replaces it
+[1]
+```
+
+```scrut
+$ head -1 flowing/ci.yml
+name: tests
+```
+
+```scrut
+$ gens -C flowing sync --keep
+rustfmt.toml#max_width: kept in gens.ncl as ci.width
+ci.yml: merged with the project's edits, flows default
+```
+
+```scrut
+$ head -1 flowing/ci.yml
+name: checks
+```
+
+A file that is no text does not merge.
+
+```scrut
+$ printf '\377' > flowing/ci.yml
+```
+
+```scrut
+$ gens -C flowing sync
+ci.yml: conflict, gens cannot merge it, since it is not UTF-8 text; --replace replaces it
+[1]
+```
+
+A text git never held leaves nothing to merge from.
+
+```scrut
+$ gens -C flowing sync --replace
+ci.yml: replaced, flows default
+```
+
+```scrut
+$ echo '    timeout-minutes: 5' >> flowing/ci.yml && perl -pi -e 's/name: checks/name: verify/' flows/ci.yml
+```
+
+```scrut
+$ gens -C flowing sync --merge
+ci.yml: conflict, gens cannot merge it, since git's history lacks the text gens last wrote; gens sync names the other ways to settle it
+[1]
+```
+
+A merged file no package writes any more is the project's.
+
+```scrut
+$ perl -pi -e 's/name: verify/name: checks/' flows/ci.yml && gens -C flowing sync --merge
+```
+
+```scrut
+$ echo '{}' > flowing/gens.ncl
+```
+
+```scrut
+$ gens -C flowing sync
+ci.yml: released to the project, flows default
+rustfmt.toml#max_width: removed 90, set in gens.ncl
 ```
 
 A file gens did not write conflicts until `--replace` writes the package's text over it.
