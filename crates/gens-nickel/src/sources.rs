@@ -14,6 +14,7 @@ use nickel_lang_core::ast::{Ast, Node, StringChunk};
 
 use crate::error::Result;
 use crate::nickel::Nickel;
+use crate::units::from_number;
 
 /// The field that declares registries.
 pub(crate) const FIELD: &str = "registries";
@@ -43,6 +44,9 @@ pub enum BadManifest {
     /// An entry leads outside the registry.
     #[error("`{PACKAGES}.{0}` is a directory inside the registry")]
     Entry(String),
+    /// Its registries are no record.
+    #[error("`{FIELD}` maps names to registries")]
+    Registries,
     /// It declares a registry in no form gens reads.
     #[error("registry {name}: {why}")]
     Registry {
@@ -170,8 +174,10 @@ fn registries(
     found: Option<Value>,
     forges: &Forges,
 ) -> Result<BTreeMap<RegistryName, Registry>, BadManifest> {
-    let Some(Value::Map(registries)) = found else {
-        return Ok(BTreeMap::new());
+    let registries = match found {
+        None => return Ok(BTreeMap::new()),
+        Some(Value::Map(registries)) => registries,
+        Some(_) => return Err(BadManifest::Registries),
     };
     registries
         .into_iter()
@@ -241,6 +247,7 @@ fn literal(path: &str, ast: &Ast<'_>) -> Result<Value, BadManifest> {
     let refused = || BadManifest::Computed(path.to_owned());
     match &ast.node {
         Node::Bool(boolean) => Ok(Value::Boolean(*boolean)),
+        Node::Number(number) => Ok(from_number(number)),
         Node::String(text) => Ok(Value::String((*text).to_owned())),
         Node::StringChunks(chunks) => chunks
             .iter()
@@ -371,7 +378,9 @@ mod tests {
         let forges = std::iter::empty().collect();
         for (source, said) in [
             ("{ gens = true }", r#"`gens` is a version, as in "0.1""#),
+            ("{ gens = 0.4 }", r#"`gens` is a version, as in "0.1""#),
             ("{ name = [] }", r#"`name` is a string, as in "loqui""#),
+            ("{ name = 1 }", r#"`name` is a string, as in "loqui""#),
             (
                 r#"{ packages = "rust" }"#,
                 "`packages` maps entries to directories",
@@ -384,8 +393,17 @@ mod tests {
                 "{ packages = { rust = true } }",
                 "`packages.rust` is a directory inside the registry",
             ),
+            (
+                "{ registries = 1 }",
+                "`registries` maps names to registries",
+            ),
+            (
+                "{ registries = true }",
+                "`registries` maps names to registries",
+            ),
             ("{ registries.r = true }", "registry r: expected a record"),
             ("{ registries.r.git = [] }", "registry r: `git` is a string"),
+            ("{ registries.r.tag = 2 }", "registry r: `tag` is a string"),
             (
                 r#"{ registries.r = { path = "r", url = "u" } }"#,
                 "registry r: unknown field `url`",

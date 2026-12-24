@@ -10,6 +10,7 @@ use meros::{Comment, Declared, Policy, Slot, Value, Within};
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::position::TermPos;
 use nickel_lang_core::pretty::enum_tag_quoted;
+use nickel_lang_core::term::Number;
 use nickel_lang_core::term::record::Field;
 
 use crate::nickel::{self, Line, Sources};
@@ -360,6 +361,11 @@ impl Comments<'_> {
     }
 }
 
+/// A Nickel number as a meros value: an integer where it is one that fits.
+pub(crate) fn from_number(number: &Number) -> Value {
+    i64::try_from(number).map_or_else(|_| Value::Float(number.to_f64()), Value::Integer)
+}
+
 /// Reads an evaluated Nickel value, declared at `path`, as a meros value.
 fn value(path: &Keys, expr: &NickelValue) -> Result<Value, BadUnit> {
     if expr.as_record().is_some() {
@@ -381,7 +387,7 @@ fn value(path: &Keys, expr: &NickelValue) -> Result<Value, BadUnit> {
     } else if let Some(boolean) = expr.as_bool() {
         Ok(Value::Boolean(boolean))
     } else if let Some(number) = expr.as_number() {
-        Ok(i64::try_from(number).map_or_else(|_| Value::Float(number.to_f64()), Value::Integer))
+        Ok(from_number(number))
     } else if expr.is_null() {
         Ok(Value::Null)
     } else if nickel::keyed(expr).is_some() {
