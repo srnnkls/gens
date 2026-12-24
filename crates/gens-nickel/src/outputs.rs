@@ -555,3 +555,97 @@ pub(crate) fn package_fields(record: &NickelValue) -> Result<Vec<(String, Nickel
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use gens_outputs::OutputUnit;
+
+    use super::*;
+
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    /// What the package `p` of a `gens.ncl` writes, with the files left where they are.
+    fn written(declaration: &str) -> TestResult<Vec<Output>> {
+        let mut nickel = Nickel::default();
+        let declaration = nickel.load_text(Path::new("/p/gens.ncl"), declaration.to_owned())?;
+        let place = Placement {
+            place: nickel.load_text(Path::new("/core/place.ncl"), "fun files => files".into())?,
+            owned: BTreeSet::new(),
+        };
+        let mut packages = packages(&mut nickel, declaration, &place, Evaluation::Whole)?;
+        Ok(packages.remove("p").ok_or("no package p")?.outputs)
+    }
+
+    fn units(output: &Output) -> impl Iterator<Item = (String, &OutputUnit)> {
+        let units = output.files.values().flat_map(|file| match file {
+            OutputFile::Values(values) => values.units.iter().collect(),
+            OutputFile::Whole(_) => Vec::new(),
+        });
+        units.map(|(site, unit)| (site.to_string(), unit))
+    }
+
+    #[test]
+    fn a_value_computed_from_one_package_path_alone_comes_from_there() -> TestResult {
+        let outputs = written(
+            r#"{ p = {
+                a | default = 1,
+                b | default = 2,
+                outputs."x.toml" = { same = p.a, one = p.a + 1, both = p.a + p.b, own = 3 },
+            } }"#,
+        )?;
+        let mut origins: Vec<(String, String, Reach)> = outputs
+            .iter()
+            .flat_map(|output| units(output).map(move |(unit, _)| (unit, output)))
+            .map(|(unit, output)| (unit, output.origin.to_string(), output.reach))
+            .collect();
+        origins.sort_by(|(one, ..), (other, ..)| one.cmp(other));
+        let from = |unit: &str, origin: &str, reach| (unit.to_owned(), origin.to_owned(), reach);
+        assert_eq!(
+            origins,
+            [
+                from("both", r#"p.outputs."x.toml".both"#, Reach::Direct),
+                from("one", "p.a", Reach::Computed),
+                from("own", r#"p.outputs."x.toml".own"#, Reach::Direct),
+                from("same", "p.a", Reach::Direct),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_values_of_one_table_in_a_keyed_list_are_one_output() -> TestResult {
+        let outputs = written(
+            r#"let Keyed = std.contract.custom (fun _ value => 'Ok ('Keyed { by = "id", tables = value })) in
+            { p = {
+                v | default = 1,
+                outputs."x.toml" = { t | Keyed = { one = { v = p.v, w = p.v }, two = { v = p.v } } },
+            } }"#,
+        )?;
+        let origins: Vec<String> = outputs
+            .iter()
+            .map(|output| output.origin.to_string())
+            .collect();
+        assert_eq!(
+            origins,
+            [r#"p.outputs."x.toml".t.one"#, r#"p.outputs."x.toml".t.two"#]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_lies_at_the_longest_path_inside_the_value_that_leads_to_it() -> TestResult {
+        let outputs = written(
+            r#"{ p = {
+                t | default = { a = { a = 1 } },
+                outputs."x.toml".x = p.t,
+            } }"#,
+        )?;
+        let inner: Vec<(String, Option<String>)> = outputs
+            .iter()
+            .flat_map(units)
+            .map(|(unit, declared)| (unit, declared.inner.as_ref().map(Keys::to_string)))
+            .collect();
+        assert_eq!(inner, [("x.a.a".to_owned(), Some("a.a".to_owned()))]);
+        Ok(())
+    }
+}

@@ -400,6 +400,10 @@ mod tests {
                 "`registries.r.path` holds literal data only",
             ),
             (
+                r#"{ registries.r = { path = "r", .. } }"#,
+                "`registries.r` holds literal data only",
+            ),
+            (
                 r#"{ registries.r.path = "%{here}/r" }"#,
                 "`registries.r.path` holds literal data only",
             ),

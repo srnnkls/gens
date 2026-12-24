@@ -401,9 +401,20 @@ mod tests {
     use super::*;
     use crate::nickel::Nickel;
 
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn declared(
+        output: &str,
+        policy: &Policy,
+    ) -> crate::error::Result<Result<BTreeMap<ProjectFile, OutputValues>, BadOutput>> {
+        let mut nickel = Nickel::default();
+        let files = nickel.load_text(Path::new("/p/output.ncl"), output.to_owned())?;
+        let files = nickel.deep(files)?;
+        Ok(files_declared(&files, policy, nickel.sources()))
+    }
+
     #[test]
-    fn an_output_no_file_can_hold_is_refused_by_the_value_at_fault()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn an_output_no_file_can_hold_is_refused_by_the_value_at_fault() -> TestResult {
         let keyed = r#"'Keyed { by = "id", tables = {} }"#;
         for (output, said) in [
             ("1", "an output is a record of files"),
@@ -428,12 +439,34 @@ mod tests {
                 "a.toml#x: holds a value no data file can, such as a function",
             ),
         ] {
-            let mut nickel = Nickel::default();
-            let files = nickel.load_text(Path::new("output"), output.to_owned())?;
-            let files = nickel.deep(files)?;
-            let declared = files_declared(&files, &Policy::Enforce, nickel.sources());
-            assert_eq!(declared.unwrap_err().to_string(), said);
+            let refused = declared(output, &Policy::Enforce)?.unwrap_err();
+            assert_eq!(refused.to_string(), said);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_output_written_once_holds_no_table_of_a_keyed_list() -> TestResult {
+        let output = r#"{ "a.toml".t = 'Keyed { by = "id", tables.one.v = 1 } }"#;
+        let refused = declared(output, &Policy::CreateOnly)?.unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .starts_with("a.toml#t.one: gens.Seed marks no table")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_table_without_values_is_written_where_it_is_named() -> TestResult {
+        let output = r#"{ "a.toml".t = 'Keyed { by = "id", tables = { one = {} } } }"#;
+        let files = declared(output, &Policy::Enforce)??;
+        let units = files.values().flat_map(|file| file.units.values());
+        let own: Vec<&str> = units
+            .flat_map(|unit| &unit.own)
+            .map(|defined| &output[defined.span.clone()])
+            .collect();
+        assert_eq!(own, ["one"]);
         Ok(())
     }
 }

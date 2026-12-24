@@ -112,7 +112,7 @@ fn named_by_another(root: &Path) -> bool {
     gens_files::nickel_names(root, DECLARATION).unwrap_or(true)
 }
 
-/// The unsaved text of files an editor holds, by path.
+/// The unsaved text of the Nickel files an editor holds, by path.
 pub(crate) type Drafts = BTreeMap<PathBuf, String>;
 
 /// A Nickel context resolving the project's imports as gens does, with what it was given: the
@@ -151,9 +151,7 @@ pub(crate) fn imports(
     let graph = graph::resolve(root, declared, overrides.clone(), pins)?;
     let mut nickel = Nickel::default();
     for (path, text) in drafts {
-        if path.extension().is_some_and(|extension| extension == "ncl") {
-            nickel.source(path, text.clone());
-        }
+        nickel.source(path, text.clone());
     }
     for (dir, entries) in graph::indexed(&graph) {
         nickel.source(&dir.join(INDEX), generated::index(entries)?);
@@ -271,4 +269,44 @@ fn declared(
         oldest.admit(&graph::running()?)?;
     }
     Ok((registries, oldest))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn a_registry_naming_its_entries_has_no_other_sources() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let below = |names: &[&str]| -> Vec<PathBuf> {
+            names.iter().map(|name| dir.path().join(name)).collect()
+        };
+        for name in ["go/main.ncl", "go/lib/a.ncl", "docs/example.ncl"] {
+            gens_files::replace(&dir.path().join(name), "{}")?;
+        }
+        let every = below(&["docs/example.ncl", "go/lib/a.ncl", "go/main.ncl"]);
+        assert_eq!(sources(dir.path())?, every);
+        fs::write(dir.path().join(MANIFEST), r#"{ packages.go = "go" }"#)?;
+        let named = below(&[MANIFEST, "go/lib/a.ncl", "go/main.ncl"]);
+        assert_eq!(sources(dir.path())?, named);
+        Ok(())
+    }
+
+    #[test]
+    fn a_draft_stands_in_for_gens_ncl() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join(DECLARATION);
+        fs::write(&file, r#"{ registries.saved.path = "." }"#)?;
+        let draft = r#"{ registries.unsaved.path = "." }"#.to_owned();
+        let (registries, _) = declared(dir.path(), &Drafts::from([(file, draft)]))?;
+        assert_eq!(
+            registries.into_keys().collect::<Vec<_>>(),
+            ["unsaved".into()]
+        );
+        Ok(())
+    }
 }

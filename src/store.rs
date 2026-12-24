@@ -24,3 +24,27 @@ pub(crate) fn change_lock(root: &Path, change: &LockChange) -> Result<()> {
 pub(crate) fn save(root: &Path, state: &State) -> Result<()> {
     change::replace(root, STATE, &state::text(state)?)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn the_lock_file_goes_with_the_last_pin() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
+        let written = r#"{
+  registries.loqui = { git = "https://example.com/loqui", commit = "0123456789012345678901234567890123456789" },
+}"#;
+        fs::write(dir.path().join(LOCK), written)?;
+        let pins = lock::read(dir.path())?.ok_or("no pins")?;
+        change_lock(dir.path(), &LockChange::Replace(pins.clone()))?;
+        change_lock(dir.path(), &LockChange::Keep)?;
+        assert_eq!(lock::read(dir.path())?, Some(pins));
+        change_lock(dir.path(), &LockChange::Remove)?;
+        assert_eq!(lock::read(dir.path())?, None);
+        Ok(())
+    }
+}

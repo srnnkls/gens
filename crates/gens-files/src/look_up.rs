@@ -263,13 +263,13 @@ mod tests {
             root,
             &[
                 ("a.txt", "\"gens.ncl\""),
-                ("a.ncl", "gens.ncl \"gens.ncl.\""),
+                ("z.ncl", "gens.ncl \"gens.ncl.\""),
             ],
         );
         assert!(!nickel_names(root, "gens.ncl").unwrap());
         write(root, &[("in/b.ncl", "import \"../gens.ncl\"")]);
         assert!(nickel_names(root, "gens.ncl").unwrap());
-        let ncl = ["a.ncl", "in/b.ncl"].map(|name| root.join(name));
+        let ncl = ["in/b.ncl", "z.ncl"].map(|name| root.join(name));
         assert_eq!(nickel_files(root).unwrap(), ncl);
     }
 }

@@ -140,3 +140,28 @@ impl Evaluated {
         Ok((outputs, providers))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::report::Raised;
+
+    #[test]
+    fn an_error_loading_gens_ncl_itself_is_told_from_one_evaluating_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        for (text, raised) in [
+            ("{ p = ", Raised::LoadingDeclaration),
+            ("{ p = 1 + \"x\" }", Raised::Evaluating),
+        ] {
+            std::fs::write(dir.path().join(DECLARATION), text)?;
+            let packages = Loaded::new(Nickel::default(), dir.path())
+                .and_then(|mut loaded| loaded.nickel.deep(loaded.declaration));
+            let Err(Error::Reported(report)) = packages else {
+                return Err(format!("{text} evaluates").into());
+            };
+            assert_eq!(report.raised, raised, "{text}");
+        }
+        Ok(())
+    }
+}

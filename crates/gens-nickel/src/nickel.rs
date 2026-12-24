@@ -722,6 +722,8 @@ pub(crate) fn accessed(ast: &Ast<'_>) -> Option<FieldPath> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
@@ -754,6 +756,17 @@ mod tests {
             .map(|label| (&*label.file.path, &label.file.text[label.span.clone()]))
             .collect();
         assert_eq!(at, [(&*dir.path().join("other.ncl"), "\"x\"")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_report_points_into_files_and_not_into_nickels_own_library() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let files = [("main.ncl", "std.string.length 1")];
+        let report = evaluating(dir.path(), &files, "main.ncl").ok_or("evaluates")?;
+        let labels = report.findings.iter().flat_map(|finding| &finding.labels);
+        let files: BTreeSet<&Path> = labels.map(|label| &*label.file.path).collect();
+        assert_eq!(files, BTreeSet::from([&*dir.path().join("main.ncl")]));
         Ok(())
     }
 
