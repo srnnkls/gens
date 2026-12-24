@@ -1,0 +1,188 @@
+---
+shell: tests/scrut/fixture
+---
+
+# Values a package cannot declare
+
+A data file holds more than a package can declare: a date, an infinity, a whole number beyond
+2^53, which a float does not hold exactly. gens shows such a value and leaves it alone.
+
+```scrut
+$ mkdir -p kit project && cat > kit/main.ncl <<'NCL'
+> {
+>   kit = {
+>     format = {
+>       width | default = 100,
+>       days | default = ["monday"],
+>       outputs = { "a.toml".width = format.width, "b.toml".days = format.days },
+>     },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ cat > project/gens.ncl <<'NCL'
+> let kit = import kit in
+> { registries.kit.path = "../kit" }
+> & kit.kit
+> NCL
+```
+
+```scrut
+$ cp -r project dates && cp -r project beside
+```
+
+## A number too large
+
+No flag settles it.
+
+```scrut
+$ echo 'width = 9007199254740993' > project/a.toml && gens -C project trace 'a.toml#width'
+a.toml#width = 9007199254740993
+  the current value has no canonical form
+  default  100, kit main.ncl:4
+  path     format.width, kept in sync
+```
+
+```scrut
+$ gens -C project sync --keep
+a.toml#width: conflict, the current value has no canonical form
+b.toml#days[="monday"]: created "monday", kit default
+[1]
+```
+
+```scrut
+$ gens -C project sync --replace 2>&1 | sed 's|/.*/||'
+error: a.toml: width holds NaN, an infinity or an integer beyond 2^53
+```
+
+```scrut
+$ echo 'width = inf' > project/a.toml && gens -C project sync
+a.toml#width: conflict, the current value has no canonical form
+b.toml#days[="monday"]: created "monday", kit default
+[1]
+```
+
+A package that declares one is refused by a sync, and by a trace of the file it goes to.
+Another file is traced as ever.
+
+```scrut
+$ rm project/a.toml && perl -pi -e 's/default = 100/default = 9007199254740993/' kit/main.ncl && gens -C project sync 2>&1 | sed 's|/.*/||'
+error: invalid declaration for a.toml
+```
+
+```scrut
+$ gens -C project trace a.toml 2>&1 | sed 's|/.*/||'
+error: invalid declaration for a.toml
+```
+
+```scrut
+$ gens -C project trace b.toml
+b.toml: 1 value
+  days  "monday", absent  default, kit main.ncl:5; not in the file; gens writes "monday"
+```
+
+A file before it that cannot be read is told first.
+
+```scrut
+$ perl -pi -e 's/"b.toml"/"0.toml"/' kit/main.ncl && echo '= =' > project/0.toml && gens -C project sync 2>&1 | sed 's|/.*/||'
+error: cannot parse 0.toml
+```
+
+A project that sets another value has no use for the package's.
+
+```scrut
+$ rm project/0.toml && echo '& { format.width = 80 }' >> project/gens.ncl && gens -C project sync
+0.toml#days[="monday"]: created "monday", kit default
+a.toml#width: created 80, set in gens.ncl:4
+```
+
+```scrut
+$ gens -C project trace 'a.toml#width'
+a.toml#width = 80
+  as gens wrote it
+  set in   gens.ncl:4
+  default  9007199254740993, kit main.ncl:4
+  path     format.width, kept in sync
+```
+
+```scrut
+$ perl -pi -e 's/"0.toml"/"b.toml"/; s/default = 9007199254740993/default = 100/' kit/main.ncl
+```
+
+## A date
+
+TOML has dates, Nickel has none.
+
+```scrut
+$ echo 'width = 1979-05-27 07:32:00' > dates/a.toml && gens -C dates trace 'a.toml#width'
+a.toml#width = 1979-05-27T07:32:00
+  1979-05-27T07:32:00 set outside gens; gens would write 100
+  default  100, kit main.ncl:4
+  path     format.width, kept in sync
+  to keep 1979-05-27T07:32:00, run gens sync --keep; to write 100, run gens sync --replace
+```
+
+`gens sync --keep` sets it as a string, which the file then holds in its place.
+
+```scrut
+$ gens -C dates sync --keep
+a.toml#width: kept in gens.ncl as format.width
+a.toml#width: 1979-05-27T07:32:00 → "1979-05-27T07:32:00", set in gens.ncl:6
+b.toml#days[="monday"]: created "monday", kit default
+```
+
+```scrut
+$ cat dates/a.toml && tail -n 5 dates/gens.ncl
+width = "1979-05-27T07:32:00"
+& {
+  format = {
+    width = "1979-05-27T07:32:00",
+  },
+}
+```
+
+A date in a list then stands there twice, once as a string.
+
+```scrut
+$ cp -r beside listed && echo 'width = [1979-05-27]' > listed/a.toml && gens -C listed sync --keep
+a.toml#width: kept in gens.ncl as format.width
+a.toml#width[="1979-05-27"]: created "1979-05-27", set in gens.ncl:6
+b.toml#days[="monday"]: created "monday", kit default
+```
+
+```scrut
+$ cat listed/a.toml
+width = [1979-05-27, "1979-05-27"]
+```
+
+## What stands beside a value
+
+A sync changes the values it writes and no other. A TOML file loses its byte order mark and its
+carriage returns.
+
+```scrut
+$ printf '\357\273\277due = 1979-05-27 # when\r\nmost = inf\r\nlast = 0x1F\r\nwidth = 90 # mine\r\n' > beside/a.toml && gens -C beside sync --replace
+a.toml#width: 90 → 100, kit default
+b.toml#days[="monday"]: created "monday", kit default
+```
+
+```scrut
+$ cat -v beside/a.toml
+due = 1979-05-27 # when
+most = inf
+last = 0x1F
+width = 100 # mine
+```
+
+```scrut
+$ perl -pi -e 's/a\.toml/a.json/' kit/main.ncl && printf '{"most": 1e400, "last": 1.0, "same": 1, "same": 2, "width": 90}\r\n' > beside/a.json && gens -C beside sync --replace
+a.json#width: 90 → 100, kit default
+a.toml#width: removed 100, kit default
+```
+
+```scrut
+$ cat -v beside/a.json
+{"most": 1e400, "last": 1.0, "same": 1, "same": 2, "width": 100}^M
+```

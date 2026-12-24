@@ -4,11 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use gens_outputs::{
-    FileError, Keys, NoFormat, Origin, Output, OutputFile, Package, PackageName, ProjectFile,
-    Reach, Text,
+    FileError, Keys, NoFormat, Origin, Output, OutputFile, Package, PackageName, Policy,
+    ProjectFile, Reach, Text,
 };
 use gens_project::FieldPath;
-use meros::Policy;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::{FieldDef, FieldPathElem};
 use nickel_lang_core::ast::{Ast, Node};
@@ -442,7 +441,7 @@ fn declare(
         steps.push((by, key));
         for (_, field) in nickel::fields(&record).filter(|(name, _)| name == key) {
             if nickel::has_contract(field, "Seed") {
-                policy = Policy::CreateOnly;
+                policy = Policy::Seed;
             }
             executable |= nickel::has_contract(field, "Executable");
         }
@@ -492,7 +491,7 @@ fn declare(
     });
     let placed = nickel.apply(place.place.clone(), [nested]);
     let placed = nickel.deep(placed)?;
-    let mut files = files_declared(&placed, &policy, nickel.sources())?;
+    let mut files = files_declared(&placed, policy, nickel.sources())?;
     for (site, unit) in files.values_mut().flat_map(|values| &mut values.units) {
         let at = site.declared_at();
         unit.inner = inner

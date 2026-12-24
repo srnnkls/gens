@@ -6,7 +6,8 @@ use std::fmt::Write as _;
 const DEPTH: u8 = 127;
 
 /// A string.
-pub(crate) fn quoted(text: &str) -> String {
+#[must_use]
+pub fn quoted(text: &str) -> String {
     let mut json = "\"".to_owned();
     for char in text.chars() {
         match char {

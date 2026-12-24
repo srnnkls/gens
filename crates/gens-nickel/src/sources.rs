@@ -6,10 +6,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use gens_outputs::HeldValue;
 use gens_registries::{
     Fields, Forges, Inside, Manifest, NotARegistry, Oldest, Registry, RegistryName,
 };
-use meros::Value;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Node, StringChunk};
@@ -139,21 +139,21 @@ pub(crate) fn manifest(ast: &Ast<'_>, forges: &Forges) -> Result<Manifest, BadMa
     collect(ast, &FIELDS, &mut found)?;
     let gens = match found.remove(GENS) {
         None => Oldest::Any,
-        Some(Value::String(version)) => Oldest::read(&version),
+        Some(HeldValue::Text(version)) => Oldest::read(&version),
         Some(_) => return Err(BadManifest::Gens),
     };
     let name = match found.remove(NAME) {
         None => None,
-        Some(Value::String(name)) => Some(name.into()),
+        Some(HeldValue::Text(name)) => Some(name.into()),
         Some(_) => return Err(BadManifest::Name),
     };
     let packages = match found.remove(PACKAGES) {
         None => BTreeMap::new(),
-        Some(Value::Map(packages)) => packages
+        Some(HeldValue::Table(packages)) => packages
             .into_iter()
             .map(|(entry, dir)| {
                 let inside = match dir {
-                    Value::String(dir) => Inside::try_from(dir).ok(),
+                    HeldValue::Text(dir) => Inside::try_from(dir).ok(),
                     _ => None,
                 };
                 match inside {
@@ -173,12 +173,12 @@ pub(crate) fn manifest(ast: &Ast<'_>, forges: &Forges) -> Result<Manifest, BadMa
 }
 
 fn registries(
-    found: Option<Value>,
+    found: Option<HeldValue>,
     forges: &Forges,
 ) -> Result<BTreeMap<RegistryName, Registry>, BadManifest> {
     let registries = match found {
         None => return Ok(BTreeMap::new()),
-        Some(Value::Map(registries)) => registries,
+        Some(HeldValue::Table(registries)) => registries,
         Some(_) => return Err(BadManifest::Registries),
     };
     registries
@@ -190,13 +190,13 @@ fn registries(
         .collect()
 }
 
-fn registry(spec: Value, forges: &Forges) -> Result<Registry, BadRegistry> {
-    let Value::Map(mut given) = spec else {
+fn registry(spec: HeldValue, forges: &Forges) -> Result<Registry, BadRegistry> {
+    let HeldValue::Table(mut given) = spec else {
         return Err(BadRegistry::NoRecord);
     };
     let mut text = |key: &str| match given.remove(key) {
         None => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text)),
+        Some(HeldValue::Text(text)) => Ok(Some(text)),
         Some(_) => Err(BadRegistry::NoString(key.to_owned())),
     };
     let fields = Fields {
@@ -217,7 +217,7 @@ fn registry(spec: Value, forges: &Forges) -> Result<Registry, BadRegistry> {
 fn collect(
     ast: &Ast<'_>,
     fields: &[&str],
-    into: &mut BTreeMap<String, Value>,
+    into: &mut BTreeMap<String, HeldValue>,
 ) -> Result<(), BadManifest> {
     match &ast.node {
         Node::Let { body, .. } => collect(body, fields, into),
@@ -245,12 +245,12 @@ fn collect(
 }
 
 /// A field definition's value, as data; anything to evaluate is refused.
-fn literal(path: &str, ast: &Ast<'_>) -> Result<Value, BadManifest> {
+fn literal(path: &str, ast: &Ast<'_>) -> Result<HeldValue, BadManifest> {
     let refused = || BadManifest::Computed(path.to_owned());
     match &ast.node {
-        Node::Bool(boolean) => Ok(Value::Boolean(*boolean)),
+        Node::Bool(boolean) => Ok(HeldValue::Boolean(*boolean)),
         Node::Number(number) => Ok(from_number(number)),
-        Node::String(text) => Ok(Value::String((*text).to_owned())),
+        Node::String(text) => Ok(HeldValue::Text((*text).to_owned())),
         Node::StringChunks(chunks) => chunks
             .iter()
             .map(|chunk| match chunk {
@@ -258,12 +258,12 @@ fn literal(path: &str, ast: &Ast<'_>) -> Result<Value, BadManifest> {
                 StringChunk::Expr(..) => Err(refused()),
             })
             .collect::<Result<String, _>>()
-            .map(Value::String),
+            .map(HeldValue::Text),
         Node::Array(items) => items
             .iter()
             .map(|item| literal(path, item))
             .collect::<Result<_, _>>()
-            .map(Value::List),
+            .map(HeldValue::List),
         Node::Record(record) if record.includes.is_empty() && !record.open => {
             let mut fields = BTreeMap::new();
             for def in record.field_defs {
@@ -277,7 +277,7 @@ fn literal(path: &str, ast: &Ast<'_>) -> Result<Value, BadManifest> {
                 };
                 insert(&mut fields, def.path, value)?;
             }
-            Ok(Value::Map(fields))
+            Ok(HeldValue::Table(fields))
         }
         _ => Err(refused()),
     }
@@ -298,9 +298,9 @@ fn dotted(prefix: &str, path: &[FieldPathElem<'_>]) -> String {
 
 /// Places a value at a dotted field path, refusing a path defined twice.
 fn insert(
-    into: &mut BTreeMap<String, Value>,
+    into: &mut BTreeMap<String, HeldValue>,
     path: &[FieldPathElem<'_>],
-    value: Value,
+    value: HeldValue,
 ) -> Result<(), BadManifest> {
     let Some((FieldPathElem::Ident(name), rest)) = path.split_first() else {
         return Err(BadManifest::ComputedName);
@@ -314,9 +314,9 @@ fn insert(
     }
     match into
         .entry(name.to_owned())
-        .or_insert_with(|| Value::Map(BTreeMap::new()))
+        .or_insert_with(|| HeldValue::Table(BTreeMap::new()))
     {
-        Value::Map(inner) => insert(inner, rest, value),
+        HeldValue::Table(inner) => insert(inner, rest, value),
         _ => Err(BadManifest::Twice(name.to_owned())),
     }
 }

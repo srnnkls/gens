@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use meros::{Identity, UnitKey, Value};
+use meros::{Identity, UnitKey};
 
 use crate::json;
 use crate::syntax::{self, Step};
+use crate::value::HeldValue;
 
 /// The keys leading from a file's root to a value, at least one: where a declared value or its
 /// container lies. Written as TOML writes them, quoted where not bare, as in `a."b.c"`, and
@@ -101,11 +102,11 @@ impl Keys {
         &self,
         by: &str,
         name: &str,
-        table: &mut BTreeMap<String, Value>,
+        table: &mut BTreeMap<String, HeldValue>,
     ) -> Result<Listed, Misnamed> {
         let held = table
             .entry(by.to_owned())
-            .or_insert_with(|| Value::String(name.to_owned()));
+            .or_insert_with(|| HeldValue::Text(name.to_owned()));
         Id::held(held)
             .filter(|id| id.to_string() == name)
             .map(|id| Listed {
@@ -179,17 +180,17 @@ fn joined(keys: &[String]) -> String {
 }
 
 impl Id {
-    fn held(value: &Value) -> Option<Self> {
+    fn held(value: &HeldValue) -> Option<Self> {
         match value {
-            Value::String(text) => Some(Self::Text(text.clone())),
-            Value::Integer(number) => Some(Self::Integer(*number)),
-            Value::Boolean(boolean) => Some(Self::Boolean(*boolean)),
-            Value::Map(_)
-            | Value::List(_)
-            | Value::BigInteger(_)
-            | Value::Float(_)
-            | Value::Datetime(_)
-            | Value::Null => None,
+            HeldValue::Text(text) => Some(Self::Text(text.clone())),
+            HeldValue::Integer(number) => Some(Self::Integer(*number)),
+            HeldValue::Boolean(boolean) => Some(Self::Boolean(*boolean)),
+            HeldValue::Null
+            | HeldValue::LongInteger(_)
+            | HeldValue::Float(_)
+            | HeldValue::Date(_)
+            | HeldValue::List(_)
+            | HeldValue::Table(_) => None,
         }
     }
 }
@@ -211,14 +212,14 @@ impl Listed {
         syntax::selector(&self.by, &self.id)
     }
 
-    /// Whether a table a file holds in the list is this one.
+    /// Whether a value a file holds in the list is this table.
     #[must_use]
-    pub fn names(&self, table: &serde_json::Value) -> bool {
-        table.get(&self.by).is_some_and(|held| match &self.id {
-            Id::Text(text) => held == text,
-            Id::Integer(number) => held == number,
-            Id::Boolean(boolean) => held == boolean,
-        })
+    pub fn names(&self, held: &HeldValue) -> bool {
+        let HeldValue::Table(table) = held else {
+            return false;
+        };
+        let id = table.get(&self.by).and_then(Id::held);
+        id.is_some_and(|id| id == self.id)
     }
 
     /// The field telling the table from the others.
@@ -580,14 +581,17 @@ mod tests {
         let mut unnamed = BTreeMap::new();
         let table = UnitSite::from(list.listed("crate", "redb", &mut unnamed)?);
         assert_eq!(table.to_string(), r#"deny[crate="redb"]"#);
-        assert_eq!(unnamed["crate"], Value::String("redb".to_owned()));
+        assert_eq!(unnamed["crate"], HeldValue::Text("redb".to_owned()));
 
-        let mut numbered = BTreeMap::from([("port".to_owned(), Value::Integer(8080))]);
+        let mut numbered = BTreeMap::from([("port".to_owned(), HeldValue::Integer(8080))]);
         let table = UnitSite::from(list.listed("port", "8080", &mut numbered)?);
         assert_eq!(table.to_string(), "deny[port=8080]");
         assert_eq!(table.declared_at(), list.child("8080"));
 
-        for held in [Value::String("regex".to_owned()), Value::List(Vec::new())] {
+        for held in [
+            HeldValue::Text("regex".to_owned()),
+            HeldValue::List(Vec::new()),
+        ] {
             let mut other = BTreeMap::from([("crate".to_owned(), held)]);
             assert!(list.listed("crate", "redb", &mut other).is_err());
         }

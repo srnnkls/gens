@@ -30,7 +30,7 @@ pub use declaration::{
 };
 pub use ending::{Ending, Recorded};
 pub use entry::{Entry, NoRegistry, Requested};
-pub use kept::{Held, Kept, keep};
+pub use kept::{Held, Kept, keep, kept_value};
 pub use lookups::{BadLookup, FILES, Found, GLOB, LookupNames, Lookups, PATHS};
 pub use nickel::{field_name, string, tag_name};
 pub use path::{FieldPath, MalformedPath};
@@ -39,4 +39,4 @@ pub use question::{
     Variants, Wanted,
 };
 pub use setting::{Given, Setting};
-pub use term::{Overlaps, Settings, Term, Unwritable};
+pub use term::{Overlaps, Settings, Term};

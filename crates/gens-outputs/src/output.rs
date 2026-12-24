@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use gens_registries::FilePath;
-use meros::{Declared, Policy, Value};
 
+use crate::comment::Comment;
 use crate::declaration::{Claim, ClaimedFile, ClaimedText, ClaimedValues, Claims};
 use crate::file::{DataFormat, ProjectFile};
 use crate::origin::{Origin, Provenance, Reach, Source};
 use crate::places::Places;
 use crate::unit::{Container, Keys, UnitSite};
+use crate::value::{HeldValue, Undeclarable, Value};
 
 /// One value a package writes, placed into the project's files.
 #[derive(Debug)]
@@ -48,14 +49,27 @@ pub struct OutputValues {
 /// One unit an output writes.
 #[derive(Debug)]
 pub struct OutputUnit {
-    /// The value.
-    pub declared: Declared,
+    /// The value, or why it is none a package can declare.
+    pub value: Result<Value, Undeclarable>,
+    /// How gens keeps it.
+    pub policy: Policy,
+    /// The comments written beside it.
+    pub comments: Vec<Comment>,
     /// The path to the unit inside the output's value, unless it is the value.
     pub inner: Option<Keys>,
     /// Where the value is written; a table of a keyed list has one position per value in it.
     pub own: Vec<Definition>,
     /// Where the unit is named.
     pub named: Option<Definition>,
+}
+
+/// How gens keeps what an output writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Policy {
+    /// As the package declares it.
+    Enforce,
+    /// Written once: a value where the file lacks it, a file until the project edits it.
+    Seed,
 }
 
 /// A file's whole text.
@@ -129,7 +143,7 @@ pub enum Proposal {
     /// Another value.
     Value {
         /// The value.
-        value: Value,
+        value: HeldValue,
         /// Where the entry writes it.
         at: Option<Definition>,
     },
@@ -208,18 +222,18 @@ impl Provider<'_> {
             });
         let default = match proposed {
             Some(proposed) if self.outside(&proposed.own).is_some() => Proposal::Input,
-            Some(proposed) if proposed.declared.value == unit.declared.value => {
+            Some(proposed) if proposed.value == unit.value => {
                 let default = proposed.own.first();
                 return (unit, self.registry(default));
             }
             Some(proposed) => Proposal::Value {
-                value: proposed.declared.value.clone(),
+                value: proposed.value.clone().into(),
                 at: proposed.own.first().cloned(),
             },
             None => Proposal::Nothing,
         };
         if default != Proposal::Input {
-            unit.declared.policy = Policy::Enforce;
+            unit.policy = Policy::Enforce;
         }
         let at = self.outside(&unit.own);
         (unit, self.project(at, default))

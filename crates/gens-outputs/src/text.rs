@@ -3,13 +3,12 @@
 //! gens's, and removes it once no output writes it. Any other file is left alone and reported.
 //! A seeded file is gens's on the same terms until its first edit, which leaves it to the project.
 
-use meros::Policy;
-
 use crate::address::Address;
 use crate::declaration::{ClaimedFile, ClaimedText};
 use crate::file::ProjectFile;
 use crate::held::HeldFile;
 use crate::merge::{self, Merged};
+use crate::output::Policy;
 use crate::state::{Kept, TextHash, Written, WrittenText};
 use crate::sync::Settle;
 
@@ -290,7 +289,7 @@ impl<'a> WholeFile<'a> {
         let takes = settle.takes(&Address::whole(self.file.clone()), agrees);
         let bare = claimed.text.executable && held.as_ref().is_some_and(|held| !held.executable);
         let marks = *settle == Settle::Merge;
-        let unedited = agrees || takes || claimed.text.policy == Policy::CreateOnly;
+        let unedited = agrees || takes || claimed.text.policy == Policy::Seed;
         let merges = |kept: &Kept| match kept {
             Kept::Merged(_) => true,
             Kept::Written(_) | Kept::Adopted(_) | Kept::Seeded(_) => marks,
@@ -411,7 +410,7 @@ fn declared(
     };
     let last = recorded.map(Kept::hash);
     let mine = last.is_some() && read == last;
-    if claimed.text.policy == Policy::CreateOnly {
+    if claimed.text.policy == Policy::Seed {
         let seeded = |hash| TextDecision::Leave(Some(claimed.written(Kept::Seeded(hash))));
         return match (read, last) {
             (None, None) => write(Wrote::Created, Kept::Seeded(desired)),
@@ -597,7 +596,7 @@ mod tests {
     fn a_seeded_file_is_the_projects_from_its_first_edit_or_removal() -> TestResult {
         let after = |held: Option<&str>| {
             let seeded = Some(Kept::Seeded(hash(WROTE)));
-            let declared = Some((PACKAGE, Policy::CreateOnly));
+            let declared = Some((PACKAGE, Policy::Seed));
             step(declared, seeded, held, &Settle::Replace, |step| {
                 let decision = decided(step)?;
                 Some((decision.change(), decision.written()?.kept))

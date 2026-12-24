@@ -3,13 +3,16 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use meros::{Comment, Declared, Policy, Schema, Target, Value, Within};
+use meros::{Declared, Schema, Target};
 
+use crate::comment::{Comment, Within};
 use crate::declaration::{ClaimedFile, ClaimedValues};
 use crate::file::{DataFormat, ProjectFile};
+use crate::output::Policy;
 use crate::state::{Written, WrittenValues};
 use crate::sync::SyncError;
 use crate::unit::{Container, Keys, UnitSite};
+use crate::value::{Undeclarable, Value};
 
 /// Pairs a file's `declared` units with what was last `written` there; a file that is only
 /// recorded gets an empty declaration, so the units still gens's are removed. None for a file
@@ -30,8 +33,10 @@ pub(crate) fn target(
         (Some(ClaimedFile::Whole(_)), _) | (None, None) => return Ok(None),
     };
     let schema = schema(containers(declared, last))?;
+    let path = file.under(root);
     let declaration = declared
-        .map_or_else(BTreeMap::new, whole)
+        .map_or_else(|| Ok(BTreeMap::new()), whole)
+        .map_err(|_| SyncError::Undeclarable(path.clone()))?
         .into_iter()
         .map(|(keys, mut declared)| {
             if !format.holds_comments() {
@@ -42,7 +47,7 @@ pub(crate) fn target(
         .collect::<Result<_, SyncError>>()?;
     Ok(Some(Target {
         format: format.meros(),
-        file: file.under(root),
+        file: path,
         schema,
         declaration,
         record: last
@@ -60,35 +65,42 @@ fn schema(containers: BTreeMap<Keys, Container>) -> Result<Schema, SyncError> {
 }
 
 /// The declared units with the tables of each keyed list gathered into it, as meros takes them.
-fn whole(claimed: &ClaimedValues) -> BTreeMap<Keys, Declared> {
+fn whole(claimed: &ClaimedValues) -> Result<BTreeMap<Keys, Declared>, &Undeclarable> {
     let mut whole = BTreeMap::new();
     let mut lists: BTreeMap<&Keys, (Vec<Value>, Vec<Comment>)> = BTreeMap::new();
     for (site, claim) in &claimed.units {
-        let declared = claim.declared.clone();
+        let value = claim.value.as_ref()?.clone();
         match site {
             UnitSite::Value(keys) => {
-                whole.insert(keys.clone(), declared);
+                whole.insert(
+                    keys.clone(),
+                    as_declared(value, claim.policy, &claim.comments),
+                );
             }
             UnitSite::Listed(_) => {
                 let (tables, comments) = lists.entry(site.keys()).or_default();
                 let index = Within::Index(tables.len());
-                comments.extend(declared.comments.into_iter().map(|comment| Comment {
+                comments.extend(claim.comments.iter().cloned().map(|comment| Comment {
                     within: [index.clone()].into_iter().chain(comment.within).collect(),
                     ..comment
                 }));
-                tables.push(declared.value);
+                tables.push(value);
             }
         }
     }
     whole.extend(lists.into_iter().map(|(keys, (tables, comments))| {
-        let list = Declared {
-            value: Value::List(tables),
-            policy: Policy::Enforce,
-            comments,
-        };
+        let list = as_declared(Value::List(tables), Policy::Enforce, &comments);
         (keys.clone(), list)
     }));
-    whole
+    Ok(whole)
+}
+
+fn as_declared(value: Value, policy: Policy, comments: &[Comment]) -> Declared {
+    Declared {
+        value: value.into(),
+        policy: policy.into(),
+        comments: comments.iter().cloned().map(Into::into).collect(),
+    }
 }
 
 /// How a file is written that gens writes values into, or wrote some last.

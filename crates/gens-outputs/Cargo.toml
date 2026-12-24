@@ -13,7 +13,6 @@ diffy = "0.5.2"
 gens-registries.workspace = true
 meros.workspace = true
 ryu-js = { version = "1.0.4", default-features = false }
-serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 toml_parser = { version = "1.1.7", default-features = false, features = ["alloc"] }
