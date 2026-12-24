@@ -34,19 +34,10 @@ pub(crate) enum Command {
     /// Writes the declared values into the project's files.
     Sync(SyncArgs),
     /// Moves registry pins in `gens.lock` to their revisions' current commits.
-    Update {
-        /// The registries to update; every git registry when none is named.
-        registries: Vec<String>,
-    },
+    Update(UpdateArgs),
     /// Traces the values at an address to where they come from: who set each, the registries'
     /// default, and whether the file holds what gens wrote and what the next sync writes.
-    Trace {
-        /// A value, a table or a list, as `FILE#UNIT`, or a file, as `FILE`.
-        address: Address,
-        /// A local directory to use for a registry gens.ncl declares.
-        #[arg(long = "registry", value_name = "NAME=DIR", value_parser = named::<PathBuf>)]
-        registries: Vec<(String, PathBuf)>,
-    },
+    Trace(TraceArgs),
     /// Serves the language server over stdin and stdout: a written value's trace on hover, where
     /// it is set on go to definition and its default on go to declaration, and gens's errors in
     /// `gens.ncl`.
@@ -55,10 +46,28 @@ pub(crate) enum Command {
     /// JSON with the files whose change makes them stale: the package driver the Nickel language
     /// server runs for `gens.ncl`.
     #[command(hide = true)]
-    Resolve {
-        /// A file of the project.
-        file: PathBuf,
-    },
+    Resolve(ResolveArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct UpdateArgs {
+    /// The registries to update; every git registry when none is named.
+    pub(crate) registries: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct TraceArgs {
+    /// A value, a table or a list, as `FILE#UNIT`, or a file, as `FILE`.
+    pub(crate) address: Address,
+    /// A local directory to use for a registry gens.ncl declares.
+    #[arg(long = "registry", value_name = "NAME=DIR", value_parser = named::<PathBuf>)]
+    pub(crate) registries: Vec<(String, PathBuf)>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct ResolveArgs {
+    /// A file of the project.
+    pub(crate) file: PathBuf,
 }
 
 #[derive(Debug, Args)]

@@ -102,6 +102,14 @@ local data = ###"""
         "Cargo.lock"
       ]
     },
+    "rust-core": {
+      "check": "CLIPPY_CONF_DIR=lints/core cargo clippy -p gens-registries --lib --no-deps -- -D warnings -D clippy::arithmetic_side_effects -D clippy::as_conversions -D clippy::expect_used -D clippy::indexing_slicing -D clippy::match_wildcard_for_single_variants -D clippy::panic -D clippy::string_slice -D clippy::unreachable -D clippy::unwrap_used -D clippy::wildcard_enum_match_arm",
+      "glob": [
+        "**/*.rs",
+        "**/Cargo.toml",
+        "Cargo.lock"
+      ]
+    },
     "rust-dist": {
       "check": "test ! -f dist-workspace.toml || dist generate --check",
       "depends": "gens",
@@ -116,6 +124,14 @@ local data = ###"""
     "rust-fmt": {
       "check": "cargo fmt --all --check",
       "fix": "cargo fmt --all",
+      "glob": [
+        "**/*.rs",
+        "**/Cargo.toml",
+        "Cargo.lock"
+      ]
+    },
+    "rust-shell": {
+      "check": "cargo clippy -p gens --no-deps -- -D warnings -D clippy::let_underscore_must_use -D clippy::match_wildcard_for_single_variants -D clippy::rest_pattern_accessible_field -D clippy::unneeded_field_pattern -D clippy::wildcard_enum_match_arm",
       "glob": [
         "**/*.rs",
         "**/Cargo.toml",
@@ -144,11 +160,11 @@ local data = ###"""
     }
   },
   "heavy": {
-    "core-target": {
-      "check": "rustup target add wasm32v1-none && cargo build -p gens-registries --target wasm32v1-none",
+    "rust-core-build": {
+      "check": "cargo build -p gens-registries --target wasm32v1-none",
       "glob": [
-        "crates/gens-registries/**",
-        "Cargo.toml",
+        "**/*.rs",
+        "**/Cargo.toml",
         "Cargo.lock"
       ]
     },

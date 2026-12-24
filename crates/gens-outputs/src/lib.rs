@@ -49,7 +49,8 @@ pub use sync::{
     holds_nothing, refused,
 };
 pub use text::{
-    LostText, PlannedText, TextChange, TextConflict, TextDecision, TextStep, WholeFile, Wrote,
+    LostText, PlannedText, TextChange, TextConflict, TextDecision, TextStep, TextWrite, WholeFile,
+    Wrote,
 };
 pub use trace::{Basis, Line, Offset, Terminal, Trace, TraceError, Tracing, markdown};
 pub use unit::{Container, Keys, Listed, MalformedUnit, Misnamed, UnitPath, UnitSite};

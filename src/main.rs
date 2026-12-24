@@ -42,17 +42,17 @@ use gens_project::DECLARATION;
 use gens_registries::{Dir, Pins, RegistryName};
 
 use crate::change::{Before, Change};
-use crate::cli::{Cli, Command, SyncArgs};
+use crate::cli::{Cli, Command, ResolveArgs, SyncArgs, TraceArgs, UpdateArgs};
 use crate::sync::{Action, Verdict};
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
 fn run(project: &Path, command: Command) -> Result<ExitCode> {
     match command {
-        Command::Trace {
+        Command::Trace(TraceArgs {
             address,
             registries,
-        } => {
+        }) => {
             let root = fs::canonicalize(project)?;
             let registries = replaced(registries)?;
             let drafts = evaluation::Drafts::new();
@@ -71,7 +71,7 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
             );
             Ok(ExitCode::SUCCESS)
         }
-        Command::Update { registries } => {
+        Command::Update(UpdateArgs { registries }) => {
             let root = fs::canonicalize(project)?;
             let names = registries.into_iter().map(RegistryName::from).collect();
             for moved in graph::update(&root, evaluation::registries(&root)?, names)? {
@@ -88,7 +88,7 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
             lsp::serve()?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Resolve { file } => {
+        Command::Resolve(ResolveArgs { file }) => {
             println!("{}", serde_json::to_string(&resolve::answer(&file)?)?);
             Ok(ExitCode::SUCCESS)
         }
@@ -147,8 +147,8 @@ fn project(given: Option<PathBuf>, command: &Command) -> Result<PathBuf> {
         return Ok(root);
     }
     match command {
-        Command::Init(_) | Command::Lsp | Command::Resolve { .. } => Ok(here),
-        _ => Err(format!(
+        Command::Init(_) | Command::Lsp | Command::Resolve(_) => Ok(here),
+        Command::Sync(_) | Command::Update(_) | Command::Trace(_) => Err(format!(
             "no {DECLARATION} here or above, up to the repository's root; `gens init` writes one"
         )
         .into()),

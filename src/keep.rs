@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use gens_nickel::project;
-use gens_outputs::{Address, Change, DataFormat, Extent, Settle, UnitPath};
+use gens_outputs::{Address, Change, DataFormat, Extent, Settle};
 use gens_project::{DECLARATION, Held, Kept, Term};
 use gens_registries::{Dir, RegistryName};
 
@@ -54,10 +54,12 @@ fn held(root: &Path, changes: &[Change]) -> Result<Vec<Held>> {
 /// override names, and none for a value Nickel cannot write.
 fn value(root: &Path, address: &Address) -> Result<Option<Term>> {
     let file = address.file.under(root);
-    let site = match &address.extent {
+    let unit = match &address.extent {
         Extent::Whole => return Ok(Some(Term::Text(fs::read_to_string(file)?))),
-        Extent::Unit(UnitPath::Element { .. }) => return Ok(None),
-        Extent::Unit(UnitPath::Declared(site)) => site,
+        Extent::Unit(unit) => unit,
+    };
+    let Some(site) = unit.site() else {
+        return Ok(None);
     };
     let bytes = fs::read(file)?;
     let held = gens_outputs::held_value(DataFormat::of(&address.file)?, &bytes, site)?;

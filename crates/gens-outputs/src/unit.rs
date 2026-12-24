@@ -281,6 +281,15 @@ impl UnitPath {
         }
     }
 
+    /// The unit an output declares, none for an element of a list.
+    #[must_use]
+    pub fn site(&self) -> Option<&UnitSite> {
+        match self {
+            Self::Declared(site) => Some(site),
+            Self::Element { .. } => None,
+        }
+    }
+
     /// The identity its value, or the list holding it, has in a schema that addresses it.
     #[must_use]
     pub fn identity(&self) -> Identity {

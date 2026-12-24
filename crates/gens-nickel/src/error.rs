@@ -76,6 +76,29 @@ pub enum Error {
 }
 
 impl Error {
+    /// What Nickel reported, with its places.
+    #[must_use]
+    pub fn report(&self) -> Option<&Report> {
+        match self {
+            Self::Reported(report) => Some(report),
+            Self::Unread { .. }
+            | Self::Unplaced(_)
+            | Self::NotData(_)
+            | Self::Manifest(_)
+            | Self::Package(_)
+            | Self::Output(_)
+            | Self::NoPackages
+            | Self::NoPackage(_)
+            | Self::NoValue(_)
+            | Self::Core(_)
+            | Self::Unset(_)
+            | Self::Path(_)
+            | Self::Unfillable(_)
+            | Self::NotSet(_)
+            | Self::Expression { .. } => None,
+        }
+    }
+
     /// The error as one of loading `gens.ncl` itself.
     pub(crate) fn of_declaration(mut self) -> Self {
         if let Self::Reported(report) = &mut self
