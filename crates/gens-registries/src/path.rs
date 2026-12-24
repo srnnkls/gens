@@ -3,10 +3,12 @@
 use alloc::borrow::ToOwned as _;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 use core::fmt;
 
-/// A directory below another one, by its path from there.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+/// A directory below another one, by its path from there. `in/core` and `in//core/` are one
+/// directory.
+#[derive(Debug, Clone)]
 pub struct Inside(String);
 
 /// A path that names no directory below the one it starts from.
@@ -53,6 +55,26 @@ impl TryFrom<String> for Inside {
         Ok(Self(path))
     }
 }
+
+impl Ord for Inside {
+    fn cmp(&self, other: &Self) -> Ordering {
+        steps(self.0.as_bytes()).cmp(steps(other.0.as_bytes()))
+    }
+}
+
+impl PartialOrd for Inside {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Inside {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Inside {}
 
 impl fmt::Display for Inside {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -181,6 +203,12 @@ mod tests {
 
     #[test]
     fn one_directory_written_two_ways_is_one_path() {
+        let inside = |path: &str| Inside::try_from(path.to_owned()).unwrap();
+        for path in ["in//core", "in/./core", "in/core/"] {
+            assert_eq!(inside(path), inside("in/core"));
+            assert_eq!(inside(path).as_str(), path);
+        }
+        assert_ne!(inside("in-core"), inside("in/core"));
         assert_eq!(LocalPath::from("../loqui/"), LocalPath::from("../loqui"));
         assert_ne!(LocalPath::from("/loqui"), LocalPath::from("loqui"));
         assert_ne!(LocalPath::from("a/../loqui"), LocalPath::from("loqui"));

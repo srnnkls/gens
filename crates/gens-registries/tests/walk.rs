@@ -272,6 +272,29 @@ fn a_source_at_two_revisions_is_a_conflict() {
 }
 
 #[test]
+fn a_directory_written_two_ways_is_one_source() {
+    let at = |inside: &str, name: &str| {
+        Registry::Git(Source {
+            dir: Some(inside.to_owned().try_into().unwrap()),
+            ..source("bolts", Revision::Branch(name.to_owned()))
+        })
+    };
+    for spelled in ["in/two", "in//two", "in/./two", "in/two/"] {
+        let (_, resolved) = World::new([("a", path("../a")), ("b", path("../b"))])
+            .importing("/a", [("bolts", at("in/two", "main"))])
+            .importing("/b", [("bolts", at(spelled, "next"))])
+            .head("bolts", OLD)
+            .walk();
+        assert_eq!(
+            resolved.unwrap_err().to_string(),
+            "registries a/bolts and b/bolts are one source at different revisions, \
+             branch main and branch next",
+            "{spelled}"
+        );
+    }
+}
+
+#[test]
 fn two_directories_of_a_repository_are_two_sources() {
     let (_, resolved) = World::new([("a", path("../a"))])
         .importing(
@@ -287,8 +310,8 @@ fn two_directories_of_a_repository_are_two_sources() {
 }
 
 #[test]
-fn a_directory_spelled_two_ways_serves_every_import() {
-    let world = |spelled: &str| {
+fn a_directory_imported_as_two_sources_serves_every_import() {
+    let world = |other: &Registry| {
         World::new([
             ("a", path("../a")),
             ("b", path("../b")),
@@ -297,12 +320,16 @@ fn a_directory_spelled_two_ways_serves_every_import() {
         .importing("/a", [("bolts", within("bolts", "in/two"))])
         .importing("/b", [("mid", path("../bmid"))])
         .importing("/c", [("mid", path("../cmid"))])
-        .importing("/bmid", [("bolts", within("bolts", spelled))])
-        .importing("/cmid", [("bolts", within("bolts", spelled))])
+        .importing("/bmid", [("bolts", other.clone())])
+        .importing("/cmid", [("bolts", other.clone())])
         .head("bolts", OLD)
     };
-    for spelled in ["in/two", "in//two"] {
-        let (asked, resolved) = world(spelled).walk();
+    for other in [
+        within("bolts", "in/two"),
+        within("bolts", "in//two"),
+        within("bolts.git", "in/two"),
+    ] {
+        let (asked, resolved) = world(&other).walk();
         let resolved = resolved.unwrap();
         let bolts: Vec<_> = imports(&resolved)
             .into_iter()

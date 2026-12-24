@@ -2773,6 +2773,29 @@ mid.toml#size: created 4, mid default
 top.toml#size: created 4, top default
 ```
 
+So two revisions of it conflict, whatever the spelling.
+
+```scrut
+$ perl -pi -e 's{dir = }{tag = "v1", dir = }' trays/top/base/gens.ncl && gens -C trays sync 2>&1
+error: registries low/base and top/base/bins are one source at different revisions, the default branch and tag v1
+[1]
+```
+
+A pin holds for every spelling, and the lock keeps the one it was written with.
+
+```scrut
+$ mkdir tray && echo "{ registries.bins = { git = \"$PWD/bins\", dir = \"in//two\" } }" > tray/gens.ncl && gens -C tray sync && cp tray/gens.lock tray/first.lock && grep dir tray/gens.lock
+      dir = "in//two",
+```
+
+```scrut
+$ echo '{ size = 5 }' > bins/in/two/main.ncl && git -C bins commit -qam wider && gens -C tray sync --check && gens -C tray sync && cmp tray/gens.lock tray/first.lock
+```
+
+```scrut
+$ perl -pi -e 's{in//two}{in/two}' tray/gens.ncl && gens -C tray sync --check && cmp tray/gens.lock tray/first.lock
+```
+
 ## Outputs beyond a literal record
 
 gens reads which value an output writes from the record literal defining `outputs`. A file another
