@@ -10,7 +10,7 @@ use meros::{
     UnitKey, Value, ValueCause,
 };
 
-use crate::address::Address;
+use crate::address::{Address, Extent};
 use crate::declaration::{Claim, ClaimedValues, Declaration};
 use crate::file::{FileError, ProjectFile};
 use crate::held::HeldValues;
@@ -19,7 +19,7 @@ use crate::output::Holds;
 use crate::state::{Acquired, State, Written, WrittenUnit, WrittenValues};
 use crate::target;
 use crate::text::{PlannedText, TextChange, TextConflict, WholeFile, Wrote};
-use crate::trace::{Line, Offset, Part, Reader};
+use crate::trace::{Line, Offset, Reader, TextPart, UnitPart};
 use crate::unit::{Keys, MalformedUnit, UnitPath};
 
 /// How a sync settles the values the files hold that gens did not write, or lack though it did.
@@ -209,15 +209,14 @@ impl Stop {
 #[derive(Debug, Clone)]
 pub struct Change<L = Line> {
     file: ProjectFile,
-    part: Part<L>,
-    changed: Changed,
+    changed: Changed<L>,
 }
 
 /// What a sync does to a unit or a file written whole.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Changed {
-    Unit(UnitChange),
-    Whole(TextChange),
+#[derive(Debug, Clone)]
+enum Changed<L> {
+    Unit(UnitChange, UnitPart<L>),
+    Whole(TextChange, TextPart<L>),
 }
 
 /// What a sync does to a unit, when it does anything.
@@ -282,6 +281,30 @@ impl UnitChange {
 
     fn refused(reason: &str) -> Self {
         Self::Conflict(UnitConflict::Refused(reason.to_owned()))
+    }
+
+    /// Why the unit is left as it is, when it is.
+    fn conflict(&self) -> Option<&UnitConflict> {
+        match self {
+            Self::Conflict(conflict) => Some(conflict),
+            Self::Created | Self::Replaced | Self::Removed | Self::Released | Self::Forced(_) => {
+                None
+            }
+        }
+    }
+
+    /// Whether the file holds a value there that gens did not write, set before gens or edited
+    /// since.
+    fn finds_another(&self) -> bool {
+        self.conflict().is_some_and(|conflict| match conflict {
+            UnitConflict::Edited | UnitConflict::Foreign => true,
+            UnitConflict::Deleted
+            | UnitConflict::Commented
+            | UnitConflict::Duplicate
+            | UnitConflict::Misplaced
+            | UnitConflict::Unhashable
+            | UnitConflict::Refused(_) => false,
+        })
     }
 }
 
@@ -516,18 +539,17 @@ impl<'a> Sync<'a> {
             let current = HeldValues::new(format.meros(), bytes);
             for (unit, change) in moved.chain(refused) {
                 let value = current.at(&unit)?;
+                let part = reader.unit(&file, &unit, Some(&change), value.as_ref());
                 changes.push(Change {
-                    part: reader.unit(&file, &unit, Some(&change), value.as_ref()),
                     file: file.clone(),
-                    changed: Changed::Unit(change),
+                    changed: Changed::Unit(change, part),
                 });
             }
         }
         changes.extend(texts.iter().filter_map(|planned| {
             Some(Change {
-                changed: Changed::Whole(planned.decision.change()?),
+                changed: Changed::Whole(planned.decision.change()?, reader.whole(planned)?),
                 file: planned.file.clone(),
-                part: reader.whole(planned),
             })
         }));
         changes.sort_by(|change, other| change.file.cmp(&other.file));
@@ -858,40 +880,50 @@ impl<L> Change<L> {
     fn address(&self) -> Address {
         Address {
             file: self.file.clone(),
-            extent: self.part.extent(),
+            extent: match &self.changed {
+                Changed::Unit(_, part) => Extent::Unit(part.unit().clone()),
+                Changed::Whole(..) => Extent::Whole,
+            },
         }
     }
 
     /// A unit, or a file written whole, holding a value gens did not write, set before gens or
     /// edited since, that `gens.ncl` can keep, with where the package defines it.
     pub fn keepable(&self) -> Option<(Address, &Lineage)> {
-        match self.changed {
-            Changed::Unit(UnitChange::Conflict(UnitConflict::Edited | UnitConflict::Foreign))
-            | Changed::Whole(TextChange::Conflict(TextConflict::Edited | TextConflict::Foreign)) => {
-                Some((self.address(), self.part.keepable()?))
-            }
-            Changed::Unit(_) | Changed::Whole(_) => None,
-        }
+        let lineage = match &self.changed {
+            Changed::Unit(change, part) => part.keepable().filter(|_| change.finds_another()),
+            Changed::Whole(change, part) => part.keepable().filter(|_| change.finds_another()),
+        };
+        Some((self.address(), lineage?))
     }
 
     /// Whether the sync left the unit or file as it is.
     pub fn left(&self) -> bool {
-        matches!(
-            self.changed,
-            Changed::Unit(UnitChange::Conflict(_)) | Changed::Whole(TextChange::Conflict(_))
-        )
+        match &self.changed {
+            Changed::Unit(change, _) => change.conflict().is_some(),
+            Changed::Whole(change, _) => change.conflict().is_some(),
+        }
     }
 
     /// Whether the sync left overlapping changes in the file to resolve.
     pub fn marked(&self) -> bool {
-        self.changed == Changed::Whole(TextChange::Wrote(Wrote::Marked))
+        match &self.changed {
+            Changed::Unit(..) => false,
+            Changed::Whole(change, _) => *change == TextChange::Wrote(Wrote::Marked),
+        }
     }
 }
 
 impl Change<Offset> {
     /// The files the places it names lie in.
     pub fn sources(&self) -> impl Iterator<Item = &Path> {
-        self.part.sources()
+        let (unit, whole) = match &self.changed {
+            Changed::Unit(_, part) => (Some(part.sources()), None),
+            Changed::Whole(_, part) => (None, Some(part.sources())),
+        };
+        unit.into_iter()
+            .flatten()
+            .chain(whole.into_iter().flatten())
     }
 
     /// The change with the lines its places lie on, counted in the `texts` of their files.
@@ -899,8 +931,10 @@ impl Change<Offset> {
     pub fn lined(self, texts: &BTreeMap<PathBuf, String>) -> Change {
         Change {
             file: self.file,
-            changed: self.changed,
-            part: self.part.lined(texts),
+            changed: match self.changed {
+                Changed::Unit(change, part) => Changed::Unit(change, part.lined(texts)),
+                Changed::Whole(change, part) => Changed::Whole(change, part.lined(texts)),
+            },
         }
     }
 }
@@ -908,11 +942,13 @@ impl Change<Offset> {
 impl fmt::Display for Change {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.address())?;
-        let (held, next) = (self.part.held(), self.part.next());
-        let said = self.part.said_briefly();
+        let said = match &self.changed {
+            Changed::Unit(_, part) => part.said_briefly(),
+            Changed::Whole(_, part) => part.said_briefly(),
+        };
         let by = said.map_or_else(String::new, |said| format!(", {said}"));
         match &self.changed {
-            Changed::Unit(change) => match (change, held, next) {
+            Changed::Unit(change, part) => match (change, part.held(), part.next()) {
                 (UnitChange::Created, _, Some(next)) => write!(f, ": created {next}{by}"),
                 (UnitChange::Created, _, None) => write!(f, ": created{by}"),
                 (UnitChange::Replaced, Some(held), Some(next)) => {
@@ -929,14 +965,14 @@ impl fmt::Display for Change {
                     UnitConflict::Edited
                     | UnitConflict::Foreign
                     | UnitConflict::Deleted
-                    | UnitConflict::Commented => self.conflict(f, &by),
+                    | UnitConflict::Commented => left(f, part.conflict_said(), &by),
                     UnitConflict::Duplicate
                     | UnitConflict::Misplaced
                     | UnitConflict::Unhashable
-                    | UnitConflict::Refused(_) => self.conflict(f, ""),
+                    | UnitConflict::Refused(_) => left(f, part.conflict_said(), ""),
                 },
             },
-            Changed::Whole(change) => match change {
+            Changed::Whole(change, part) => match change {
                 TextChange::Wrote(Wrote::Created) => write!(f, ": created{by}"),
                 TextChange::Wrote(Wrote::Replaced) => write!(f, ": replaced{by}"),
                 TextChange::Wrote(Wrote::Merged) => {
@@ -953,22 +989,24 @@ impl fmt::Display for Change {
                     TextConflict::Edited
                     | TextConflict::Foreign
                     | TextConflict::Deleted
-                    | TextConflict::Overlapping => self.conflict(f, &by),
-                    TextConflict::Unmergeable(_) => self.conflict(f, ""),
+                    | TextConflict::Overlapping => left(f, part.conflict_said(), &by),
+                    TextConflict::Unmergeable(_) => left(f, part.conflict_said(), ""),
                 },
             },
         }
     }
 }
 
-impl Change {
-    fn conflict(&self, f: &mut fmt::Formatter<'_>, by: &str) -> fmt::Result {
-        let (said, flags) = self.part.conflict_said();
-        write!(f, ": conflict, {said}{by}")?;
-        match flags {
-            Some(flags) => write!(f, "; {flags}"),
-            None => Ok(()),
-        }
+/// Says why a unit or a file is left as it is, who set it, and the flags that settle it.
+fn left(
+    f: &mut fmt::Formatter<'_>,
+    (said, flags): (String, Option<String>),
+    by: &str,
+) -> fmt::Result {
+    write!(f, ": conflict, {said}{by}")?;
+    match flags {
+        Some(flags) => write!(f, "; {flags}"),
+        None => Ok(()),
     }
 }
 

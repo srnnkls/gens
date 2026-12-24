@@ -4,8 +4,9 @@
 use std::fmt;
 
 use crate::address::Extent;
+use crate::origin::Source;
 
-use super::{Part, Place, Setter, Tone, Trace, plain};
+use super::{Facts, Known, Parts, Place, Set, Tone, Trace, UnitPart, plain, settled_said};
 
 /// A trace as the terminal shows it: colored where `color` holds.
 #[derive(Debug, Clone, Copy)]
@@ -38,40 +39,57 @@ impl Terminal<'_> {
 
 impl fmt::Display for Terminal<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.trace.parts.as_slice() {
-            [part] if part.extent() == self.trace.address.extent => self.single(f, part),
-            _ => self.several(f),
+        let Trace { address, parts, .. } = self.trace;
+        match parts {
+            Parts::File(part) => {
+                self.single(f, &format!("{address}, written whole"), &part.facts())
+            }
+            Parts::Units(parts) => match parts.as_slice() {
+                [part] if Extent::Unit(part.unit().clone()) == address.extent => {
+                    let head = match part.held() {
+                        Some(held) => format!("{address} = {held}"),
+                        None => format!("{address}, not in the file"),
+                    };
+                    self.single(f, &head, &part.facts())
+                }
+                parts => self.several(f, parts),
+            },
         }
     }
 }
 
 impl Terminal<'_> {
-    /// The address and its value on the first line, then a labelled line per fact.
-    fn single(&self, f: &mut fmt::Formatter<'_>, part: &Part) -> fmt::Result {
+    /// The address and its value, `head`, on the first line, then a labelled line per fact.
+    fn single(&self, f: &mut fmt::Formatter<'_>, head: &str, facts: &Facts<'_>) -> fmt::Result {
         let trace = self.trace;
         let link = |place: &Place| self.dim(&plain(place));
         let code = |text: &str| text.to_owned();
-        let address = &trace.address;
-        match part.held() {
-            Some(held) => writeln!(f, "{address} = {held}")?,
-            None if part.extent() == Extent::Whole => writeln!(f, "{address}, written whole")?,
-            None => writeln!(f, "{address}, not in the file")?,
+        writeln!(f, "{head}")?;
+        let Facts {
+            standing: (tone, said),
+            known,
+            hold,
+            resolution,
+        } = facts;
+        let mut rows: Vec<(&str, String)> = vec![("", self.paint(*tone, said))];
+        match known {
+            Known::Declared(_, Set::Project { at, .. }) => rows.push(match at {
+                Some(place) => ("set in", link(place)),
+                None => (
+                    "set by",
+                    "the package, from values the project sets".to_owned(),
+                ),
+            }),
+            Known::Recorded(lineage) => match lineage.source {
+                Source::Project => rows.push(("set in", "gens.ncl".to_owned())),
+                Source::Registry | Source::Unregistered => {}
+            },
+            Known::Declared(_, Set::Registry(_) | Set::Unregistered) | Known::Nothing => {}
         }
-        let (tone, said) = part.standing_said();
-        let mut rows: Vec<(&str, String)> = vec![("", self.paint(tone, &said))];
-        match &part.setter {
-            Some(Setter::Project(Some(place))) => rows.push(("set in", link(place))),
-            Some(Setter::Project(None)) => rows.push(("set in", "gens.ncl".to_owned())),
-            Some(Setter::Through) => rows.push((
-                "set by",
-                "the package, from values the project sets".to_owned(),
-            )),
-            _ => {}
-        }
-        if let Some(said) = part.proposed_said(&code, &link) {
+        if let Some(said) = known.default_said(&code, &link) {
             rows.push(("default", said));
         }
-        if let Some(said) = part.path_said(&code) {
+        if let Some(said) = known.path_said(*hold, &code) {
             rows.push(("path", said));
         }
         if trace.created {
@@ -80,9 +98,7 @@ impl Terminal<'_> {
                 "created by gens; it goes once nothing gens wrote is left".to_owned(),
             ));
         }
-        if let Some(resolution) = part.resolution_said() {
-            rows.push(("", resolution));
-        }
+        rows.extend(resolution.iter().map(|said| ("", said.clone())));
         if let Some(note) = trace.note() {
             rows.push(("", self.dim(&note)));
         }
@@ -98,22 +114,21 @@ impl Terminal<'_> {
     }
 
     /// The address and how many values it covers, then a row per value, aligned in columns.
-    fn several(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn several(&self, f: &mut fmt::Formatter<'_>, parts: &[UnitPart]) -> fmt::Result {
         let trace = self.trace;
         let link = |place: &Place| self.dim(&plain(place));
         let code = |text: &str| text.to_owned();
         let address = &trace.address;
-        let count = trace.parts.len();
+        let count = parts.len();
         let values = if count == 1 { "value" } else { "values" };
-        let settled = trace.settled();
-        if settled {
-            writeln!(
+        let settled = settled_said(parts);
+        match &settled {
+            Some(said) => writeln!(
                 f,
                 "{address}: {count} {values}, {}",
-                self.paint(Tone::Settled, &trace.settled_said())
-            )?;
-        } else {
-            writeln!(f, "{address}: {count} {values}")?;
+                self.paint(Tone::Settled, said)
+            )?,
+            None => writeln!(f, "{address}: {count} {values}")?,
         }
         if trace.created {
             writeln!(
@@ -121,14 +136,13 @@ impl Terminal<'_> {
                 "  created by gens; it goes once nothing gens wrote is left"
             )?;
         }
-        let rows: Vec<(String, String, String)> = trace
-            .parts
+        let rows: Vec<(String, String, String)> = parts
             .iter()
             .map(|part| {
                 let (key, cell) = part.columns(&address.extent);
                 let held = cell.shown(&code);
-                let mut said = part.row_said(&link);
-                if !settled {
+                let mut said = Vec::from_iter(part.known.row_said(&link));
+                if settled.is_none() {
                     let (tone, standing) = part.standing_said();
                     said.push(self.paint(tone, &standing));
                 }
@@ -154,7 +168,7 @@ impl Terminal<'_> {
                 writeln!(f, "  {key}{:key_pad$}  {held}{:held_pad$}  {said}", "", "")?;
             }
         }
-        for part in &trace.parts {
+        for part in parts {
             if let Some(resolution) = part.resolution_said() {
                 let (key, cell) = part.columns(&address.extent);
                 writeln!(f, "  {key} {}: {resolution}", cell.shown(&code))?;
