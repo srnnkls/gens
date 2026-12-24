@@ -970,6 +970,32 @@ error: deny.toml#bans.deny[crate="redb"]: written by b.outputs."deny.toml".bans.
 [1]
 ```
 
+Each table takes the comments written inside it.
+
+```scrut
+$ mkdir noted && cat > noted/tables.toml <<'TOML'
+> [redb]
+> # the store alone opens it
+> reason = "one writer"
+> [regex]
+> # slow to compile
+> reason = "use memchr"
+> TOML
+```
+
+```scrut
+$ echo 'let gens = import gens in { own.outputs."deny.toml".bans.deny | gens.Keyed "crate" = import "tables.toml" }' > noted/gens.ncl && gens -C noted sync > /dev/null && cat noted/deny.toml
+[[bans.deny]]
+crate = "redb"
+# the store alone opens it
+reason = "one writer"
+
+[[bans.deny]]
+crate = "regex"
+# slow to compile
+reason = "use memchr"
+```
+
 What gens cannot write as such a list fails, naming the table: one whose own field contradicts its
 key, a value that is no table, and a seeded one, since gens keeps every table of the list in sync.
 
@@ -1068,6 +1094,23 @@ rustfmt.toml#max_width: 100 → 110, from no registry entry
 ```scrut
 $ gens -C agree trace 'rustfmt.toml#max_width' | sed -n 2p
   as gens wrote it
+```
+
+A file the project links to is the project's, though it was not there before gens wrote it: it
+stays once nothing gens writes is left in it.
+
+```scrut
+$ mkdir linked && ln -s shared.toml linked/rustfmt.toml && echo '{ local.outputs."rustfmt.toml".max_width = 100 }' > linked/gens.ncl && gens -C linked sync && cat linked/shared.toml
+rustfmt.toml#max_width: created 100, from no registry entry
+max_width = 100
+```
+
+```scrut
+$ echo '{}' > linked/gens.ncl && gens -C linked sync && ls linked
+rustfmt.toml#max_width: removed 100, from no registry entry
+gens.ncl
+rustfmt.toml
+shared.toml
 ```
 
 ## Files written whole
@@ -2316,6 +2359,14 @@ gens.ncl is left as it was
 ```scrut
 $ ls -A bare
 in
+```
+
+A file whose values are to be settled but cannot be read is named as well: here it is a directory.
+
+```scrut
+$ mkdir -p unreadable/a.toml && echo '{ own.outputs."a.toml".x = 1 }' > unreadable/gens.ncl && gens -C unreadable sync --adopt 2>&1
+error: cannot read */unreadable/a.toml (glob)
+[1]
 ```
 
 ## A value that cannot be kept beside others that can

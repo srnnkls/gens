@@ -325,6 +325,41 @@ $ sed -n '/"m.yml"/,/^    }/p' became/.gens/state.ncl
     },
 ```
 
+A value the file held before gens as the package declares it is recorded with its comment, also
+while a conflict waits elsewhere:
+
+```scrut
+$ mkdir pinned && printf 'c: 1 # the first\nd: 2\n' > table/t.yml && perl -pi -e 's/t \| default = 1,/t = gens.defaults (import "t.yml"),/' table/main.ncl
+```
+
+```scrut
+$ printf 'let table = import table in\n{ registries.table.path = "../table" } & table.table\n' > pinned/gens.ncl && printf 't:\n  c: 1 # the first\n  d: 3\n' > pinned/m.yml && echo 'x: mine' > pinned/n.yml && gens -C pinned sync --keep
+m.yml#t.d: kept in gens.ncl as table.t.d
+n.yml#x: conflict, "mine" set outside gens; gens would write "U", table default; set table.x to keep it, --replace replaces it
+[1]
+```
+
+```scrut
+$ sed -n '/"m.yml"/,/^    }/p' pinned/.gens/state.ncl
+  "m.yml" = {
+    record = {
+      scheme = 'meros-1,
+      entries = {
+        "t.c" = { owned = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
+        "t.d" = { owned = "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce" },
+      },
+      comments = {
+        "t.c" = [
+          {
+            within = [],
+            slot = "trailing",
+            text = "the first",
+          },
+        ],
+      },
+    },
+```
+
 ## What is refused
 
 A value has one spelling, and an origin a package:
