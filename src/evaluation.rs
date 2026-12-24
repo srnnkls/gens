@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use gens_editor::Report;
 use gens_files::LookUpError;
 use gens_nickel::{
-    Error, INDEX, Loaded, MANIFEST, Nickel, Report, Unfilled, data::Unprintable, generated,
-    keep_marks, lookup_names, manifest_in, project,
+    Error, INDEX, Loaded, MANIFEST, Nickel, Unfilled, data::Unprintable, generated, keep_marks,
+    lookup_names, manifest_in, project,
 };
 use gens_outputs::{Declaration, NotMerged, Overlap, Packages, Places, Proposals, Provenance};
 use gens_project::{BadLookup, DECLARATION, FILES, GLOB, Lookups, PATHS};

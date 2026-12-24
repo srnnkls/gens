@@ -1,14 +1,8 @@
 //! The keys a position in a data file lies under, read from the file's own syntax.
 
-#![forbid(
-    clippy::disallowed_methods,
-    clippy::disallowed_types,
-    clippy::print_stdout,
-    clippy::print_stderr
-)]
-
 use std::ops::Range;
 
+use jsonc_parser::ast::Value as Json;
 use jsonc_parser::common::Ranged;
 use meros::Format;
 use saphyr_parser::{Event, Parser, ScalarStyle};
@@ -156,7 +150,10 @@ fn toml_value(value: &toml_edit::Value, keys: &mut Vec<Key>, found: &mut Found) 
                     toml_edit::Value::String(text) => Some(string_literal(text.value())),
                     toml_edit::Value::Integer(number) => Some(number.value().to_string()),
                     toml_edit::Value::Boolean(flag) => Some(flag.value().to_string()),
-                    _ => None,
+                    toml_edit::Value::Float(_)
+                    | toml_edit::Value::Datetime(_)
+                    | toml_edit::Value::Array(_)
+                    | toml_edit::Value::InlineTable(_) => None,
                 };
                 let span = element.span().unwrap_or_default();
                 if literal.is_some() {
@@ -169,7 +166,11 @@ fn toml_value(value: &toml_edit::Value, keys: &mut Vec<Key>, found: &mut Found) 
                 }
             }
         }
-        _ => {}
+        toml_edit::Value::String(_)
+        | toml_edit::Value::Integer(_)
+        | toml_edit::Value::Float(_)
+        | toml_edit::Value::Boolean(_)
+        | toml_edit::Value::Datetime(_) => {}
     }
 }
 
@@ -184,9 +185,9 @@ fn json(text: &str, found: &mut Found) {
     }
 }
 
-fn json_value(value: &jsonc_parser::ast::Value<'_>, keys: &mut Vec<Key>, found: &mut Found) {
+fn json_value(value: &Json<'_>, keys: &mut Vec<Key>, found: &mut Found) {
     match value {
-        jsonc_parser::ast::Value::Object(object) => {
+        Json::Object(object) => {
             for property in &object.properties {
                 let name = property.name.range();
                 keys.push(Key::named(property.name.as_str(), name.start..name.end));
@@ -195,17 +196,17 @@ fn json_value(value: &jsonc_parser::ast::Value<'_>, keys: &mut Vec<Key>, found: 
                 keys.pop();
             }
         }
-        jsonc_parser::ast::Value::Array(array) => {
+        Json::Array(array) => {
             for (index, element) in array.elements.iter().enumerate() {
                 let literal = match element {
-                    jsonc_parser::ast::Value::StringLit(text) => Some(string_literal(&text.value)),
-                    jsonc_parser::ast::Value::NumberLit(number) => number
+                    Json::StringLit(text) => Some(string_literal(&text.value)),
+                    Json::NumberLit(number) => number
                         .value
                         .parse::<i64>()
                         .ok()
                         .map(|number| number.to_string()),
-                    jsonc_parser::ast::Value::BooleanLit(flag) => Some(flag.value.to_string()),
-                    _ => None,
+                    Json::BooleanLit(flag) => Some(flag.value.to_string()),
+                    Json::Object(_) | Json::Array(_) | Json::NullKeyword(_) => None,
                 };
                 let span = element.range();
                 let span = span.start..span.end;
@@ -219,7 +220,7 @@ fn json_value(value: &jsonc_parser::ast::Value<'_>, keys: &mut Vec<Key>, found: 
                 }
             }
         }
-        _ => {}
+        Json::StringLit(_) | Json::NumberLit(_) | Json::BooleanLit(_) | Json::NullKeyword(_) => {}
     }
 }
 
@@ -228,6 +229,16 @@ fn json_value(value: &jsonc_parser::ast::Value<'_>, keys: &mut Vec<Key>, found: 
 enum Collection {
     Mapping(Option<Key>),
     Sequence(usize),
+}
+
+impl Collection {
+    /// The step to the collection that starts at the byte `start` inside this one.
+    fn step(&self, start: usize) -> Option<Key> {
+        match self {
+            Self::Mapping(key) => key.clone(),
+            Self::Sequence(index) => Some(Key::item(*index, start)),
+        }
+    }
 }
 
 fn yaml(text: &str, found: &mut Found) {
@@ -270,16 +281,13 @@ fn yaml(text: &str, found: &mut Found) {
                 Some(Collection::Sequence(index)) => *index += 1,
                 None => {}
             },
-            Event::MappingStart(..) | Event::SequenceStart(..) => {
-                match open.last() {
-                    Some(Collection::Mapping(Some(key))) => keys.push(key.clone()),
-                    Some(Collection::Sequence(index)) => keys.push(Key::item(*index, start)),
-                    _ => {}
-                }
-                open.push(match event {
-                    Event::MappingStart(..) => Collection::Mapping(None),
-                    _ => Collection::Sequence(0),
-                });
+            Event::MappingStart(..) => {
+                keys.extend(open.last().and_then(|outer| outer.step(start)));
+                open.push(Collection::Mapping(None));
+            }
+            Event::SequenceStart(..) => {
+                keys.extend(open.last().and_then(|outer| outer.step(start)));
+                open.push(Collection::Sequence(0));
             }
             Event::MappingEnd | Event::SequenceEnd => {
                 open.pop();
@@ -295,7 +303,11 @@ fn yaml(text: &str, found: &mut Found) {
                     yaml_entry(&mut keys, key, end, found);
                 }
             }
-            _ => {}
+            Event::Nothing
+            | Event::StreamStart
+            | Event::StreamEnd
+            | Event::DocumentStart(_)
+            | Event::DocumentEnd => {}
         }
     }
 }

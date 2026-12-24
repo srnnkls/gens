@@ -2,18 +2,17 @@
 //! go to definition and its registries' default on go to declaration; in a Nickel file, what gens
 //! writes from the value there; in `gens.ncl`, the errors evaluating the project.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeMap;
 use std::fs;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use gens_nickel::{Finding, Label, Raised, Report, Role, Severity, SourceFile, data_at, state};
-use gens_outputs::{
-    Address, Basis, Declaration, Definition, Keys, ProjectFile, UnitPath, UnitSite, Written,
-    WrittenValues,
+use gens_editor::{
+    Answer, Diagnostic, Encoding, Evaluating, Evaluation, Failure, Listing, Place, Position,
+    Question, Range, Record, Refused, Related, Session, Severity, Step, Tracing,
 };
-use gens_project::DECLARATION;
+use gens_nickel::{data_at, state};
+use gens_outputs::{Declaration, ProjectFile};
 use gens_registries::Pins;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
@@ -22,28 +21,35 @@ use lsp_types::notification::{
 };
 use lsp_types::request::{GotoDeclaration, GotoDefinition, HoverRequest, Request as _};
 use lsp_types::{
-    DeclarationCapability, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity,
-    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
-    HoverProviderCapability, InitializeParams, Location, MarkupContent, MarkupKind, OneOf,
-    Position, PositionEncodingKind, PublishDiagnosticsParams, SaveOptions, ServerCapabilities,
-    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Url,
+    DeclarationCapability, DiagnosticRelatedInformation, DiagnosticSeverity, GotoDefinitionParams,
+    GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability,
+    InitializeParams, Location, MarkupContent, MarkupKind, OneOf, PositionEncodingKind,
+    PublishDiagnosticsParams, SaveOptions, ServerCapabilities, TextDocumentPositionParams,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
+    TextDocumentSyncSaveOptions, Url,
 };
 use serde::de::DeserializeOwned;
 
 use crate::Result;
-use crate::evaluation::{self, Unevaluated};
-use crate::locate::{self, Step};
+use crate::evaluation;
+use crate::sync;
 use crate::trace;
+
+/// The `source` of every diagnostic gens publishes, which tells them from Nickel's language
+/// server's.
+const SOURCE: &str = "gens";
 
 /// Serves the language server over stdin and stdout until the client shuts it down.
 pub(crate) fn serve() -> Result<()> {
     let (connection, threads) = Connection::stdio();
     let (id, params) = connection.initialize_start()?;
     let params: InitializeParams = serde_json::from_value(params)?;
-    let encoding = Encoding::negotiate(&params);
+    let encoding = negotiated(&params);
     let capabilities = ServerCapabilities {
-        position_encoding: Some(encoding.kind()),
+        position_encoding: Some(match encoding {
+            Encoding::Utf8 => PositionEncodingKind::UTF8,
+            Encoding::Utf16 => PositionEncodingKind::UTF16,
+        }),
         text_document_sync: Some(TextDocumentSyncCapability::Options(
             TextDocumentSyncOptions {
                 open_close: Some(true),
@@ -68,697 +74,296 @@ pub(crate) fn serve() -> Result<()> {
     )?;
     Server {
         connection: &connection,
-        encoding,
-        documents: HashMap::new(),
-        projects: HashMap::new(),
-        pending: BTreeSet::new(),
-        due: None,
+        started: Instant::now(),
+        open: Documents::default(),
     }
-    .run()?;
+    .run(Session::new(encoding))?;
     drop(connection);
     threads.join()?;
     Ok(())
 }
 
+/// UTF-8 when the client offers it; UTF-16, which every client supports, otherwise.
+fn negotiated(params: &InitializeParams) -> Encoding {
+    let general = params.capabilities.general.as_ref();
+    let offered = general.and_then(|general| general.position_encodings.as_ref());
+    if offered.is_some_and(|offered| offered.contains(&PositionEncodingKind::UTF8)) {
+        Encoding::Utf8
+    } else {
+        Encoding::Utf16
+    }
+}
+
+/// What the client does next.
+enum Heard {
+    Message(Message),
+    /// It says nothing until the session's time comes.
+    Nothing,
+    Gone,
+}
+
 struct Server<'c> {
     connection: &'c Connection,
-    encoding: Encoding,
-    /// The text of each open document, as the editor holds it.
-    documents: HashMap<Url, String>,
-    projects: HashMap<PathBuf, Project>,
-    /// The projects a change to an open document touched, evaluated once the editor pauses.
-    pending: BTreeSet<PathBuf>,
-    /// When to evaluate the pending projects: a pause after the last change.
-    due: Option<Instant>,
+    started: Instant,
+    open: Documents,
 }
 
-/// How long the editor stays quiet before the pending projects are evaluated.
-const PAUSE: Duration = Duration::from_millis(400);
-
-/// What the server keeps per project root.
+/// The file each open document is, canonical as project roots are.
 #[derive(Default)]
-struct Project {
-    /// The project evaluated, or why it does not evaluate; none until asked or after a change.
-    evaluated: Option<std::result::Result<Declaration, String>>,
-    /// The errors the evaluation reports, by file.
-    errors: Placed,
-    /// The documents diagnostics were last published for.
-    published: BTreeSet<Url>,
+struct Documents(BTreeMap<Url, PathBuf>);
+
+impl Documents {
+    fn file(&self, uri: &Url) -> Option<PathBuf> {
+        let open = self.0.get(uri).cloned();
+        open.or_else(|| Some(canonical(uri.to_file_path().ok()?)))
+    }
+
+    fn opened(&mut self, uri: Url) -> Option<PathBuf> {
+        let file = self.file(&uri)?;
+        self.0.insert(uri, file.clone());
+        Some(file)
+    }
+
+    /// The file a closed document was, unless another open document is that file too.
+    fn closed(&mut self, uri: &Url) -> Option<PathBuf> {
+        let file = self.0.remove(uri)?;
+        (!self.0.values().any(|open| *open == file)).then_some(file)
+    }
 }
 
-/// What a location request opens: the definition that won, or the registries' default.
-#[derive(Clone, Copy)]
-enum Target {
-    Winner,
-    Default,
-}
-
-/// Diagnostics by the file they are published for.
-type Placed = BTreeMap<PathBuf, Vec<Diagnostic>>;
-
-/// The `source` of every diagnostic gens publishes, which tells them from Nickel's language
-/// server's.
-const SOURCE: &str = "gens";
-
-/// A position in a file gens writes: the project, the unit or table or list there, or the file
-/// written whole, and what gens wrote in it; with the bytes naming it.
-struct Located {
-    root: PathBuf,
-    address: Address,
-    written: Vec<Address>,
-    span: Option<Range<usize>>,
-    text: String,
+fn canonical(path: PathBuf) -> PathBuf {
+    let unsaved = || {
+        let dir = fs::canonicalize(path.parent()?).ok()?;
+        Some(dir.join(path.file_name()?))
+    };
+    let saved = fs::canonicalize(&path).ok();
+    saved.or_else(unsaved).unwrap_or(path)
 }
 
 impl Server<'_> {
-    fn run(&mut self) -> Result<()> {
+    fn run(mut self, mut session: Session) -> Result<()> {
         loop {
-            let message = match self.due {
-                Some(due) => {
-                    let wait = due.saturating_duration_since(Instant::now());
-                    match self.connection.receiver.recv_timeout(wait) {
-                        Ok(message) => message,
-                        Err(error) if error.is_timeout() => {
-                            self.due = None;
-                            for root in std::mem::take(&mut self.pending) {
-                                self.diagnose(&root)?;
-                            }
-                            continue;
-                        }
-                        Err(_) => break,
-                    }
-                }
-                None => match self.connection.receiver.recv() {
-                    Ok(message) => message,
-                    Err(_) => break,
-                },
-            };
-            match message {
-                Message::Request(request) => {
+            session = match self.hear(session.due()) {
+                Heard::Message(Message::Request(request)) => {
                     if self.connection.handle_shutdown(&request)? {
                         return Ok(());
                     }
-                    let response = self.request(request);
-                    self.connection.sender.send(Message::Response(response))?;
+                    self.request(session, request)?
                 }
-                Message::Notification(notification) => self.notification(notification)?,
-                Message::Response(_) => {}
+                Heard::Message(Message::Notification(notification)) => {
+                    self.notification(session, notification)?
+                }
+                Heard::Message(Message::Response(_)) => session,
+                Heard::Nothing => self.carry_out(session.paused())?.0,
+                Heard::Gone => return Ok(()),
             }
         }
-        Ok(())
     }
 
-    fn request(&mut self, request: Request) -> Response {
+    fn hear(&self, due: Option<Duration>) -> Heard {
+        let Some(due) = due else {
+            let message = self.connection.receiver.recv();
+            return message.map_or(Heard::Gone, Heard::Message);
+        };
+        let wait = due.saturating_sub(self.started.elapsed());
+        match self.connection.receiver.recv_timeout(wait) {
+            Ok(message) => Heard::Message(message),
+            Err(error) if error.is_timeout() => Heard::Nothing,
+            Err(_) => Heard::Gone,
+        }
+    }
+
+    fn request(&self, session: Session, request: Request) -> Result<Session> {
         let id = request.id.clone();
-        let result = match request.method.as_str() {
-            HoverRequest::METHOD => {
-                params::<HoverParams>(request).and_then(|params| to_json(&self.hover(&params)?))
-            }
+        let asked = match request.method.as_str() {
+            HoverRequest::METHOD => params::<HoverParams>(request)
+                .map(|asked| (Question::Trace, asked.text_document_position_params)),
             GotoDefinition::METHOD => params::<GotoDefinitionParams>(request)
-                .and_then(|params| to_json(&self.definition(&params, Target::Winner)?)),
+                .map(|asked| (Question::Definition, asked.text_document_position_params)),
             GotoDeclaration::METHOD => params::<GotoDefinitionParams>(request)
-                .and_then(|params| to_json(&self.definition(&params, Target::Default)?)),
+                .map(|asked| (Question::Default, asked.text_document_position_params)),
             method => {
-                return Response::new_err(
-                    id,
-                    ErrorCode::MethodNotFound as i32,
-                    format!("{method}: not served"),
-                );
+                let why = format!("{method}: not served");
+                self.send(Response::new_err(id, ErrorCode::MethodNotFound as i32, why))?;
+                return Ok(session);
             }
         };
-        match result {
-            Ok(value) => Response::new_ok(id, value),
-            Err(error) => Response::new_err(id, ErrorCode::RequestFailed as i32, error.to_string()),
-        }
+        let (session, answer) = match asked {
+            Ok((question, at)) => self.ask(session, question, &at)?,
+            Err(why) => (session, Answer::Failed(why.to_string())),
+        };
+        self.send(match response(answer) {
+            Ok(answer) => Response::new_ok(id, answer),
+            Err(why) => Response::new_err(id, ErrorCode::RequestFailed as i32, why.to_string()),
+        })?;
+        Ok(session)
     }
 
-    fn notification(&mut self, notification: Notification) -> Result<()> {
-        match notification.method.as_str() {
+    fn ask(
+        &self,
+        session: Session,
+        question: Question,
+        at: &TextDocumentPositionParams,
+    ) -> Result<(Session, Answer)> {
+        let Some(file) = self.open.file(&at.text_document.uri) else {
+            return Ok((session, Answer::Nothing));
+        };
+        let position = Position {
+            line: at.position.line,
+            character: at.position.character,
+        };
+        self.carry_out(session.asked(question, file, position))
+    }
+
+    fn notification(&mut self, session: Session, notification: Notification) -> Result<Session> {
+        let step = match notification.method.as_str() {
             DidOpenTextDocument::METHOD => {
                 let params: lsp_types::DidOpenTextDocumentParams = notify(notification)?;
-                let uri = params.text_document.uri;
-                self.documents
-                    .insert(uri.clone(), params.text_document.text);
-                if let Some(root) = declaration_root(&uri) {
-                    self.diagnose(&root)?;
+                let document = params.text_document;
+                match self.open.opened(document.uri) {
+                    Some(file) => session.opened(file, document.text),
+                    None => return Ok(session),
                 }
             }
             DidChangeTextDocument::METHOD => {
                 let params: lsp_types::DidChangeTextDocumentParams = notify(notification)?;
-                let uri = params.text_document.uri;
-                if let Some(change) = params.content_changes.into_iter().last() {
-                    self.documents.insert(uri.clone(), change.text);
-                    self.touched(&uri);
-                }
+                let change = params.content_changes.into_iter().next_back();
+                return Ok(match (self.open.opened(params.text_document.uri), change) {
+                    (Some(file), Some(change)) => {
+                        session.changed(&file, change.text, self.started.elapsed())
+                    }
+                    (None, _) | (_, None) => session,
+                });
             }
             DidSaveTextDocument::METHOD => {
                 let params: lsp_types::DidSaveTextDocumentParams = notify(notification)?;
-                let Some(path) = local(&params.text_document.uri) else {
-                    return Ok(());
-                };
-                let saved: Vec<PathBuf> = self
-                    .projects
-                    .keys()
-                    .filter(|root| path.starts_with(root))
-                    .cloned()
-                    .collect();
-                for root in &saved {
-                    if let Some(project) = self.projects.get_mut(root) {
-                        project.evaluated = None;
-                    }
-                }
-                let open: Vec<PathBuf> = self
-                    .documents
-                    .keys()
-                    .filter_map(declaration_root)
-                    .filter(|root| saved.contains(root) || path.starts_with(root))
-                    .collect();
-                for root in open {
-                    self.diagnose(&root)?;
+                match self.open.file(&params.text_document.uri) {
+                    Some(file) => session.saved(&file),
+                    None => return Ok(session),
                 }
             }
             DidCloseTextDocument::METHOD => {
                 let params: lsp_types::DidCloseTextDocumentParams = notify(notification)?;
-                let uri = params.text_document.uri;
-                if self.documents.remove(&uri).is_some() {
-                    self.touched(&uri);
+                return Ok(match self.open.closed(&params.text_document.uri) {
+                    Some(file) => session.closed(&file, self.started.elapsed()),
+                    None => session,
+                });
+            }
+            _ => return Ok(session),
+        };
+        Ok(self.carry_out(step)?.0)
+    }
+
+    /// Carries out what a session does next, until it waits for the client or answers it.
+    fn carry_out(&self, mut step: Step) -> Result<(Session, Answer)> {
+        loop {
+            step = match step {
+                Step::Wait(session) => return Ok((session, Answer::Nothing)),
+                Step::Answer(session, answer) => return Ok((session, answer)),
+                Step::Evaluate(evaluating) => {
+                    let evaluation = evaluated(&evaluating);
+                    evaluating.evaluated(evaluation)
+                }
+                Step::Read(reading) => {
+                    let text = fs::read_to_string(reading.file());
+                    reading.read(text.map_err(|why| why.to_string()))
+                }
+                Step::Publish(publishing) => {
+                    self.publish(publishing.diagnostics())?;
+                    publishing.published()
+                }
+                Step::LookUp(looking_up) => {
+                    let record = recorded(looking_up.file());
+                    looking_up.looked_up(record.map_err(|why| why.to_string()))
+                }
+                Step::List(listing) => {
+                    let held = held(&listing);
+                    listing.held(held.as_ref())
+                }
+                Step::Trace(tracing) => {
+                    let markdown = traced(&tracing);
+                    let unsaved = tracing.drafts().iter().any(|(path, text)| {
+                        fs::read_to_string(path).ok().as_deref() != Some(text.as_str())
+                    });
+                    tracing.traced(markdown, unsaved)
                 }
             }
-            _ => {}
         }
-        Ok(())
     }
 
-    fn hover(&mut self, params: &HoverParams) -> Result<Option<Hover>> {
-        let Some(located) = self.locate(&params.text_document_position_params)? else {
-            return self.written(&params.text_document_position_params);
-        };
-        let Some(traced) = self.traced(&located.root, &located.address, Some(&located.text)) else {
-            return Ok(None);
-        };
-        let lines = Lines::new(&located.text);
-        Ok(Some(Hover {
-            contents: HoverContents::Markup(MarkupContent {
-                kind: MarkupKind::Markdown,
-                value: traced,
-            }),
-            range: located.span.map(|span| lines.range(span, self.encoding)),
-        }))
-    }
-
-    /// The trace of an address as markdown, against the project as the editor holds it; `held`
-    /// stands in for the file's text.
-    fn traced(&mut self, root: &Path, address: &Address, held: Option<&str>) -> Option<String> {
-        let drafts = self.drafts();
-        let unsaved = drafts
-            .iter()
-            .any(|(path, text)| fs::read_to_string(path).ok().as_deref() != Some(text));
-        let basis = match self.evaluated(root) {
-            Ok(declaration) => Basis::Evaluated(declaration),
-            Err(error) => Basis::Recorded(error),
-        };
-        let traced = trace::trace(root, &basis, address, held, &drafts).ok()?;
-        let mut markdown = gens_outputs::markdown(&traced, |file| {
-            Url::from_file_path(file).ok().map(String::from)
-        });
-        if unsaved && matches!(basis, Basis::Evaluated(_)) {
-            markdown.push_str("\n_From the Nickel files as the editor holds them, unsaved._\n");
-        }
-        Some(markdown)
-    }
-
-    /// What gens writes from the value defined at a position in a Nickel file, or from the
-    /// registries' default overridden there, as the hover there: each value's trace.
-    fn written(&mut self, position: &TextDocumentPositionParams) -> Result<Option<Hover>> {
-        let uri = &position.text_document.uri;
-        let Some(path) = local(uri).filter(|path| path.extension() == Some("ncl".as_ref())) else {
-            return Ok(None);
-        };
-        let text = match self.documents.get(uri) {
-            Some(text) => text.clone(),
-            None => fs::read_to_string(&path)?,
-        };
-        let lines = Lines::new(&text);
-        let Some(offset) = lines.offset(position.position, self.encoding) else {
-            return Ok(None);
-        };
-        let line_start = text[..offset].rfind('\n').map_or(0, |at| at + 1);
-        let line_end = text[offset..]
-            .find('\n')
-            .map_or(text.len(), |at| offset + at);
-        let mut roots: Vec<PathBuf> = self.projects.keys().cloned().collect();
-        roots.extend(declaration_root(uri));
-        roots.sort();
-        roots.dedup();
-        let mut traced = Vec::new();
-        for root in roots {
-            let Ok(declaration) = self.evaluated(&root) else {
+    fn publish(&self, diagnostics: &[(PathBuf, Vec<Diagnostic>)]) -> Result<()> {
+        for (file, diagnostics) in diagnostics {
+            let Ok(uri) = Url::from_file_path(file) else {
                 continue;
             };
-            for address in declaration.defined_at(&path, offset, &(line_start..line_end)) {
-                let heading = format!("`{address}`");
-                if let Some(markdown) = self.traced(&root, &address, None) {
-                    traced.push(format!("{heading}\n\n{markdown}"));
-                }
-            }
-        }
-        if traced.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(Hover {
-            contents: HoverContents::Markup(MarkupContent {
-                kind: MarkupKind::Markdown,
-                value: traced.join("\n---\n\n"),
-            }),
-            range: None,
-        }))
-    }
-
-    /// Where the value at a position is set, or where the registries' entries alone write it.
-    fn definition(
-        &mut self,
-        params: &GotoDefinitionParams,
-        target: Target,
-    ) -> Result<Option<GotoDefinitionResponse>> {
-        let Some(located) = self.locate(&params.text_document_position_params)? else {
-            return Ok(None);
-        };
-        let declaration = self.evaluated(&located.root)?;
-        let mut defined: Vec<Definition> = located
-            .written
-            .iter()
-            .filter_map(|address| match target {
-                Target::Winner => declaration.definition(address),
-                Target::Default => declaration.default_at(address),
-            })
-            .cloned()
-            .collect();
-        defined.dedup();
-        let mut locations = Vec::new();
-        for defined in defined {
-            let uri = Url::from_file_path(&defined.file)
-                .map_err(|()| format!("{}: not a file URL", defined.file.display()))?;
-            let text = match self.documents.get(&uri) {
-                Some(text) => text.clone(),
-                None => fs::read_to_string(&defined.file)?,
-            };
-            let range = Lines::new(&text).range(defined.span, self.encoding);
-            locations.push(Location { uri, range });
-        }
-        Ok(match locations.len() {
-            0 => None,
-            1 => locations.pop().map(GotoDefinitionResponse::Scalar),
-            _ => Some(GotoDefinitionResponse::Array(locations)),
-        })
-    }
-
-    /// The unit gens wrote at a position, or the units inside the table or list there, by the
-    /// record of the last sync.
-    fn locate(&self, at: &TextDocumentPositionParams) -> Result<Option<Located>> {
-        let uri = &at.text_document.uri;
-        let Some(path) = local(uri) else {
-            return Ok(None);
-        };
-        let Some(root) = crate::root_of(&path) else {
-            return Ok(None);
-        };
-        let Ok(file) = ProjectFile::within(&root, &path) else {
-            return Ok(None);
-        };
-        let state = state::load(&root)?;
-        let Some(written) = state.get(&file) else {
-            return Ok(None);
-        };
-        let text = match self.documents.get(uri) {
-            Some(text) => text.clone(),
-            None => fs::read_to_string(&path)?,
-        };
-        let written = match written {
-            Written::Values(values) => values,
-            Written::Whole(_) => {
-                let address = Address::whole(file);
-                return Ok(Some(Located {
-                    root,
-                    written: vec![address.clone()],
-                    address,
-                    span: None,
-                    text,
-                }));
-            }
-        };
-        let Some(offset) = Lines::new(&text).offset(at.position, self.encoding) else {
-            return Ok(None);
-        };
-        let keys = locate::keys_at(written.format.meros(), &text, offset);
-        let mut units: Vec<(UnitPath, &locate::Key)> = Vec::new();
-        for key in &keys {
-            let unit = match (units.last().map(|(unit, _)| unit), &key.step) {
-                (None, Step::Key(name)) => Keys::top(name).into(),
-                (Some(UnitPath::Declared(UnitSite::Value(above))), Step::Key(name)) => {
-                    above.child(name).into()
-                }
-                (Some(UnitPath::Declared(UnitSite::Value(above))), Step::Element(literal)) => {
-                    above.element(literal)
-                }
-                (Some(UnitPath::Declared(UnitSite::Value(list))), Step::Item(index)) => {
-                    match table(written, list, *index, &path, &text) {
-                        Some(table) => table,
-                        None => continue,
-                    }
-                }
-                (None, Step::Element(_) | Step::Item(_)) | (Some(_), _) => break,
-            };
-            units.push((unit, key));
-        }
-        let span = |key: &locate::Key| Some(key.span.clone()).filter(|span| !span.is_empty());
-        let found = units
-            .iter()
-            .rev()
-            .find(|(unit, _)| written.units.contains_key(unit));
-        let (unit, units, span) = match (found, units.last()) {
-            (Some((unit, key)), _) => (unit.clone(), vec![unit.clone()], span(key)),
-            (None, Some((container, key))) => {
-                let inside = written.units.keys();
-                let inside = inside.filter(|unit| container.covers(unit)).cloned();
-                (container.clone(), inside.collect(), span(key))
-            }
-            (None, None) => return Ok(None),
-        };
-        Ok((!units.is_empty()).then_some(Located {
-            root,
-            written: units
-                .into_iter()
-                .map(|unit| Address::unit(file.clone(), unit))
-                .collect(),
-            address: Address::unit(file, unit),
-            span,
-            text,
-        }))
-    }
-
-    /// Marks the projects a changed Nickel document may feed as not evaluated: a `gens.ncl`'s own
-    /// project, and for any other Nickel file every project known; those with an open `gens.ncl`
-    /// are evaluated again after a pause.
-    fn touched(&mut self, uri: &Url) {
-        if !local(uri).is_some_and(|path| is_nickel(&path)) {
-            return;
-        }
-        let open: BTreeSet<PathBuf> = self.documents.keys().filter_map(declaration_root).collect();
-        let roots: BTreeSet<PathBuf> = match declaration_root(uri) {
-            Some(root) => BTreeSet::from([root]),
-            None => self.projects.keys().cloned().chain(open.clone()).collect(),
-        };
-        for root in roots {
-            self.projects.entry(root.clone()).or_default().evaluated = None;
-            if open.contains(&root) {
-                self.pending.insert(root);
-            }
-        }
-        self.due = Some(Instant::now() + PAUSE);
-    }
-
-    /// The text of each open Nickel document, by path.
-    fn drafts(&self) -> evaluation::Drafts {
-        self.documents
-            .iter()
-            .filter_map(|(uri, text)| {
-                Some((local(uri).filter(|path| is_nickel(path))?, text.clone()))
-            })
-            .collect()
-    }
-
-    /// The project evaluated as a check evaluates it, with its open Nickel documents as the
-    /// editor holds them; once until a change.
-    fn evaluated(&mut self, root: &Path) -> std::result::Result<&Declaration, String> {
-        let drafts = self.drafts();
-        let encoding = self.encoding;
-        let project = self.projects.entry(root.to_owned()).or_default();
-        if project.evaluated.is_none() {
-            let evaluated = evaluation::declaration(root, &BTreeMap::new(), Pins::Offline, &drafts);
-            let errors = Errors {
-                declaration: root.join(DECLARATION),
-                drafts: &drafts,
-                encoding,
-            };
-            project.errors = match &evaluated {
-                Ok(declaration) => errors.refusals(root, declaration),
-                Err(error) => errors.failure(error),
-            };
-            project.evaluated = Some(evaluated.map_err(|error| error.to_string()));
-        }
-        match &project.evaluated {
-            Some(Ok(declaration)) => Ok(declaration),
-            Some(Err(message)) => Err(message.clone()),
-            None => Err("the project is not evaluated".to_owned()),
-        }
-    }
-
-    /// Publishes the errors evaluating a project, and clears what was published before.
-    fn diagnose(&mut self, root: &Path) -> Result<()> {
-        let _ = self.evaluated(root);
-        let project = self.projects.entry(root.to_owned()).or_default();
-        let mut errors = project.errors.clone();
-        errors.entry(root.join(DECLARATION)).or_default();
-        let diagnostics: BTreeMap<Url, Vec<Diagnostic>> = errors
-            .into_iter()
-            .filter_map(|(path, diagnostics)| Some((Url::from_file_path(path).ok()?, diagnostics)))
-            .collect();
-        let cleared: Vec<Url> = project
-            .published
-            .iter()
-            .filter(|uri| !diagnostics.contains_key(uri))
-            .cloned()
-            .collect();
-        project.published = diagnostics.keys().cloned().collect();
-        let published = cleared
-            .into_iter()
-            .map(|uri| (uri, Vec::new()))
-            .chain(diagnostics);
-        for (uri, diagnostics) in published {
-            let params = PublishDiagnosticsParams::new(uri, diagnostics, None);
-            self.connection
-                .sender
-                .send(Message::Notification(Notification::new(
-                    PublishDiagnostics::METHOD.to_owned(),
-                    params,
-                )))?;
+            let diagnostics = diagnostics.iter().map(diagnostic).collect();
+            self.send(Notification::new(
+                PublishDiagnostics::METHOD.to_owned(),
+                PublishDiagnosticsParams::new(uri, diagnostics, None),
+            ))?;
         }
         Ok(())
     }
-}
 
-/// Places the errors of one evaluation of a project. Nickel's language server reports the parse
-/// and type errors of `gens.ncl` itself and of every open file; gens reports the rest, at the
-/// places they point at, and atop `gens.ncl` when none of those is `gens.ncl` or open.
-struct Errors<'d> {
-    declaration: PathBuf,
-    drafts: &'d evaluation::Drafts,
-    encoding: Encoding,
-}
-
-impl Errors<'_> {
-    fn failure(&self, error: &Unevaluated) -> Placed {
-        let mut placed = Placed::new();
-        match error.report() {
-            Some(report) => self.reported(report, &mut placed),
-            None => self.atop(&mut placed, error.to_string(), Vec::new()),
-        }
-        placed
-    }
-
-    fn reported(&self, report: &Report, placed: &mut Placed) {
-        if report.raised == Raised::LoadingDeclaration {
-            return;
-        }
-        for finding in &report.findings {
-            let files = match report.raised {
-                Raised::Evaluating => finding.files(),
-                Raised::Loading | Raised::LoadingDeclaration => Vec::new(),
-            };
-            for file in &files {
-                placed
-                    .entry(file.path.clone())
-                    .or_default()
-                    .extend(self.found(finding, file));
-            }
-            if !files.iter().any(|file| self.shown(&file.path)) {
-                let message = if finding.message.is_empty() {
-                    report.text.clone()
-                } else {
-                    finding.said()
-                };
-                self.atop(placed, message, self.related(&finding.labels));
-            }
-        }
-    }
-
-    /// What a finding says in one file: its message at the first primary place there, or else at
-    /// the first, related to its places in other files; and a hint at each place that says
-    /// something of its own.
-    fn found(&self, finding: &Finding, file: &SourceFile) -> Vec<Diagnostic> {
-        let (here, elsewhere): (Vec<&Label>, Vec<&Label>) =
-            finding.labels.iter().partition(|label| label.file == *file);
-        let lines = Lines::new(&file.text);
-        let range = |label: &Label| lines.range(label.span.clone(), self.encoding);
-        let primary = here.iter().find(|label| label.role == Role::Primary);
-        let message = primary
-            .or(here.first())
-            .filter(|_| !finding.message.is_empty())
-            .map(|label| Diagnostic {
-                severity: Some(severity(finding.severity)),
-                related_information: Some(self.related(elsewhere)),
-                ..error(range(label), finding.said())
-            });
-        let hints = here
-            .iter()
-            .filter(|label| !label.message.is_empty())
-            .map(|label| Diagnostic {
-                severity: Some(DiagnosticSeverity::HINT),
-                ..error(range(label), label.message.clone())
-            });
-        message.into_iter().chain(hints).collect()
-    }
-
-    fn related<'l>(
-        &self,
-        labels: impl IntoIterator<Item = &'l Label>,
-    ) -> Vec<DiagnosticRelatedInformation> {
-        labels
-            .into_iter()
-            .filter_map(|label| {
-                let uri = Url::from_file_path(&label.file.path).ok()?;
-                let range = Lines::new(&label.file.text).range(label.span.clone(), self.encoding);
-                Some(DiagnosticRelatedInformation {
-                    location: Location { uri, range },
-                    message: label.message.clone(),
-                })
-            })
-            .collect()
-    }
-
-    /// The layout refusals a sync would report, at the values refused.
-    fn refusals(&self, root: &Path, declaration: &Declaration) -> Placed {
-        let mut placed = Placed::new();
-        let Ok(state) = state::load(root) else {
-            return placed;
-        };
-        let Ok(refused) = crate::sync::refusals(root, declaration, &state) else {
-            return placed;
-        };
-        for (file, unit, reason) in refused {
-            let message = format!("{file}#{unit}: {reason}");
-            let at = declaration
-                .definition(&Address::unit(file.clone(), unit.clone()))
-                .and_then(|defined| {
-                    let text = self.text(&defined.file)?;
-                    let range = Lines::new(&text).range(defined.span.clone(), self.encoding);
-                    Some((defined.file.clone(), range))
-                });
-            match at {
-                Some((path, range)) => {
-                    if !self.shown(&path) {
-                        let location = Url::from_file_path(&path).ok().map(|uri| {
-                            DiagnosticRelatedInformation {
-                                location: Location { uri, range },
-                                message: reason.to_owned(),
-                            }
-                        });
-                        self.atop(&mut placed, message.clone(), location.into_iter().collect());
-                    }
-                    placed.entry(path).or_default().push(error(range, message));
-                }
-                None => self.atop(&mut placed, message, Vec::new()),
-            }
-        }
-        placed
-    }
-
-    /// Whether a diagnostic published for a file is in sight: the file is `gens.ncl` or open.
-    fn shown(&self, path: &Path) -> bool {
-        path == self.declaration || self.drafts.contains_key(path)
-    }
-
-    fn atop(
-        &self,
-        placed: &mut Placed,
-        message: String,
-        related: Vec<DiagnosticRelatedInformation>,
-    ) {
-        let mut diagnostic = error(lsp_types::Range::default(), message);
-        diagnostic.related_information = (!related.is_empty()).then_some(related);
-        placed
-            .entry(self.declaration.clone())
-            .or_default()
-            .push(diagnostic);
-    }
-
-    fn text(&self, path: &Path) -> Option<String> {
-        self.drafts
-            .get(path)
-            .cloned()
-            .or_else(|| fs::read_to_string(path).ok())
+    fn send(&self, message: impl Into<Message>) -> Result<()> {
+        Ok(self.connection.sender.send(message.into())?)
     }
 }
 
-fn error(range: lsp_types::Range, message: String) -> Diagnostic {
-    Diagnostic {
-        range,
-        severity: Some(DiagnosticSeverity::ERROR),
-        source: Some(SOURCE.to_owned()),
-        message,
-        ..Diagnostic::default()
+/// A project evaluated as a check evaluates it, with the Nickel files the editor holds.
+fn evaluated(evaluating: &Evaluating) -> Evaluation {
+    let (root, drafts) = (evaluating.root(), evaluating.drafts());
+    match evaluation::declaration(root, &BTreeMap::new(), Pins::Offline, drafts) {
+        Ok(declaration) => Evaluation::Declared {
+            refused: refused(root, &declaration).unwrap_or_default(),
+            declaration,
+        },
+        Err(why) => Evaluation::Failed(match why.report() {
+            Some(report) => Failure::Reported(report.clone()),
+            None => Failure::Said(why.to_string()),
+        }),
     }
 }
 
-fn severity(severity: Severity) -> DiagnosticSeverity {
-    match severity {
-        Severity::Error => DiagnosticSeverity::ERROR,
-        Severity::Warning => DiagnosticSeverity::WARNING,
-        Severity::Information => DiagnosticSeverity::INFORMATION,
-        Severity::Hint => DiagnosticSeverity::HINT,
-    }
+/// The layout refusals a sync would report.
+fn refused(root: &Path, declaration: &Declaration) -> Result<Vec<Refused>> {
+    sync::refusals(root, declaration, &state::load(root)?)
 }
 
-fn is_nickel(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| extension == "ncl")
+/// What the last sync wrote into a file.
+fn recorded(path: &Path) -> Result<Option<Record>> {
+    let Some(root) = crate::root_of(path) else {
+        return Ok(None);
+    };
+    let Ok(file) = ProjectFile::within(&root, path) else {
+        return Ok(None);
+    };
+    let state = state::load(&root)?;
+    let written = state.get(&file).cloned();
+    Ok(written.map(|written| Record {
+        root,
+        file,
+        written,
+    }))
 }
 
-/// The table gens recorded of a keyed list that a file's `text` holds there at `index`.
-fn table(
-    written: &WrittenValues,
-    list: &Keys,
-    index: usize,
-    path: &Path,
-    text: &str,
-) -> Option<UnitPath> {
-    let mut recorded = written
-        .units
-        .keys()
-        .filter_map(|unit| match unit {
-            UnitPath::Declared(UnitSite::Listed(listed)) if unit.keys() == list => {
-                Some((unit, listed))
-            }
-            _ => None,
-        })
-        .peekable();
-    recorded.peek()?;
-    let held = data_at(path, text.to_owned(), list.as_slice()).ok()??;
-    let held = held.get(index)?;
-    recorded
-        .find(|(_, listed)| listed.names(held))
-        .map(|(unit, _)| unit.clone())
+fn held(listing: &Listing) -> Option<serde_json::Value> {
+    let text = listing.text().to_owned();
+    data_at(listing.file(), text, listing.list().as_slice()).ok()?
 }
 
-/// The root of the project whose `gens.ncl` a document is.
-fn declaration_root(uri: &Url) -> Option<PathBuf> {
-    let path = local(uri)?;
-    (path.file_name()? == DECLARATION).then(|| path.parent().map(Path::to_owned))?
-}
-
-/// The file a document is, canonical as project roots are.
-fn local(uri: &Url) -> Option<PathBuf> {
-    let path = uri.to_file_path().ok()?;
-    fs::canonicalize(&path).ok().or(Some(path))
+/// A trace as markdown, against the project as the editor holds it.
+fn traced(tracing: &Tracing) -> Option<String> {
+    let trace = trace::trace(
+        tracing.root(),
+        &tracing.basis(),
+        tracing.address(),
+        tracing.held(),
+        tracing.drafts(),
+    );
+    Some(gens_outputs::markdown(&trace.ok()?, |file| {
+        Url::from_file_path(file).ok().map(String::from)
+    }))
 }
 
 fn params<P: DeserializeOwned>(request: Request) -> Result<P> {
@@ -769,277 +374,97 @@ fn notify<P: DeserializeOwned>(notification: Notification) -> Result<P> {
     Ok(serde_json::from_value(notification.params)?)
 }
 
-fn to_json<T: serde::Serialize>(value: &T) -> Result<serde_json::Value> {
-    Ok(serde_json::to_value(value)?)
-}
-
-/// How positions count characters within a line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Encoding {
-    Utf8,
-    Utf16,
-}
-
-impl Encoding {
-    /// UTF-8 when the client offers it; UTF-16, which every client supports, otherwise.
-    fn negotiate(params: &InitializeParams) -> Self {
-        let offered = params
-            .capabilities
-            .general
-            .as_ref()
-            .and_then(|general| general.position_encodings.as_ref());
-        if offered.is_some_and(|offered| offered.contains(&PositionEncodingKind::UTF8)) {
-            Self::Utf8
-        } else {
-            Self::Utf16
-        }
-    }
-
-    fn kind(self) -> PositionEncodingKind {
-        match self {
-            Self::Utf8 => PositionEncodingKind::UTF8,
-            Self::Utf16 => PositionEncodingKind::UTF16,
-        }
-    }
-
-    fn width(self, char: char) -> usize {
-        match self {
-            Self::Utf8 => char.len_utf8(),
-            Self::Utf16 => char.len_utf16(),
-        }
-    }
-}
-
-/// A text by its lines, translating byte offsets and positions.
-struct Lines<'t> {
-    text: &'t str,
-    starts: Vec<usize>,
-}
-
-impl<'t> Lines<'t> {
-    fn new(text: &'t str) -> Self {
-        let starts = std::iter::once(0)
-            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
-            .collect();
-        Self { text, starts }
-    }
-
-    fn line(&self, line: usize) -> Option<&'t str> {
-        let start = *self.starts.get(line)?;
-        let end = self
-            .starts
-            .get(line + 1)
-            .map_or(self.text.len(), |end| end - 1);
-        self.text.get(start..end)
-    }
-
-    /// The byte offset of a position; past a line's end, its end.
-    fn offset(&self, position: Position, encoding: Encoding) -> Option<usize> {
-        let line = usize::try_from(position.line).ok()?;
-        let character = usize::try_from(position.character).ok()?;
-        let text = self.line(line)?;
-        let mut units = 0;
-        let within = text
-            .char_indices()
-            .find(|(_, char)| {
-                units += encoding.width(*char);
-                units > character
+/// An answer as the protocol writes it, or why there is none.
+fn response(answer: Answer) -> Result<serde_json::Value> {
+    let written = match answer {
+        Answer::Nothing => Ok(serde_json::Value::Null),
+        Answer::Failed(why) => return Err(why.into()),
+        Answer::Trace {
+            markdown,
+            range: named,
+        } => serde_json::to_value(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: markdown,
+            }),
+            range: named.map(range),
+        }),
+        Answer::Places(places) => {
+            let mut locations: Vec<Location> = places.iter().filter_map(location).collect();
+            serde_json::to_value(match locations.len() {
+                0 => None,
+                1 => locations.pop().map(GotoDefinitionResponse::Scalar),
+                _ => Some(GotoDefinitionResponse::Array(locations)),
             })
-            .map_or(text.len(), |(at, _)| at);
-        Some(self.starts[line] + within)
-    }
+        }
+    };
+    Ok(written?)
+}
 
-    fn position(&self, offset: usize, encoding: Encoding) -> Position {
-        let line = self.starts.partition_point(|start| *start <= offset) - 1;
-        let start = self.starts[line];
-        let before = self
-            .text
-            .get(start..offset.min(self.text.len()))
-            .unwrap_or("");
-        let character: usize = before.chars().map(|char| encoding.width(char)).sum();
-        Position::new(saturate(line), saturate(character))
-    }
-
-    fn range(&self, span: Range<usize>, encoding: Encoding) -> lsp_types::Range {
-        lsp_types::Range::new(
-            self.position(span.start, encoding),
-            self.position(span.end, encoding),
-        )
+fn diagnostic(diagnostic: &Diagnostic) -> lsp_types::Diagnostic {
+    let related: Vec<_> = diagnostic.related.iter().filter_map(related).collect();
+    lsp_types::Diagnostic {
+        range: range(diagnostic.range),
+        severity: Some(match diagnostic.severity {
+            Severity::Error => DiagnosticSeverity::ERROR,
+            Severity::Warning => DiagnosticSeverity::WARNING,
+            Severity::Information => DiagnosticSeverity::INFORMATION,
+            Severity::Hint => DiagnosticSeverity::HINT,
+        }),
+        source: Some(SOURCE.to_owned()),
+        message: diagnostic.message.clone(),
+        related_information: (!related.is_empty()).then_some(related),
+        ..lsp_types::Diagnostic::default()
     }
 }
 
-fn saturate(count: usize) -> u32 {
-    u32::try_from(count).unwrap_or(u32::MAX)
+fn related(related: &Related) -> Option<DiagnosticRelatedInformation> {
+    Some(DiagnosticRelatedInformation {
+        location: location(&related.place)?,
+        message: related.message.clone(),
+    })
+}
+
+fn location(place: &Place) -> Option<Location> {
+    Some(Location {
+        uri: Url::from_file_path(&place.file).ok()?,
+        range: range(place.range),
+    })
+}
+
+fn range(range: Range) -> lsp_types::Range {
+    let position = |position: Position| lsp_types::Position {
+        line: position.line,
+        character: position.character,
+    };
+    lsp_types::Range::new(position(range.start), position(range.end))
 }
 
 #[cfg(test)]
 mod tests {
-    use gens_nickel::Error;
-    use gens_outputs::Extent;
+    use std::os::unix::fs::symlink;
 
     use super::*;
 
-    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
-
-    /// An error at the first `marker` of a file's `text`, or of no place at all.
-    fn report(raised: Raised, at: Option<(&str, &str, &str)>) -> Unevaluated {
-        let label = at.and_then(|(path, text, marker)| {
-            let start = text.find(marker)?;
-            Some(Label {
-                role: Role::Primary,
-                file: SourceFile {
-                    path: path.into(),
-                    text: text.into(),
-                },
-                span: start..start + marker.len(),
-                message: String::new(),
-            })
-        });
-        let finding = Finding {
-            severity: Severity::Error,
-            message: "dynamic type error".to_owned(),
-            notes: vec!["a note".to_owned()],
-            labels: label.into_iter().collect(),
-        };
-        let report = Report {
-            text: "dynamic type error, rendered".to_owned(),
-            raised,
-            findings: vec![finding],
-        };
-        Error::from(report).into()
-    }
-
-    fn errors(encoding: Encoding) -> Errors<'static> {
-        static NONE: evaluation::Drafts = evaluation::Drafts::new();
-        Errors {
-            declaration: "/project/gens.ncl".into(),
-            drafts: &NONE,
-            encoding,
-        }
-    }
-
-    fn range(line: u32, from: u32, to: u32) -> lsp_types::Range {
-        lsp_types::Range::new(Position::new(line, from), Position::new(line, to))
-    }
-
     #[test]
-    fn an_evaluation_error_lands_where_it_points() {
-        let text = "{\n  \"😀\" = 1 + x }";
-        let error = report(
-            Raised::Evaluating,
-            Some(("/project/gens.ncl", text, "1 + x")),
-        );
-        for (encoding, from) in [(Encoding::Utf16, 9), (Encoding::Utf8, 11)] {
-            let placed = errors(encoding).failure(&error);
-            let [(path, found)] = Vec::from_iter(placed).try_into().unwrap();
-            assert_eq!(path, Path::new("/project/gens.ncl"));
-            let expected = Diagnostic {
-                related_information: Some(Vec::new()),
-                ..super::error(
-                    range(1, from, from + 5),
-                    "dynamic type error\na note".into(),
-                )
-            };
-            assert_eq!(found, [expected]);
-        }
-    }
-
-    #[test]
-    fn an_error_in_a_closed_file_also_lands_atop_gens_ncl() {
-        let at = Some(("/project/other.ncl", "{ a = 1 + \"x\" }", "\"x\""));
-        let placed = errors(Encoding::Utf16).failure(&report(Raised::Evaluating, at));
-        let there = &placed[Path::new("/project/other.ncl")];
-        assert_eq!(there[0].range, range(0, 10, 13));
-        let atop = &placed[Path::new("/project/gens.ncl")][0];
-        assert_eq!(atop.range, lsp_types::Range::default());
-        let related = atop.related_information.as_deref().unwrap_or_default();
-        assert_eq!(related[0].location.range, range(0, 10, 13));
-        assert!(related[0].location.uri.path().ends_with("/other.ncl"));
-    }
-
-    #[test]
-    fn an_error_loading_gens_ncl_is_left_to_nls() {
-        let at = Some(("/project/gens.ncl", "{ a = ", "="));
-        let error = report(Raised::LoadingDeclaration, at);
-        assert!(errors(Encoding::Utf16).failure(&error).is_empty());
-    }
-
-    #[test]
-    fn an_error_loading_another_file_lands_atop_gens_ncl_alone() {
-        let at = Some(("/project/broken.ncl", "{ a = ", "="));
-        let placed = errors(Encoding::Utf16).failure(&report(Raised::Loading, at));
-        let [(path, found)] = Vec::from_iter(placed).try_into().unwrap();
-        assert_eq!(path, Path::new("/project/gens.ncl"));
-        let related = found[0].related_information.as_deref().unwrap_or_default();
-        assert!(related[0].location.uri.path().ends_with("/broken.ncl"));
-    }
-
-    #[test]
-    fn an_error_of_no_place_lands_atop_gens_ncl() {
-        let placed = errors(Encoding::Utf16).failure(&report(Raised::Evaluating, None));
-        let expected = error(range(0, 0, 0), "dynamic type error\na note".into());
-        assert_eq!(placed[Path::new("/project/gens.ncl")], [expected]);
-    }
-
-    /// The unit located at the first character of `marker` in a project's `deny.toml`.
-    fn located(root: &Path, text: &str, marker: &str) -> Result<Option<String>> {
-        let (connection, _client) = Connection::memory();
-        let uri = Url::from_file_path(root.join("deny.toml")).map_err(|()| "no file URL")?;
-        let server = Server {
-            connection: &connection,
-            encoding: Encoding::Utf16,
-            documents: HashMap::from([(uri.clone(), text.to_owned())]),
-            projects: HashMap::new(),
-            pending: BTreeSet::new(),
-            due: None,
-        };
-        let offset = text.find(marker).ok_or("no marker")?;
-        let position = Lines::new(text).position(offset, server.encoding);
-        let document = lsp_types::TextDocumentIdentifier { uri };
-        let located = server.locate(&TextDocumentPositionParams::new(document, position))?;
-        Ok(located.and_then(|located| match located.address.extent {
-            Extent::Whole => None,
-            Extent::Unit(unit) => Some(unit.to_string()),
-        }))
-    }
-
-    #[test]
-    fn a_position_in_a_list_of_tables_is_in_the_table_recorded_or_the_list_owned_whole()
-    -> TestResult {
+    fn a_document_is_the_file_its_link_leads_to_until_every_name_of_it_closes()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let root = fs::canonicalize(dir.path())?;
-        fs::create_dir(root.join(".gens"))?;
-        fs::write(root.join("gens.ncl"), "{}")?;
-        fs::write(
-            root.join(".gens/state.ncl"),
-            r#"{ "deny.toml".origins = {
-                "deny[crate=\"redb\"]" = "deny/deny.redb",
-                skip = "deny/deny.skip",
-            } }"#,
-        )?;
-        let text = "[[deny]]\ncrate = \"regex\"\n\n[[deny]] # ours\ncrate = \"redb\"\nwrappers = [\"store\"]\n\n[[skip]]\nname = \"syn\"\n";
-        fs::write(root.join("deny.toml"), text)?;
-        for (marker, unit) in [
-            ("\"regex\"", None),
-            ("[[deny]] # ours", Some(r#"deny[crate="redb"]"#)),
-            ("\"store\"", Some(r#"deny[crate="redb"]"#)),
-            ("[[skip]]", Some("skip")),
-            ("\"syn\"", Some("skip")),
-        ] {
-            let found = located(&root, text, marker)?;
-            assert_eq!(found.as_deref(), unit, "{marker}");
-        }
+        fs::create_dir(root.join("project"))?;
+        symlink(root.join("project"), root.join("link"))?;
+        let uri = |name: &str| Url::from_file_path(root.join(name)).map_err(|()| "no file URL");
+        let (named, linked) = (uri("project/gens.ncl")?, uri("link/gens.ncl")?);
+        let file = Some(root.join("project/gens.ncl"));
+        let mut open = Documents::default();
+        assert_eq!(open.opened(linked.clone()), file);
+        fs::write(root.join("project/gens.ncl"), "{}")?;
+        assert_eq!(open.opened(named.clone()), file);
+        assert_eq!(open.closed(&linked), None);
+        assert_eq!(open.closed(&named), file);
+        assert_eq!(open.closed(&named), None);
+        symlink(root.join("project/gens.ncl"), root.join("other.ncl"))?;
+        assert_eq!(open.file(&uri("other.ncl")?), file);
         Ok(())
-    }
-
-    #[test]
-    fn positions_count_utf16_units_and_offsets_bytes() {
-        let lines = Lines::new("a = 1\nname = \"😀x\"\n");
-        let x = "a = 1\nname = \"😀".len();
-        assert_eq!(lines.position(x, Encoding::Utf16), Position::new(1, 10));
-        assert_eq!(lines.position(x, Encoding::Utf8), Position::new(1, 12));
-        assert_eq!(lines.offset(Position::new(1, 10), Encoding::Utf16), Some(x));
-        assert_eq!(lines.offset(Position::new(1, 12), Encoding::Utf8), Some(x));
-        assert_eq!(lines.offset(Position::new(0, 99), Encoding::Utf16), Some(5));
     }
 }

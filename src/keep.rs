@@ -11,7 +11,7 @@ use gens_registries::{Dir, RegistryName};
 
 use crate::Result;
 use crate::change;
-use crate::sync::{self, Action, Synced};
+use crate::sync::{self, Action, Failed, Synced};
 
 /// Syncs; to keep the values gens did not write, writes those `gens.ncl` can keep into it as
 /// overrides and syncs again, recording them as gens's; the first sync, in conflict, wrote nothing.
@@ -19,7 +19,7 @@ pub(crate) fn sync(
     root: &Path,
     registries: &BTreeMap<RegistryName, Dir>,
     settle: &Settle,
-) -> Result<(Synced, Vec<Kept>)> {
+) -> Result<(Synced, Vec<Kept>), Failed> {
     let synced = sync::sync(root, registries, Action::Apply, settle)?;
     let Settle::Keep(_) = settle else {
         return Ok((synced, Vec::new()));
@@ -28,7 +28,7 @@ pub(crate) fn sync(
     if overrides.is_empty() {
         return Ok((synced, kept));
     }
-    let current = fs::read_to_string(root.join(DECLARATION))?;
+    let current = fs::read_to_string(root.join(DECLARATION)).map_err(Box::from)?;
     let kept_in = gens_project::merged(&current, &overrides);
     change::replace(root, DECLARATION, &kept_in)?;
     let taken = Settle::Keep(kept.iter().map(|kept| kept.address().clone()).collect());

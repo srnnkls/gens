@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::Path;
 
+use gens_editor::Report;
 use gens_project::DECLARATION;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::{FieldDef, FieldPathElem, Record};
@@ -20,7 +21,6 @@ use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 use crate::error::Result;
 use crate::nickel::{self, Nickel};
 use crate::outputs::{LAYOUTS_FIELD, OUTPUTS, REQUIRES};
-use crate::report::Report;
 use crate::sources;
 
 /// Stands in for `gens.ncl` without its literal records, beside it so its imports resolve.

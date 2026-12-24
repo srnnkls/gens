@@ -146,7 +146,7 @@ pub struct Confirming<F> {
 /// A line of text to type.
 #[derive(Debug)]
 pub struct Typing<F> {
-    entry: Entry<F>,
+    kind: Line<F>,
     offered: String,
     refused: Option<String>,
 }
@@ -207,7 +207,7 @@ struct Choice<F> {
 
 /// What a typed line is.
 #[derive(Debug)]
-enum Entry<F> {
+enum Line<F> {
     Text(Subject<F>),
     Term(Expression<F>),
 }
@@ -258,16 +258,16 @@ impl<F> Wanted<F> {
             field,
             within,
         };
-        let (entry, offered) = match form {
+        let (kind, offered) = match form {
             Form::Choice {
                 variants,
                 suggested,
             } => return Choice { subject, variants }.ask(suggested, None),
             Form::Switch { suggested } => return subject.confirm(suggested, None),
-            Form::Text { suggested } => (Entry::Text(subject), suggested),
-            Form::Term { suggested } => (Entry::Term(Expression::Value(subject)), suggested),
+            Form::Text { suggested } => (Line::Text(subject), suggested),
+            Form::Term { suggested } => (Line::Term(Expression::Value(subject)), suggested),
         };
-        entry.ask(offered, None)
+        kind.ask(offered, None)
     }
 }
 
@@ -351,10 +351,10 @@ impl<F> Choice<F> {
     }
 }
 
-impl<F> Entry<F> {
+impl<F> Line<F> {
     fn ask(self, offered: String, refused: Option<String>) -> Step<F> {
         Step::Ask(Asking::Type(Typing {
-            entry: self,
+            kind: self,
             offered,
             refused,
         }))
@@ -470,10 +470,10 @@ impl<F> Typing<F> {
     /// What to ask.
     #[must_use]
     pub fn question(&self) -> Question {
-        match &self.entry {
-            Entry::Text(subject) => subject.question(None),
-            Entry::Term(Expression::Value(subject)) => subject.question(Some(&subject.contracts)),
-            Entry::Term(Expression::Data(choice, variant)) => {
+        match &self.kind {
+            Line::Text(subject) => subject.question(None),
+            Line::Term(Expression::Value(subject)) => subject.question(Some(&subject.contracts)),
+            Line::Term(Expression::Data(choice, variant)) => {
                 let subject = &choice.subject;
                 let path = format!("{}, the data of {variant}", subject.path.dotted());
                 Question {
@@ -494,20 +494,20 @@ impl<F> Typing<F> {
     /// Goes on with what was typed, or nothing.
     #[must_use]
     pub fn typed(self, line: Option<String>) -> Step<F> {
-        let Self { entry, offered, .. } = self;
-        match (entry, line) {
-            (Entry::Text(subject), Some(line)) if !line.trim().is_empty() => {
+        let Self { kind, offered, .. } = self;
+        match (kind, line) {
+            (Line::Text(subject), Some(line)) if !line.trim().is_empty() => {
                 Step::Check(Checking(Candidate::Text(subject, line)))
             }
-            (Entry::Term(of), Some(line)) if !line.trim().is_empty() => {
+            (Line::Term(of), Some(line)) if !line.trim().is_empty() => {
                 Step::Check(Checking(Candidate::Expression(of, line)))
             }
-            (Entry::Text(subject) | Entry::Term(Expression::Value(subject)), _)
+            (Line::Text(subject) | Line::Term(Expression::Value(subject)), _)
                 if subject.optional =>
             {
                 subject.answered(None)
             }
-            (entry, blank) => entry.ask(blank.unwrap_or(offered), Some(UNANSWERED.to_owned())),
+            (kind, blank) => kind.ask(blank.unwrap_or(offered), Some(UNANSWERED.to_owned())),
         }
     }
 }
@@ -541,7 +541,7 @@ impl<F> Checking<F> {
             (Candidate::Text(subject, typed), Ok(())) => subject.answered(Some(Term::Text(typed))),
             (Candidate::Text(subject, typed), Err(why)) => {
                 let refused = subject.refusal(&why);
-                Entry::Text(subject).ask(typed, Some(refused))
+                Line::Text(subject).ask(typed, Some(refused))
             }
             (Candidate::Expression(of, typed), Ok(())) => of.taken(Term::Source(typed)),
             (Candidate::Expression(of, typed), Err(refused)) => {
@@ -550,7 +550,7 @@ impl<F> Checking<F> {
             (Candidate::Fallback { of, typed, .. }, Ok(())) => of.taken(Term::Text(typed)),
             (Candidate::Fallback { of, typed, refused }, Err(_)) => {
                 let refused = of.subject().refusal(&refused);
-                Entry::Term(of).ask(typed, Some(refused))
+                Line::Term(of).ask(typed, Some(refused))
             }
             (Candidate::Variant(choice, variant, data), Ok(())) => {
                 choice.subject.answered(Some(variant.with(data)))
@@ -594,7 +594,7 @@ impl<F> Opening<F> {
         let Self { choice, variant } = self;
         match data {
             Data::Whole { suggested } => {
-                Entry::Term(Expression::Data(choice, variant)).ask(suggested, None)
+                Line::Term(Expression::Data(choice, variant)).ask(suggested, None)
             }
             Data::Record { given, wanted } => choice.fill(variant, given, wanted.into_iter()),
         }
