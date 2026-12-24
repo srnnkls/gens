@@ -8,53 +8,69 @@ use std::sync::Arc;
 
 /// An error with the places it points at.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Report {
+pub struct Report {
     /// The error as printed, with the lines it points at where Nickel renders them.
-    pub(crate) text: String,
-    pub(crate) raised: Raised,
-    pub(crate) findings: Vec<Finding>,
+    pub text: String,
+    /// What Nickel did when it raised it.
+    pub raised: Raised,
+    /// Its messages.
+    pub findings: Vec<Finding>,
 }
 
 /// What Nickel did when it raised an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Raised {
+pub enum Raised {
     /// Parsed, typechecked or imported `gens.ncl` itself, whose errors Nickel's language server
     /// reports.
     LoadingDeclaration,
     /// Parsed, typechecked or imported another file.
     Loading,
+    /// Evaluated what the files hold.
     Evaluating,
 }
 
 /// One message of an error, and its places.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Finding {
-    pub(crate) severity: Severity,
+pub struct Finding {
+    /// How severe it is.
+    pub severity: Severity,
     /// Empty for one that only says something at its places.
-    pub(crate) message: String,
-    pub(crate) notes: Vec<String>,
-    pub(crate) labels: Vec<Label>,
+    pub message: String,
+    /// What explains the message.
+    pub notes: Vec<String>,
+    /// Its places.
+    pub labels: Vec<Label>,
 }
 
+/// How severe a finding is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Severity {
+pub enum Severity {
+    /// Nothing can be read or written until it is gone.
     Error,
+    /// Something is likely wrong.
     Warning,
+    /// Something is worth knowing.
     Information,
+    /// Something can be written better.
     Hint,
 }
 
 /// What a finding says at one place.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Label {
-    pub(crate) role: Role,
-    pub(crate) file: SourceFile,
-    pub(crate) span: Range<usize>,
-    pub(crate) message: String,
+pub struct Label {
+    /// What the place is to the finding.
+    pub role: Role,
+    /// The file it lies in.
+    pub file: SourceFile,
+    /// Its bytes in the file's text.
+    pub span: Range<usize>,
+    /// What the finding says there, empty for nothing.
+    pub message: String,
 }
 
+/// What a place is to a finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Role {
+pub enum Role {
     /// Where the error is.
     Primary,
     /// What explains it.
@@ -63,14 +79,17 @@ pub(crate) enum Role {
 
 /// A file as Nickel read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SourceFile {
-    pub(crate) path: PathBuf,
-    pub(crate) text: Arc<str>,
+pub struct SourceFile {
+    /// Where it lies.
+    pub path: PathBuf,
+    /// What it held.
+    pub text: Arc<str>,
 }
 
 impl Finding {
     /// The files its places lie in, each once.
-    pub(crate) fn files(&self) -> Vec<&SourceFile> {
+    #[must_use]
+    pub fn files(&self) -> Vec<&SourceFile> {
         let mut files = Vec::new();
         for label in &self.labels {
             if !files.contains(&&label.file) {
@@ -81,7 +100,8 @@ impl Finding {
     }
 
     /// The message and its notes.
-    pub(crate) fn said(&self) -> String {
+    #[must_use]
+    pub fn said(&self) -> String {
         std::iter::once(&self.message)
             .chain(&self.notes)
             .map(String::as_str)

@@ -6,8 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub(crate) use gens_registries::Manifest;
-use gens_registries::{Fields, Forges, Inside, NotARegistry, Registry, RegistryName};
+use gens_registries::{Fields, Forges, Inside, Manifest, NotARegistry, Registry, RegistryName};
 use meros::Value;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
@@ -27,44 +26,68 @@ const PACKAGES: &str = "packages";
 /// The fields a manifest reads, which hold no package.
 pub(crate) const FIELDS: [&str; 4] = [FIELD, GENS, NAME, PACKAGES];
 /// The file at a registry's root declaring what the registry is and needs.
-pub(crate) const MANIFEST: &str = "gens.ncl";
+pub const MANIFEST: &str = "gens.ncl";
 
+/// A `gens.ncl` that declares its registries or itself in no form gens reads.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum BadManifest {
+pub enum BadManifest {
+    /// The oldest gens it works with is no string.
     #[error("`{GENS}` is a version, as in \"0.1\"")]
     Gens,
+    /// Its name is no string.
     #[error("`{NAME}` is a string, as in \"loqui\"")]
     Name,
+    /// Its entries are no record.
     #[error("`{PACKAGES}` maps entries to directories")]
     Packages,
+    /// An entry leads outside the registry.
     #[error("`{PACKAGES}.{0}` is a directory inside the registry")]
     Entry(String),
+    /// It declares a registry in no form gens reads.
     #[error("registry {name}: {why}")]
-    Registry { name: String, why: BadRegistry },
+    Registry {
+        /// The registry's name.
+        name: String,
+        /// What is wrong with it.
+        why: BadRegistry,
+    },
+    /// A field is declared and given no value.
     #[error("`{0}` has no value")]
     NoValue(String),
+    /// A field is computed, which gens does not evaluate before the imports resolve.
     #[error("`{0}` holds literal data only")]
     Computed(String),
+    /// A field's name is computed.
     #[error("literal field names only")]
     ComputedName,
+    /// A field is given two values.
     #[error("`{0}` is defined twice")]
     Twice(String),
 }
 
+/// A registry declared in no form gens reads.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum BadRegistry {
+pub enum BadRegistry {
+    /// It is something else than a record.
     #[error("expected a record")]
     NoRecord,
+    /// A field is something else than a string.
     #[error("`{0}` is a string")]
     NoString(String),
+    /// gens knows no such field.
     #[error("unknown field `{0}`")]
     Unknown(String),
+    /// Its fields name no registry together.
     #[error(transparent)]
     Undeclared(#[from] NotARegistry),
 }
 
 /// The manifest of the registry at `dir`, empty when the registry has none.
-pub(crate) fn manifest_in(dir: &Path, forges: &Forges) -> Result<Manifest> {
+///
+/// # Errors
+///
+/// It cannot be read, is no Nickel, or declares the registry in no form gens reads.
+pub fn manifest_in(dir: &Path, forges: &Forges) -> Result<Manifest> {
     let file = dir.join(MANIFEST);
     if !file.is_file() {
         return Ok(Manifest::default());
@@ -307,7 +330,7 @@ mod tests {
         let ast = sources
             .parse_nickel(&alloc, file)
             .map_err(|errors| format!("{errors:?}"))?;
-        Ok(declared(&ast, &gens_git::forges())?)
+        Ok(declared(&ast, &std::iter::empty().collect())?)
     }
 
     #[test]

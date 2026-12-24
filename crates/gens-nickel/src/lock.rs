@@ -8,16 +8,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::data::{self, Printed, Unreadable};
 
-pub(crate) const LOCK: &str = "gens.lock";
+/// The file a project's pins are kept in, below its root.
+pub const LOCK: &str = "gens.lock";
 const HEADER: &str =
     "Written by gens: the commit each git registry is pinned to. `gens update` moves pins.";
 
+/// Why a project's `gens.lock` cannot be read.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum LockError {
+pub enum LockError {
+    /// It holds other data than gens writes.
     #[error(transparent)]
     Unreadable(#[from] Unreadable),
+    /// A registry's pin is no commit.
     #[error("{LOCK}: registry {key}: {why}; delete its entry there, and a sync pins it anew")]
-    Commit { key: RegistryKey, why: NotACommit },
+    Commit {
+        /// The registry.
+        key: RegistryKey,
+        /// What is wrong with its pin.
+        why: NotACommit,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -80,7 +89,11 @@ impl PinRecord {
 }
 
 /// A project's pins, or nothing when it has no `gens.lock`.
-pub(crate) fn read(root: &Path) -> Result<Option<Lock>, LockError> {
+///
+/// # Errors
+///
+/// The file holds other data than gens writes.
+pub fn read(root: &Path) -> Result<Option<Lock>, LockError> {
     let Some(LockRecord { registries }) = data::read(&root.join(LOCK))? else {
         return Ok(None);
     };
@@ -96,7 +109,11 @@ pub(crate) fn read(root: &Path) -> Result<Option<Lock>, LockError> {
 }
 
 /// The text of the `gens.lock` holding a project's pins.
-pub(crate) fn text(lock: &Lock) -> Printed<String> {
+///
+/// # Errors
+///
+/// A URL has no Nickel form.
+pub fn text(lock: &Lock) -> Printed<String> {
     let registries = lock
         .iter()
         .map(|(key, pin)| (key.to_string(), pin.into()))

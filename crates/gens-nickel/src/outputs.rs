@@ -28,28 +28,58 @@ pub(crate) const REQUIRES: &str = "requires";
 /// The field of `gens.ncl` that sets the layouts' options.
 pub(crate) const LAYOUTS_FIELD: &str = "layouts";
 
+/// An output of a package gens cannot write.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum BadOutput {
+pub enum BadOutput {
+    /// A package's `outputs` has no value at a name in it.
     #[error("{package}: no output {key}")]
-    Missing { package: String, key: String },
+    Missing {
+        /// The package.
+        package: String,
+        /// The output's name.
+        key: String,
+    },
+    /// A file a layout owns is given a text.
     #[error("{package}: {file} has a layout, which places values into it; its output is a record")]
-    Placed { package: String, file: String },
+    Placed {
+        /// The package.
+        package: String,
+        /// The file.
+        file: String,
+    },
+    /// A file written by its values is marked executable.
     #[error(
         "{package}: {file} is marked gens.Executable, which marks only a file written whole as text"
     )]
-    Executable { package: String, file: String },
+    Executable {
+        /// The package.
+        package: String,
+        /// The file.
+        file: String,
+    },
+    /// An output is something else than a record of files.
     #[error("an output is a record of files")]
     NoFiles,
+    /// A file is declared and given no values.
     #[error("{0}: no values")]
     NoValues(String),
+    /// A file is given neither a record of values nor a text.
     #[error("{0}: expected a record of values, or text")]
     NoRecord(String),
+    /// A name is no file of the project.
     #[error(transparent)]
     File(#[from] FileError),
+    /// A file written by its values has no format gens writes.
     #[error(transparent)]
     Format(#[from] NoFormat),
+    /// A value of a file has a form gens cannot write.
     #[error("{file}#{why}")]
-    Unit { file: ProjectFile, why: BadUnit },
+    Unit {
+        /// The file.
+        file: ProjectFile,
+        /// The value, and what is wrong with it.
+        why: BadUnit,
+    },
 }
 
 /// How outputs are placed into the project's files: `gens.place` given the core library's layouts,

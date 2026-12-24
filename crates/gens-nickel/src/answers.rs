@@ -16,7 +16,7 @@ use crate::project;
 
 /// The field of a value asked for, and the value its default suggests.
 #[derive(Debug, Clone)]
-pub(crate) struct Known {
+pub struct Known {
     field: Field,
     suggested: Option<NickelValue>,
 }

@@ -14,36 +14,54 @@ use serde::{Deserialize, Serialize};
 
 use crate::data::{self, Printed, Unreadable};
 
-pub(crate) const STATE: &str = ".gens/state.ncl";
+/// The file what gens last wrote is kept in, below the project's root.
+pub const STATE: &str = ".gens/state.ncl";
 const HEADER: &str =
     "Written by gens sync: what it wrote into each file, and where each value came from.";
 
 type Result<T, E = BadRecord> = std::result::Result<T, E>;
 
+/// Why a project's `.gens/state.ncl` cannot be read.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum StateError {
+pub enum StateError {
+    /// It holds other data than gens writes.
     #[error(transparent)]
     Unreadable(#[from] Unreadable),
+    /// It names something else than a file of the project.
     #[error("{STATE}: {0}")]
     File(#[from] FileError),
+    /// What it records of a file is nothing gens writes.
     #[error("{STATE}: {file}: {why}")]
-    Record { file: ProjectFile, why: BadRecord },
+    Record {
+        /// The file.
+        file: ProjectFile,
+        /// What is wrong with its record.
+        why: BadRecord,
+    },
 }
 
+/// A record of a file gens does not write.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum BadRecord {
+pub enum BadRecord {
+    /// It holds a text and values.
     #[error("recorded both as a file written whole and by its values")]
     Twofold,
+    /// It holds a text gens keeps for more than one reason.
     #[error("a file written whole is one of seeded, adopted and merged")]
     KeptTwice,
+    /// It names no package output.
     #[error(transparent)]
     Origin(#[from] MalformedOrigin),
+    /// It names no value of a file.
     #[error(transparent)]
     Unit(#[from] MalformedUnit),
+    /// It holds no hash of a text.
     #[error(transparent)]
     Hash(#[from] NotAHash),
+    /// It names no commit of a registry.
     #[error(transparent)]
     Commit(#[from] NotACommit),
+    /// It holds values of a file whose format gens does not write.
     #[error(transparent)]
     Format(#[from] NoFormat),
 }
@@ -333,7 +351,11 @@ impl From<&Container> for ContainerRecord {
 }
 
 /// What gens last wrote into a project's files; nothing before its first sync.
-pub(crate) fn load(root: &Path) -> Result<State, StateError> {
+///
+/// # Errors
+///
+/// The file holds other data than gens writes.
+pub fn load(root: &Path) -> Result<State, StateError> {
     let files: BTreeMap<PathBuf, FileRecord> = data::read(&root.join(STATE))?.unwrap_or_default();
     files
         .into_iter()
@@ -348,7 +370,11 @@ pub(crate) fn load(root: &Path) -> Result<State, StateError> {
 }
 
 /// The text of `.gens/state.ncl` holding a state.
-pub(crate) fn text(state: &State) -> Printed<String> {
+///
+/// # Errors
+///
+/// A file's path or a value has no Nickel form.
+pub fn text(state: &State) -> Printed<String> {
     let files: BTreeMap<&Path, FileRecord> = state
         .iter()
         .map(|(file, written)| (file.as_path(), written.into()))

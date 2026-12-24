@@ -15,9 +15,10 @@ use serde::ser::{
 };
 use serde::{Serialize, Serializer};
 
+/// A data file that is no Nickel, or holds other data than gens writes into it.
 #[derive(Debug, thiserror::Error)]
 #[error("{}: {why:?}", .file.display())]
-pub(crate) struct Unreadable {
+pub struct Unreadable {
     file: PathBuf,
     why: Box<EvalOrDeserError>,
 }
@@ -39,7 +40,11 @@ pub(crate) fn file<T: Serialize>(comment: &str, data: &T) -> Printed<String> {
 }
 
 /// Data as Nickel source.
-pub(crate) fn print<T: Serialize + ?Sized>(data: &T) -> Printed<String> {
+///
+/// # Errors
+///
+/// It has no Nickel form.
+pub fn print<T: Serialize + ?Sized>(data: &T) -> Printed<String> {
     let mut printer = Printer::default();
     data.serialize(&mut printer)?;
     Ok(printer.out)
@@ -50,7 +55,7 @@ pub(crate) type Printed<T = ()> = Result<T, Unprintable>;
 
 /// A value with no Nickel form, such as bytes or a record key that is not a string.
 #[derive(Debug)]
-pub(crate) struct Unprintable(String);
+pub struct Unprintable(String);
 
 impl fmt::Display for Unprintable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

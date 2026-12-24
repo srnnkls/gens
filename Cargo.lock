@@ -907,10 +907,10 @@ name = "gens"
 version = "0.4.4"
 dependencies = [
  "clap",
- "codespan-reporting",
  "dirs",
  "gens-files",
  "gens-git",
+ "gens-nickel",
  "gens-outputs",
  "gens-project",
  "gens-registries",
@@ -919,7 +919,6 @@ dependencies = [
  "lsp-server",
  "lsp-types",
  "meros",
- "nickel-lang-core",
  "saphyr-parser 0.4.1",
  "semver",
  "serde",
@@ -947,6 +946,22 @@ version = "0.4.4"
 dependencies = [
  "gens-registries",
  "phora",
+ "thiserror",
+]
+
+[[package]]
+name = "gens-nickel"
+version = "0.4.4"
+dependencies = [
+ "codespan-reporting",
+ "gens-outputs",
+ "gens-project",
+ "gens-registries",
+ "meros",
+ "nickel-lang-core",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror",
 ]
 

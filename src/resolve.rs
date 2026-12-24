@@ -12,19 +12,19 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use gens_nickel::{
+    INDEX, MANIFEST, generated,
+    lock::{self, LOCK},
+};
 use gens_project::DECLARATION;
 use gens_registries::{Pins, Registry};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::cache;
-use crate::generated;
 use crate::graph;
 use crate::host::Access;
-use crate::lock::{self, LOCK};
-use crate::nickel::INDEX;
 use crate::registry;
-use crate::sources::MANIFEST;
 
 /// What gens answers for a file: its project's resolution, or `"NotHandled"`, which leaves the
 /// file to the language server.

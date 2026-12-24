@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use gens_nickel::{Finding, Label, Raised, Report, Role, Severity, SourceFile, data_at, state};
 use gens_outputs::{
     Address, Basis, Declaration, Definition, Keys, ProjectFile, UnitPath, UnitSite, Written,
     WrittenValues,
@@ -32,10 +33,7 @@ use serde::de::DeserializeOwned;
 
 use crate::Result;
 use crate::locate::{self, Step};
-use crate::nickel::data_at;
 use crate::registry::{self, Unevaluated};
-use crate::report::{Finding, Label, Raised, Report, Role, Severity, SourceFile};
-use crate::state;
 use crate::trace;
 
 /// Serves the language server over stdin and stdout until the client shuts it down.
@@ -876,10 +874,10 @@ fn saturate(count: usize) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use gens_nickel::Error;
     use gens_outputs::Extent;
 
     use super::*;
-    use crate::error::Error;
 
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 

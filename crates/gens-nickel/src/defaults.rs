@@ -25,9 +25,10 @@ const ROUTING: [&str; 2] = ["requires", "outputs"];
 /// The fields of gens's core library that read the project.
 const PROJECT: [&str; 5] = ["facts", "files", "glob", "paths", "host"];
 
+/// A package that declares a value a project cannot override.
 #[derive(Debug, thiserror::Error)]
 #[error("registry {registry}: {why}")]
-pub(crate) struct BadPackage {
+pub struct BadPackage {
     registry: String,
     why: Undefaulted,
 }
@@ -228,7 +229,11 @@ fn undefaulted(
 
 /// Fails naming a field in the Nickel `files` of a registry at `dir` that `gens.defaults` would
 /// strip of its annotations.
-pub(crate) fn keep_marks(
+///
+/// # Errors
+///
+/// There is such a field, or a file is no Nickel.
+pub fn keep_marks(
     nickel: &mut Nickel,
     registry: &str,
     dir: &Path,

@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use gens_nickel::state;
 use gens_outputs::{
     Change, Decided, Declaration, Ended, Found, HeldFile, Offset, PlannedText, ProjectFile, Settle,
     State, Stop, Sync, TextDecision, TextHash, TextStep, UnitPath, WholeFile, Writes,
@@ -13,7 +14,6 @@ use meros::{Force, Plan, ReadError};
 
 use crate::Result;
 use crate::registry::{self, Drafts};
-use crate::state;
 use crate::store;
 use crate::trace;
 

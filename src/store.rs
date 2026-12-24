@@ -2,13 +2,15 @@
 
 use std::path::Path;
 
+use gens_nickel::{
+    lock::{self, LOCK},
+    state::{self, STATE},
+};
 use gens_outputs::State;
 use gens_registries::LockChange;
 
 use crate::Result;
 use crate::change;
-use crate::lock::{self, LOCK};
-use crate::state::{self, STATE};
 
 pub(crate) fn change_lock(root: &Path, change: &LockChange) -> Result<()> {
     match change {

@@ -1,0 +1,26 @@
+[package]
+name = "gens-nickel"
+description = "Reads a project and its registries with Nickel, and prints what gens keeps as Nickel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+codespan-reporting = "0.13"
+gens-outputs.workspace = true
+gens-project.workspace = true
+gens-registries.workspace = true
+meros.workspace = true
+nickel-lang-core = { version = "0.19.0", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -30,12 +30,13 @@ use crate::error::{Error, Result};
 use crate::report::{Finding, Label as Labelled, Raised, Report, Role, Severity, SourceFile};
 
 /// The file `import <package>` loads.
-pub(crate) const INDEX: &str = "main.ncl";
+pub const INDEX: &str = "main.ncl";
 
 /// The tag `gens.Keyed` puts on a record.
 const KEYED: &str = "Keyed";
 
-pub(crate) struct Nickel {
+/// Nickel, with the files it read and the packages it knows.
+pub struct Nickel {
     context: VmContext<CacheHub, CacheImpl>,
 }
 
@@ -51,7 +52,7 @@ impl Nickel {
     /// Makes `import <name>` load `<dir>/main.ncl`: from the files gens loads, the directory
     /// `top_level` gives the name; from a package's `main.ncl`, the one `packages` gives the
     /// package's directory and the name.
-    pub(crate) fn packages(
+    pub fn packages(
         &mut self,
         top_level: BTreeMap<String, PathBuf>,
         packages: BTreeMap<(PathBuf, String), PathBuf>,
@@ -188,7 +189,7 @@ impl Nickel {
 
     /// Stands in source for a file, in the format its extension names, Nickel when it names none;
     /// read wherever the file is imported or loaded.
-    pub(crate) fn source(&mut self, path: &Path, text: String) {
+    pub fn source(&mut self, path: &Path, text: String) {
         let format = InputFormat::from_path(path).unwrap_or_default();
         self.context
             .import_resolver
@@ -380,11 +381,11 @@ impl Nickel {
 
 /// The value at a path of keys in a data file whose text is `text`, evaluated as plain data;
 /// nothing where a key is missing.
-pub(crate) fn data_at(
-    path: &Path,
-    text: String,
-    keys: &[String],
-) -> Result<Option<serde_json::Value>> {
+///
+/// # Errors
+///
+/// The text is no data in the format the file's name gives it.
+pub fn data_at(path: &Path, text: String, keys: &[String]) -> Result<Option<serde_json::Value>> {
     let mut nickel = Nickel::default();
     nickel.source(path, text);
     let mut value = nickel.load(path)?;

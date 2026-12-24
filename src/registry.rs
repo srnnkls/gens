@@ -5,6 +5,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use gens_files::LookUpError;
+use gens_nickel::{
+    Error, INDEX, Loaded, MANIFEST, Nickel, Report, Unfilled, data::Unprintable, generated,
+    keep_marks, lookup_names, manifest_in, project,
+};
 use gens_outputs::{Declaration, NotMerged, Overlap, Packages, Places, Proposals, Provenance};
 use gens_project::{BadLookup, DECLARATION, FILES, GLOB, Lookups, PATHS};
 use gens_registries::{
@@ -12,19 +16,8 @@ use gens_registries::{
 };
 
 use crate::cache;
-use crate::data::Unprintable;
-use crate::defaults;
-use crate::error::Error;
-use crate::evaluation::Loaded;
-use crate::generated;
 use crate::graph;
 use crate::host::{self, Access};
-use crate::lookups::lookup_names;
-use crate::nickel::{INDEX, Nickel};
-use crate::project;
-use crate::report::Report;
-use crate::sources::{self, MANIFEST};
-use crate::unset::Unfilled;
 
 type Result<T, E = Unevaluated> = std::result::Result<T, E>;
 
@@ -209,7 +202,7 @@ pub(crate) fn imports(
 /// A registry's Nickel files: its manifest and those under each entry's directory, or every one
 /// under the registry when its manifest names no entries.
 pub(crate) fn sources(dir: &Path) -> Result<Vec<PathBuf>> {
-    let packages = sources::manifest_in(dir, &gens_git::forges())?.packages;
+    let packages = manifest_in(dir, &gens_git::forges())?.packages;
     if packages.is_empty() {
         return Ok(gens_files::nickel_files(dir)?);
     }
@@ -244,7 +237,7 @@ fn load(
     for (key, found) in &graph {
         if graph.declares(key) {
             let dir = graph::path(&found.dir);
-            defaults::keep_marks(&mut nickel, key.as_str(), dir, &sources(dir)?)?;
+            keep_marks(&mut nickel, key.as_str(), dir, &sources(dir)?)?;
         }
     }
     Ok((graph, read, Loaded::new(nickel, root)?))

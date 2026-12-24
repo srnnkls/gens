@@ -17,6 +17,10 @@ name = "gens-git"
 release = false
 
 [[package]]
+name = "gens-nickel"
+release = false
+
+[[package]]
 name = "gens-outputs"
 release = false
 

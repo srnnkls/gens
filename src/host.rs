@@ -5,8 +5,9 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gens_nickel::data;
+
 use crate::Result;
-use crate::data;
 
 /// The package serving `gens.host`.
 pub(crate) const HOST: &str = "host";

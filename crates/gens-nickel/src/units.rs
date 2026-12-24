@@ -15,9 +15,10 @@ use nickel_lang_core::term::record::Field;
 use crate::nickel::{self, Line, Sources};
 use crate::outputs::BadOutput;
 
+/// A value of a file in a form gens cannot write.
 #[derive(Debug, thiserror::Error)]
 #[error("{at}: {why}")]
-pub(crate) struct BadUnit {
+pub struct BadUnit {
     at: Keys,
     why: Unfit,
 }

@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/gens-files", "crates/gens-git", "crates/gens-outputs", "crates/gens-project", "crates/gens-registries"]
+members = [".", "crates/gens-files", "crates/gens-git", "crates/gens-nickel", "crates/gens-outputs", "crates/gens-project", "crates/gens-registries"]
 resolver = "3"
 
 [workspace.package]
@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 gens-files = { path = "crates/gens-files" }
 gens-git = { path = "crates/gens-git" }
+gens-nickel = { path = "crates/gens-nickel" }
 gens-outputs = { path = "crates/gens-outputs" }
 gens-project = { path = "crates/gens-project" }
 gens-registries = { path = "crates/gens-registries" }
@@ -67,14 +68,13 @@ publish.workspace = true
 [dependencies]
 gens-files.workspace = true
 gens-git.workspace = true
+gens-nickel.workspace = true
 gens-outputs.workspace = true
 gens-project.workspace = true
 gens-registries.workspace = true
 meros.workspace = true
 dirs = "6.0.0"
 toml = "1.1.2"
-codespan-reporting = "0.13"
-nickel-lang-core = { version = "0.19.0", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

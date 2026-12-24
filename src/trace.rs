@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use gens_nickel::state;
 use gens_outputs::{Address, Basis, HeldFile, Trace, Tracing};
 
 use crate::Result;
-use crate::state;
 use crate::sync;
 
 /// Traces an address: every value it covers, by the plan of the next sync, or by the record of

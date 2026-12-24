@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use gens_nickel::project;
 use gens_outputs::{Address, Change, DataFormat, Extent, Settle, UnitPath};
 use gens_project::{DECLARATION, Held, Kept, Term};
 use gens_registries::{Dir, RegistryName};
 
 use crate::Result;
 use crate::change;
-use crate::project;
 use crate::sync::{self, Action, Synced};
 
 /// Syncs; to keep the values gens did not write, writes those `gens.ncl` can keep into it as

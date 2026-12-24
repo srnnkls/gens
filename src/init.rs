@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::{env, fs};
 
+use gens_nickel::{lock::LOCK, project};
 use gens_project::{
     Captured, Cleared, DECLARATION, Draft, FieldPath, Filled, Given, ImportName, Named, Setting,
     Term,
@@ -17,8 +18,6 @@ use crate::change::{self, Before, Change};
 use crate::cli::InitArgs;
 use crate::graph;
 use crate::keep;
-use crate::lock::LOCK;
-use crate::project;
 use crate::registry;
 
 pub(crate) fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {

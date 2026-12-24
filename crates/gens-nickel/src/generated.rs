@@ -11,7 +11,11 @@ use crate::data::{self, Printed};
 use crate::nickel::INDEX;
 
 /// The texts of `gens.files`, `gens.glob` and `gens.paths`, by name.
-pub(crate) fn lookups(found: &Found) -> Printed<[(&'static str, String); 3]> {
+///
+/// # Errors
+///
+/// A text has no Nickel form.
+pub fn lookups(found: &Found) -> Printed<[(&'static str, String); 3]> {
     let paths: BTreeMap<&String, Listed<'_>> = found
         .paths
         .iter()
@@ -37,7 +41,11 @@ impl Serialize for Listed<'_> {
 }
 
 /// A registry's `main.ncl`: a record importing each entry's.
-pub(crate) fn index<'a, D: Display>(
+///
+/// # Errors
+///
+/// A directory has no Nickel form.
+pub fn index<'a, D: Display>(
     entries: impl IntoIterator<Item = (&'a String, D)>,
 ) -> Printed<String> {
     let entries: Vec<String> = entries
@@ -52,7 +60,11 @@ pub(crate) fn index<'a, D: Display>(
 
 /// The text of `gens.min_version`: the newest of the minimums the project and its registries name,
 /// or a failure when none does.
-pub(crate) fn min_version(newest: Option<&MinVersion>) -> Printed<String> {
+///
+/// # Errors
+///
+/// The version has no Nickel form.
+pub fn min_version(newest: Option<&MinVersion>) -> Printed<String> {
     Ok(match newest {
         Some(newest) => data::print(&newest.to_string())?,
         None => format!(

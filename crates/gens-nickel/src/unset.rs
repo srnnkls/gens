@@ -80,14 +80,18 @@ impl std::fmt::Display for Unset {
 }
 
 /// The values `gens.ncl` leaves out, with the Nickel that evaluated it.
-pub(crate) struct Unfilled {
+pub struct Unfilled {
     pub(crate) nickel: Nickel,
     pub(crate) unset: Vec<Unset>,
 }
 
 impl Unfilled {
     /// What the host gives each value marked `gens.Init`.
-    pub(crate) fn filled(mut self) -> Result<Vec<Filled>> {
+    ///
+    /// # Errors
+    ///
+    /// The host has nothing for a value the project needs.
+    pub fn filled(mut self) -> Result<Vec<Filled>> {
         let mut filled = Vec::new();
         for unset in self.unset {
             let optional = unset.may_stay_absent();
@@ -113,7 +117,11 @@ impl Unfilled {
     }
 
     /// What `ask` answers for each value.
-    pub(crate) fn answered<E: From<Error>>(
+    ///
+    /// # Errors
+    ///
+    /// `ask` fails, or a value's default does not evaluate.
+    pub fn answered<E: From<Error>>(
         mut self,
         mut ask: impl FnMut(Asking<Known>) -> Result<Step<Known>, E>,
     ) -> Result<Vec<Captured>, E> {

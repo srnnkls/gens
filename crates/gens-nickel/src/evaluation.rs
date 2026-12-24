@@ -17,14 +17,14 @@ use crate::unread;
 use crate::unset::{Unfilled, Unset, unset, without};
 
 /// A project's `gens.ncl`, loaded and not evaluated yet.
-pub(crate) struct Loaded {
+pub struct Loaded {
     nickel: Nickel,
     root: PathBuf,
     declaration: NickelValue,
 }
 
 /// A project whose packages are evaluated, to compare with what the registries write alone.
-pub(crate) struct Evaluated {
+pub struct Evaluated {
     nickel: Nickel,
     declaration: NickelValue,
     place: Placement,
@@ -34,7 +34,11 @@ pub(crate) struct Evaluated {
 
 impl Loaded {
     /// Loads the `gens.ncl` at `root` with the imports `nickel` knows.
-    pub(crate) fn new(mut nickel: Nickel, root: &Path) -> Result<Self> {
+    ///
+    /// # Errors
+    ///
+    /// It or a file it imports is no Nickel or does not typecheck.
+    pub fn new(mut nickel: Nickel, root: &Path) -> Result<Self> {
         let declaration = nickel
             .load(&root.join(DECLARATION))
             .map_err(Error::of_declaration)?;
@@ -47,12 +51,20 @@ impl Loaded {
 
     /// The error naming each setting nothing reads; `served` names the project's files whose
     /// text the packages read.
-    pub(crate) fn unread(&mut self, served: &BTreeSet<String>) -> Result<Option<Report>> {
+    ///
+    /// # Errors
+    ///
+    /// `gens.ncl` or a package it merges does not evaluate.
+    pub fn unread(&mut self, served: &BTreeSet<String>) -> Result<Option<Report>> {
         unread::refusal(&mut self.nickel, &self.root, &self.declaration, served)
     }
 
     /// The values `gens.ncl` leaves out.
-    pub(crate) fn unfilled(mut self) -> Result<Unfilled> {
+    ///
+    /// # Errors
+    ///
+    /// `gens.ncl` does not evaluate.
+    pub fn unfilled(mut self) -> Result<Unfilled> {
         let unset = unset(&mut self.nickel, self.declaration)?;
         Ok(Unfilled {
             nickel: self.nickel,
@@ -62,7 +74,12 @@ impl Loaded {
 
     /// The packages `gens.ncl` merges, whose outputs the core library at `core` places. A value
     /// it may leave out fails where it is read, as if written in a file of `absences`.
-    pub(crate) fn packages(
+    ///
+    /// # Errors
+    ///
+    /// A value is left out that `gens.ncl` must set, a package does not evaluate, or an output has
+    /// a form gens cannot write.
+    pub fn packages(
         self,
         core: &Path,
         absences: PathBuf,
@@ -97,7 +114,12 @@ impl Loaded {
 impl Evaluated {
     /// What the entries `gens.ncl` merges of the registries at `registries` write alone, and the
     /// registry providing each of their packages.
-    pub(crate) fn proposals(
+    ///
+    /// # Errors
+    ///
+    /// A registry's package does not evaluate alone, or declares a value a project cannot
+    /// override.
+    pub fn proposals(
         mut self,
         registries: &BTreeMap<RegistryName, PathBuf>,
         merged: &BTreeSet<Entry>,

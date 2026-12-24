@@ -7,6 +7,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use gens_git::Store;
+use gens_nickel::{INDEX, MANIFEST, lock, manifest_in};
 use gens_registries::{
     CORE, Contents, Dir, Entries, Graph, Inside, Moved, Pins, Project, Registry, RegistryKey,
     RegistryName, Roots, Scope, Step,
@@ -16,9 +17,6 @@ use semver::Version;
 use crate::Result;
 use crate::cache;
 use crate::corelib;
-use crate::lock;
-use crate::nickel::INDEX;
-use crate::sources::{self, MANIFEST};
 use crate::store;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -89,7 +87,7 @@ pub(crate) fn resolve(
 /// What a registry's directory holds.
 fn contents(key: &RegistryKey, dir: &Path) -> Result<Contents> {
     Ok(Contents {
-        manifest: sources::manifest_in(dir, &gens_git::forges())
+        manifest: manifest_in(dir, &gens_git::forges())
             .map_err(|error| format!("registry {key}: {error}"))?,
         has_index: dir.join(INDEX).is_file(),
     })
@@ -125,7 +123,7 @@ pub(crate) fn name(root: &Path, registry: &Registry) -> Result<RegistryName> {
         }
         Registry::Path(path) => root.join(path.as_str()),
     };
-    let manifest = sources::manifest_in(&dir, &gens_git::forges())?;
+    let manifest = manifest_in(&dir, &gens_git::forges())?;
     Ok(manifest.name.ok_or_else(|| {
         format!(
             "{}: the registry names itself in {MANIFEST}, as `name = \"loqui\"`",

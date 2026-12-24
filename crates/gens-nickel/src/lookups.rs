@@ -14,10 +14,11 @@ use crate::error::Result;
 use crate::nickel::Nickel;
 
 /// The names the Nickel files at `sources` look up.
-pub(crate) fn lookup_names(
-    nickel: &mut Nickel,
-    sources: &[impl AsRef<Path>],
-) -> Result<LookupNames> {
+///
+/// # Errors
+///
+/// A file cannot be read or is no Nickel.
+pub fn lookup_names(nickel: &mut Nickel, sources: &[impl AsRef<Path>]) -> Result<LookupNames> {
     let mut named = LookupNames::default();
     for source in sources {
         nickel.parse(source.as_ref(), |ast| scan(ast, &mut named))?;

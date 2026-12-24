@@ -13,40 +13,22 @@
 #![expect(clippy::print_stderr, reason = "binary: reports progress and errors")]
 #![expect(clippy::print_stdout, reason = "binary: prints what a command reports")]
 
-mod answers;
 mod ask;
 mod cache;
 mod change;
 mod cli;
 mod corelib;
-mod data;
-mod defaults;
-mod error;
-mod evaluation;
-mod generated;
 mod graph;
 mod host;
 mod init;
 mod keep;
 mod locate;
-mod lock;
-mod lookups;
 mod lsp;
-mod nickel;
-mod outputs;
-mod project;
-mod proposals;
 mod registry;
-mod report;
 mod resolve;
-mod sources;
-mod state;
 mod store;
 mod sync;
 mod trace;
-mod units;
-mod unread;
-mod unset;
 
 use std::collections::BTreeMap;
 use std::error::Error;

@@ -18,7 +18,11 @@ use crate::nickel::{self, Nickel};
 use crate::sources;
 
 /// What the text of the `gens.ncl` at `path` declares, binds and merges.
-pub(crate) fn top_level(path: &Path, text: &str, forges: &Forges) -> Result<TopLevel> {
+///
+/// # Errors
+///
+/// It is no Nickel, or declares a registry in no form gens reads.
+pub fn top_level(path: &Path, text: &str, forges: &Forges) -> Result<TopLevel> {
     let read = Nickel::default().parse_text(path, text.to_owned(), |ast| {
         let mut imported = BTreeSet::new();
         imports(ast, &mut imported);
@@ -49,7 +53,11 @@ fn imports(ast: &Ast<'_>, into: &mut BTreeSet<RegistryName>) {
 
 /// The registries the `gens.ncl` at `path` declares and the oldest gens it allows, read without
 /// evaluating it, from its unsaved text where an editor holds it.
-pub(crate) fn declared(
+///
+/// # Errors
+///
+/// It cannot be read, is no Nickel, or declares a registry in no form gens reads.
+pub fn declared(
     path: &Path,
     unsaved: Option<&String>,
     forges: &Forges,
@@ -64,7 +72,11 @@ pub(crate) fn declared(
 
 /// The registry entries the `gens.ncl` at `path` merges at its top level, read from its unsaved
 /// text where an editor holds it.
-pub(crate) fn merged(path: &Path, unsaved: Option<&String>) -> Result<BTreeSet<Entry>> {
+///
+/// # Errors
+///
+/// It cannot be read or is no Nickel.
+pub fn merged(path: &Path, unsaved: Option<&String>) -> Result<BTreeSet<Entry>> {
     Nickel::default()
         .parse_held(path, unsaved, merged_in)
         .map_err(Error::of_declaration)
@@ -89,7 +101,11 @@ fn operands(ast: &Ast<'_>, into: &mut BTreeSet<Entry>) {
 }
 
 /// Where the text of the `gens.ncl` at `path` sets the values `gens init` is told to fill again.
-pub(crate) fn refilled(path: &Path, text: &str, paths: &[String]) -> Result<Vec<Range<usize>>> {
+///
+/// # Errors
+///
+/// It is no Nickel, or sets no value at one of the paths.
+pub fn refilled(path: &Path, text: &str, paths: &[String]) -> Result<Vec<Range<usize>>> {
     let mut nickel = Nickel::default();
     let mut spans = Vec::new();
     for refreshed in paths {
@@ -146,7 +162,8 @@ fn setting(ast: &Ast<'_>, path: &[&str], into: &mut Vec<Range<usize>>) {
 }
 
 /// The path an expression reads, as `rust.lints`; none for any other expression.
-pub(crate) fn field_path(expression: &str) -> Option<FieldPath> {
+#[must_use]
+pub fn field_path(expression: &str) -> Option<FieldPath> {
     Nickel::default()
         .parse_text(
             Path::new("lineage"),
@@ -157,7 +174,11 @@ pub(crate) fn field_path(expression: &str) -> Option<FieldPath> {
 }
 
 /// The expression `--set` gives the value at a path, once Nickel can read it.
-pub(crate) fn expression(path: &FieldPath, source: String) -> Result<Term> {
+///
+/// # Errors
+///
+/// It is no Nickel expression.
+pub fn expression(path: &FieldPath, source: String) -> Result<Term> {
     Nickel::default()
         .parse_text(Path::new("--set"), source.clone(), |_| ())
         .map_err(|why| Error::Expression {
