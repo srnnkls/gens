@@ -6,12 +6,12 @@ use gens_project::{Asking, Captured, Failure, FieldPath, Filled, FromHost, Giver
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::term::record::Field;
 
-use crate::Result;
 use crate::answers::{self, Known};
+use crate::error::{Error, Result};
 use crate::nickel::{self, Nickel, source_text};
 use crate::outputs::package_fields;
 use crate::project;
-use crate::registry::{OUTPUTS, project_dir};
+use crate::registry::OUTPUTS;
 
 /// The marker of a value `gens init` fills from its default.
 pub(crate) const INIT: &str = "Init";
@@ -37,11 +37,10 @@ impl Unset {
 }
 
 /// The declaration with each value of `absent` left out of every output, and failing, naming it,
-/// where a value reads it.
+/// where a value reads it; what says so is reported as the file at `path`.
 pub(crate) fn without(
     nickel: &mut Nickel,
-    root: &Path,
-    name: &str,
+    path: &Path,
     declaration: NickelValue,
     absent: &[&Unset],
 ) -> Result<NickelValue> {
@@ -63,9 +62,8 @@ pub(crate) fn without(
             gens_project::string(&reason)
         ));
     }
-    let path = project_dir(root)?.join("absent").join(name);
-    nickel.source(&path, format!("{{ {} }}", fields.join(", ")));
-    let absence = nickel.load(&path)?;
+    nickel.source(path, format!("{{ {} }}", fields.join(", ")));
+    let absence = nickel.load(path)?;
     Ok(nickel.merge(declaration, absence))
 }
 
@@ -116,10 +114,10 @@ impl Unfilled {
     }
 
     /// What `ask` answers for each value.
-    pub(crate) fn answered(
+    pub(crate) fn answered<E: From<Error>>(
         mut self,
-        mut ask: impl FnMut(Asking<Known>) -> Result<Step<Known>>,
-    ) -> Result<Vec<Captured>> {
+        mut ask: impl FnMut(Asking<Known>) -> Result<Step<Known>, E>,
+    ) -> Result<Vec<Captured>, E> {
         let mut captured = Vec::new();
         for Unset { path, field, init } in self.unset {
             let suggested = init.map(|(_, default)| default);

@@ -12,24 +12,21 @@ use nickel_lang_core::ast::{Ast, Node, StringChunk};
 use nickel_lang_core::traverse::{TraverseAlloc, TraverseControl};
 use serde::{Serialize, Serializer};
 
-use crate::Result;
-use crate::data;
+use crate::data::{self, Printed};
+use crate::error::Result;
 use crate::nickel::Nickel;
 
 /// The names the Nickel files at `sources` look up.
 pub(crate) fn named(nickel: &mut Nickel, sources: &[impl AsRef<Path>]) -> Result<LookupNames> {
     let mut named = LookupNames::default();
     for source in sources {
-        nickel.parse(source.as_ref(), |ast| {
-            scan(ast, &mut named);
-            Ok(())
-        })?;
+        nickel.parse(source.as_ref(), |ast| scan(ast, &mut named))?;
     }
     Ok(named)
 }
 
 /// The texts of `gens.files`, `gens.glob` and `gens.paths`, by name.
-pub(crate) fn packages(found: &Found) -> Result<[(&'static str, String); 3]> {
+pub(crate) fn packages(found: &Found) -> Printed<[(&'static str, String); 3]> {
     let paths: BTreeMap<&String, Listed<'_>> = found
         .paths
         .iter()

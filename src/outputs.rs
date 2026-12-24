@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use gens_outputs::{Keys, Origin, Output, OutputFile, ProjectFile, Reach, Text};
+use gens_outputs::{
+    FileError, Keys, NoFormat, Origin, Output, OutputFile, ProjectFile, Reach, Text,
+};
 use gens_project::FieldPath;
 use meros::Policy;
 use nickel_lang_core::ast::primop::PrimOp;
@@ -14,11 +16,35 @@ use nickel_lang_core::identifier::Ident;
 use nickel_lang_core::pretty::ident_quoted;
 use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
-use crate::Result;
+use crate::error::{Error, Result};
 use crate::nickel::{self, Nickel, source_text};
 use crate::registry::{LAYOUTS_FIELD, OUTPUTS, REQUIRES};
 use crate::sources;
-use crate::units::files_declared;
+use crate::units::{BadUnit, files_declared};
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum BadOutput {
+    #[error("{package}: no output {key}")]
+    Missing { package: String, key: String },
+    #[error("{package}: {file} has a layout, which places values into it; its output is a record")]
+    Placed { package: String, file: String },
+    #[error(
+        "{package}: {file} is marked gens.Executable, which marks only a file written whole as text"
+    )]
+    Executable { package: String, file: String },
+    #[error("an output is a record of files")]
+    NoFiles,
+    #[error("{0}: no values")]
+    NoValues(String),
+    #[error("{0}: expected a record of values, or text")]
+    NoRecord(String),
+    #[error(transparent)]
+    File(#[from] FileError),
+    #[error(transparent)]
+    Format(#[from] NoFormat),
+    #[error("{file}#{why}")]
+    Unit { file: ProjectFile, why: BadUnit },
+}
 
 /// A package as evaluated: the packages it requires and what its outputs declare.
 pub(crate) struct Package {
@@ -40,7 +66,7 @@ pub(crate) fn placement(
 ) -> Result<Placement> {
     let core = nickel.load_package(core)?;
     let core = nickel.shallow(core)?;
-    let layouts = nickel::field(&core, LAYOUTS_FIELD).ok_or("core has no `layouts`")?;
+    let layouts = nickel::field(&core, LAYOUTS_FIELD).ok_or(Error::Core(LAYOUTS_FIELD))?;
     let declaration = nickel.shallow(declaration.clone())?;
     let layouts = match nickel::field(&declaration, LAYOUTS_FIELD) {
         Some(options) => nickel.merge(layouts, options),
@@ -50,7 +76,7 @@ pub(crate) fn placement(
     let owned = nickel::fields(&layouts)
         .map(|(file, _)| file.to_owned())
         .collect();
-    let place = nickel::field(&core, "place").ok_or("core has no `place`")?;
+    let place = nickel::field(&core, "place").ok_or(Error::Core("place"))?;
     Ok(Placement {
         place: nickel.apply(place, [layouts]),
         owned,
@@ -393,7 +419,10 @@ fn declare(
             }
             executable |= nickel::has_contract(field, "Executable");
         }
-        value = nickel::field(&record, key).ok_or(format!("{package}: no output {key}"))?;
+        value = nickel::field(&record, key).ok_or_else(|| BadOutput::Missing {
+            package: package.to_owned(),
+            key: key.clone(),
+        })?;
     }
     let origin = Origin::new(package.into(), binding.origin.clone());
     let evaluated = nickel.deep(value.clone())?;
@@ -401,9 +430,10 @@ fn declare(
         let sources = nickel.sources();
         let defined = sources.definition(sources.position(&evaluated));
         if place.owned.contains(file) {
-            return Err(format!(
-                "{package}: {file} has a layout, which places values into it; its output is a record"
-            )
+            return Err(BadOutput::Placed {
+                package: package.to_owned(),
+                file: file.clone(),
+            }
             .into());
         }
         let text = OutputFile::Whole(Text {
@@ -415,14 +445,14 @@ fn declare(
         return Ok(Output {
             origin,
             reach: binding.reach,
-            files: BTreeMap::from([(ProjectFile::parse(file)?, text)]),
+            files: BTreeMap::from([(ProjectFile::parse(file).map_err(BadOutput::File)?, text)]),
         });
     }
     if executable {
-        return Err(format!(
-            "{package}: {} is marked gens.Executable, which marks only a file written whole as text",
-            binding.keys.first().map_or("", String::as_str)
-        )
+        return Err(BadOutput::Executable {
+            package: package.to_owned(),
+            file: binding.keys.first().cloned().unwrap_or_default(),
+        }
         .into());
     }
     let inner = inner_paths(&evaluated, None);
@@ -475,7 +505,7 @@ pub(crate) fn fields(record: &NickelValue) -> Result<Vec<(String, NickelValue)>>
         .map(|(name, field)| {
             let value = field
                 .value_with_pending_contracts()
-                .ok_or(format!("{name}: no value"))?;
+                .ok_or_else(|| Error::NoValue(name.to_owned()))?;
             Ok((name.to_owned(), value))
         })
         .collect()
@@ -484,7 +514,7 @@ pub(crate) fn fields(record: &NickelValue) -> Result<Vec<(String, NickelValue)>>
 /// The packages of an evaluated record: its fields but the manifest's, `layouts` and hidden ones.
 pub(crate) fn package_fields(record: &NickelValue) -> Result<Vec<(String, NickelValue)>> {
     if record.as_record().is_none() {
-        return Err("gens.ncl is a record of packages".into());
+        return Err(Error::NoPackages);
     }
     nickel::fields(record)
         .filter(|(name, field)| {
@@ -493,7 +523,7 @@ pub(crate) fn package_fields(record: &NickelValue) -> Result<Vec<(String, Nickel
         .map(|(name, field)| {
             let package = field
                 .value_with_pending_contracts()
-                .ok_or(format!("{name}: no package"))?;
+                .ok_or_else(|| Error::NoPackage(name.to_owned()))?;
             Ok((name.to_owned(), package))
         })
         .collect()

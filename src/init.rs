@@ -35,7 +35,8 @@ pub(crate) fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {
         declaration: Before::read(declaration.clone())?,
         lock: Some(Before::read(root.join(lock::LOCK))?),
     };
-    let named = match registry.declared(&gens_git::forges())? {
+    let forges = gens_git::forges();
+    let named = match registry.declared(&forges)? {
         Some(registry) => Some(Named {
             name: ImportName::try_from(graph::name(&root, &registry)?)?,
             registry,
@@ -50,7 +51,7 @@ pub(crate) fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {
         Some(text) => {
             let spans = project::refilled(&declaration, &text, &refresh)?;
             let cleared = Cleared::new(text, spans);
-            let top = project::top_level(&declaration, cleared.text())?;
+            let top = project::top_level(&declaration, cleared.text(), &forges)?;
             Draft::of(cleared, &top, named.as_ref(), &entries)?
         }
         None => Draft::new(env!("CARGO_PKG_VERSION"), named.as_ref(), &entries)?,

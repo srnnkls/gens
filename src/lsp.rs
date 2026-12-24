@@ -32,7 +32,7 @@ use serde::de::DeserializeOwned;
 use crate::Result;
 use crate::locate::{self, Step};
 use crate::nickel::Nickel;
-use crate::registry;
+use crate::registry::{self, Unevaluated};
 use crate::report::{Finding, Label, Raised, Report, Role, Severity, SourceFile};
 use crate::state;
 use crate::trace;
@@ -503,7 +503,7 @@ impl Server<'_> {
             };
             project.errors = match &evaluated {
                 Ok(declaration) => errors.refusals(root, declaration),
-                Err(error) => errors.failure(error.as_ref()),
+                Err(error) => errors.failure(error),
             };
             project.evaluated = Some(evaluated.map_err(|error| error.to_string()));
         }
@@ -558,9 +558,9 @@ struct Errors<'d> {
 }
 
 impl Errors<'_> {
-    fn failure(&self, error: &(dyn std::error::Error + 'static)) -> Placed {
+    fn failure(&self, error: &Unevaluated) -> Placed {
         let mut placed = Placed::new();
-        match error.downcast_ref::<Report>() {
+        match error.report() {
             Some(report) => self.reported(report, &mut placed),
             None => self.atop(&mut placed, error.to_string(), Vec::new()),
         }
@@ -880,25 +880,21 @@ mod tests {
     use gens_outputs::Extent;
 
     use super::*;
+    use crate::error::Error;
     use crate::nickel;
 
-    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     /// The error evaluating `main` completely, with `files` written into `dir`.
-    fn evaluating(dir: &Path, files: &[(&str, &str)], main: &str) -> Box<dyn std::error::Error> {
+    fn evaluating(dir: &Path, files: &[(&str, &str)], main: &str) -> TestResult<Error> {
         for (name, text) in files {
-            if let Err(error) = fs::write(dir.join(name), text) {
-                return error.into();
-            }
+            fs::write(dir.join(name), text)?;
         }
         let mut nickel = Nickel::new([]);
-        match nickel.load(&dir.join(main)) {
-            Ok(value) => match nickel.deep(value) {
-                Ok(_) => "evaluates".into(),
-                Err(error) => error,
-            },
-            Err(error) => error,
-        }
+        let evaluated = nickel
+            .load(&dir.join(main))
+            .and_then(|value| nickel.deep(value));
+        Ok(evaluated.err().ok_or("evaluates")?)
     }
 
     fn errors(dir: &Path, encoding: Encoding) -> Errors<'static> {
@@ -914,8 +910,8 @@ mod tests {
     #[test]
     fn an_evaluation_error_lands_where_it_points() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let error = evaluating(dir.path(), &[("gens.ncl", "{ a = 1 + \"x\" }")], "gens.ncl");
-        let placed = errors(dir.path(), Encoding::Utf16).failure(error.as_ref());
+        let error = evaluating(dir.path(), &[("gens.ncl", "{ a = 1 + \"x\" }")], "gens.ncl")?;
+        let placed = errors(dir.path(), Encoding::Utf16).failure(&error.into());
         let declaration = dir.path().join("gens.ncl");
         assert_eq!(placed.keys().collect::<Vec<_>>(), [&declaration]);
         let main = &placed[&declaration][0];
@@ -938,7 +934,7 @@ mod tests {
         let Err(error) = crate::defaults::require(&mut nickel, "r", "p", package) else {
             return Err("a constant passed".into());
         };
-        let placed = errors(dir.path(), Encoding::Utf16).failure(error.as_ref());
+        let placed = errors(dir.path(), Encoding::Utf16).failure(&error.into());
         let at = &placed[&main][0];
         let size = text.find("42").ok_or("no literal")?;
         let start = Position::new(0, u32::try_from(size)?);
@@ -961,8 +957,8 @@ mod tests {
         let project = nickel.load(&main)?;
         let refusal =
             crate::unread::refusal(&mut nickel, dir.path(), &project, &BTreeSet::default())?;
-        let error = refusal.ok_or("a setting nothing reads passed")?;
-        let placed = errors(dir.path(), Encoding::Utf16).failure(error.as_ref());
+        let error = Error::from(refusal.ok_or("a setting nothing reads passed")?);
+        let placed = errors(dir.path(), Encoding::Utf16).failure(&error.into());
         let ranges: Vec<_> = placed[&main].iter().map(|at| at.range).collect();
         let at = |start, end| lsp_types::Range::new(Position::new(0, start), Position::new(0, end));
         assert_eq!(ranges, [at(2, 17), at(28, 32)]);
@@ -978,9 +974,9 @@ mod tests {
         let project = nickel.load(&main)?;
         let refusal =
             crate::unread::refusal(&mut nickel, dir.path(), &project, &BTreeSet::default())?;
-        let error = refusal.ok_or("a setting nothing reads passed")?;
+        let error = Error::from(refusal.ok_or("a setting nothing reads passed")?).into();
         for (encoding, end) in [(Encoding::Utf16, 4), (Encoding::Utf8, 6)] {
-            let placed = errors(dir.path(), encoding).failure(error.as_ref());
+            let placed = errors(dir.path(), encoding).failure(&error);
             let range = lsp_types::Range::new(Position::new(1, 0), Position::new(1, end));
             assert_eq!(placed[&main][0].range, range);
         }
@@ -994,8 +990,8 @@ mod tests {
             ("other.ncl", "{ a = 1 + \"x\" }"),
             ("gens.ncl", "import \"other.ncl\""),
         ];
-        let error = evaluating(dir.path(), &files, "gens.ncl");
-        let placed = errors(dir.path(), Encoding::Utf16).failure(error.as_ref());
+        let error = evaluating(dir.path(), &files, "gens.ncl")?;
+        let placed = errors(dir.path(), Encoding::Utf16).failure(&error.into());
         let other = dir.path().join("other.ncl");
         assert_ne!(placed[&other], []);
         let atop = &placed[&dir.path().join("gens.ncl")][0];
@@ -1012,11 +1008,11 @@ mod tests {
     #[test]
     fn a_static_error_loading_gens_ncl_is_left_to_nls() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let error = evaluating(dir.path(), &[("gens.ncl", "{ a = ")], "gens.ncl");
-        let error = nickel::of_declaration(error);
+        let error = evaluating(dir.path(), &[("gens.ncl", "{ a = ")], "gens.ncl")?;
+        let error = error.of_declaration();
         assert!(
             errors(dir.path(), Encoding::Utf16)
-                .failure(error.as_ref())
+                .failure(&error.into())
                 .is_empty()
         );
         Ok(())
@@ -1025,8 +1021,8 @@ mod tests {
     #[test]
     fn a_static_error_elsewhere_lands_atop_gens_ncl() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let error = evaluating(dir.path(), &[("broken.ncl", "{ a = ")], "broken.ncl");
-        let placed = errors(dir.path(), Encoding::Utf16).failure(error.as_ref());
+        let error = evaluating(dir.path(), &[("broken.ncl", "{ a = ")], "broken.ncl")?;
+        let placed = errors(dir.path(), Encoding::Utf16).failure(&error.into());
         let declaration = dir.path().join("gens.ncl");
         assert_eq!(placed.keys().collect::<Vec<_>>(), [&declaration]);
         let related = placed[&declaration][0]

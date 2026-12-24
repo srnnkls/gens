@@ -26,38 +26,11 @@ use nickel_lang_core::position::{PosIdx, PosTable, RawSpan, TermPos};
 use nickel_lang_core::term::record::{Field, RecordData};
 use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
-use crate::Result;
+use crate::error::{Error, Result};
 use crate::report::{Finding, Label as Labelled, Raised, Report, Role, Severity, SourceFile};
 
 /// The file `import <package>` loads.
 const PACKAGE_INDEX: &str = "main.ncl";
-
-/// Marks an error as raised loading `gens.ncl` itself.
-pub(crate) fn of_declaration(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
-    match error.downcast::<Report>() {
-        Ok(mut report) => {
-            if report.raised == Raised::Loading {
-                report.raised = Raised::LoadingDeclaration;
-            }
-            report
-        }
-        Err(error) => error,
-    }
-}
-
-/// An error with what it concerns written before it, keeping a Nickel error's diagnostics.
-pub(crate) fn within(
-    error: Box<dyn std::error::Error>,
-    concern: &str,
-) -> Box<dyn std::error::Error> {
-    match error.downcast::<Report>() {
-        Ok(mut report) => {
-            report.text = format!("{concern}{}", report.text);
-            report
-        }
-        Err(error) => format!("{concern}{error}").into(),
-    }
-}
 
 /// The tag `gens.Keyed` puts on a record.
 const KEYED: &str = "Keyed";
@@ -100,11 +73,7 @@ impl Nickel {
     }
 
     /// Reads a Nickel file's syntax tree without resolving its imports.
-    pub(crate) fn parse<T>(
-        &mut self,
-        path: &Path,
-        read: impl FnOnce(&Ast<'_>) -> Result<T>,
-    ) -> Result<T> {
+    pub(crate) fn parse<T>(&mut self, path: &Path, read: impl FnOnce(&Ast<'_>) -> T) -> Result<T> {
         let file = self.add(path)?;
         let alloc = AstAlloc::new();
         let ast = self
@@ -113,7 +82,7 @@ impl Nickel {
             .sources
             .parse_nickel(&alloc, file)
             .map_err(|errors| self.report(errors.into()))?;
-        read(&ast)
+        Ok(read(&ast))
     }
 
     /// Reads the syntax tree of Nickel source text, reported as the file at `path`.
@@ -121,7 +90,7 @@ impl Nickel {
         &mut self,
         path: &Path,
         text: String,
-        read: impl FnOnce(&Ast<'_>) -> Result<T>,
+        read: impl FnOnce(&Ast<'_>) -> T,
     ) -> Result<T> {
         let sources = &mut self.context.import_resolver.sources;
         let file = sources.add_string(SourcePath::Path(path.to_owned(), InputFormat::Nickel), text);
@@ -129,7 +98,7 @@ impl Nickel {
         let ast = sources
             .parse_nickel(&alloc, file)
             .map_err(|errors| self.report(errors.into()))?;
-        read(&ast)
+        Ok(read(&ast))
     }
 
     /// What a field is defined as in its source: `read` gets the field definition's value from the
@@ -240,7 +209,10 @@ impl Nickel {
             .import_resolver
             .sources
             .get_or_add_file(path, format)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+            .map_err(|why| Error::Unread {
+                file: path.to_owned(),
+                why,
+            })?;
         Ok(file.inner())
     }
 
@@ -344,7 +316,7 @@ impl Nickel {
     }
 
     /// An error gens raises about a value Nickel read, at where the value is written.
-    pub(crate) fn refusal(&self, message: String, at: RawSpan) -> Box<dyn std::error::Error> {
+    pub(crate) fn refusal(&self, message: String, at: RawSpan) -> Report {
         self.refusals(message.clone(), [(message, at)])
     }
 
@@ -353,7 +325,7 @@ impl Nickel {
         &self,
         text: String,
         refused: impl IntoIterator<Item = (String, RawSpan)>,
-    ) -> Box<dyn std::error::Error> {
+    ) -> Report {
         let files = self.context.import_resolver.sources.files();
         let findings = refused
             .into_iter()
@@ -368,16 +340,16 @@ impl Nickel {
                 }
             })
             .collect();
-        Box::new(Report {
+        Report {
             text,
             raised: Raised::Evaluating,
             findings,
-        })
+        }
     }
 
     /// Renders an error with the sources it points into, without the leading `error: ` gens
     /// prints before every error.
-    fn report(&self, error: NickelError) -> Box<dyn std::error::Error> {
+    fn report(&self, error: NickelError) -> Error {
         let raised = match error {
             NickelError::ParseErrors(_)
             | NickelError::TypecheckError(_)
@@ -392,7 +364,7 @@ impl Nickel {
             if let Err(error) = codespan_reporting::term::emit_to_write_style(
                 &mut text, &config, &files, diagnostic,
             ) {
-                return error.to_string().into();
+                return error.into();
             }
         }
         let text = String::from_utf8_lossy(&text.into_inner()).into_owned();
@@ -403,11 +375,12 @@ impl Nickel {
             .into_iter()
             .map(|diagnostic| finding(&files, diagnostic))
             .collect();
-        Box::new(Report {
+        Report {
             text,
             raised,
             findings,
-        })
+        }
+        .into()
     }
 }
 

@@ -4,15 +4,17 @@
 //! fields name the registry, its entries and the registries it imports.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 pub(crate) use gens_registries::Manifest;
-use gens_registries::{Fields, Inside, Registry, RegistryName};
+use gens_registries::{Fields, Forges, Inside, NotARegistry, Registry, RegistryName};
 use meros::Value;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Node, StringChunk};
 
-use crate::Result;
+use crate::error::Result;
+use crate::nickel::Nickel;
 
 /// The field that declares registries.
 pub(crate) const FIELD: &str = "registries";
@@ -27,23 +29,72 @@ pub(crate) const FIELDS: [&str; 4] = [FIELD, GENS, NAME, PACKAGES];
 /// The file at a registry's root declaring what the registry is and needs.
 pub(crate) const MANIFEST: &str = "gens.ncl";
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum BadManifest {
+    #[error("`{GENS}` is a version, as in \"0.1\"")]
+    Gens,
+    #[error("`{NAME}` is a string, as in \"loqui\"")]
+    Name,
+    #[error("`{PACKAGES}` maps entries to directories")]
+    Packages,
+    #[error("`{PACKAGES}.{0}` is a directory inside the registry")]
+    Entry(String),
+    #[error("registry {name}: {why}")]
+    Registry { name: String, why: BadRegistry },
+    #[error("`{0}` has no value")]
+    NoValue(String),
+    #[error("`{0}` holds literal data only")]
+    Computed(String),
+    #[error("literal field names only")]
+    ComputedName,
+    #[error("`{0}` is defined twice")]
+    Twice(String),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum BadRegistry {
+    #[error("expected a record")]
+    NoRecord,
+    #[error("`{0}` is a string")]
+    NoString(String),
+    #[error("unknown field `{0}`")]
+    Unknown(String),
+    #[error(transparent)]
+    Undeclared(#[from] NotARegistry),
+}
+
+/// The manifest of the registry at `dir`, empty when the registry has none.
+pub(crate) fn manifest_in(dir: &Path, forges: &Forges) -> Result<Manifest> {
+    let file = dir.join(MANIFEST);
+    if !file.is_file() {
+        return Ok(Manifest::default());
+    }
+    Ok(Nickel::new([]).parse(&file, |ast| manifest(ast, forges))??)
+}
+
 /// The registries the top-level records of a parsed `gens.ncl` declare. They are found through
 /// `let` bodies and both sides of `&`, and must be literal data.
-pub(crate) fn declared(ast: &Ast<'_>) -> Result<BTreeMap<RegistryName, Registry>> {
+fn declared(
+    ast: &Ast<'_>,
+    forges: &Forges,
+) -> Result<BTreeMap<RegistryName, Registry>, BadManifest> {
     let mut found = BTreeMap::new();
     collect(ast, &[FIELD], &mut found)?;
-    registries(found.remove(FIELD))
+    registries(found.remove(FIELD), forges)
 }
 
 /// The registries a project's parsed `gens.ncl` declares, and the project itself when its
 /// manifest names entries, under its own name.
-pub(crate) fn project(ast: &Ast<'_>) -> Result<BTreeMap<RegistryName, Registry>> {
-    let mut registries = declared(ast)?;
+pub(crate) fn project(
+    ast: &Ast<'_>,
+    forges: &Forges,
+) -> Result<BTreeMap<RegistryName, Registry>, BadManifest> {
+    let mut registries = declared(ast, forges)?;
     if let Manifest {
         name: Some(name),
         packages,
         ..
-    } = manifest(ast)?
+    } = manifest(ast, forges)?
         && !packages.is_empty()
     {
         registries
@@ -54,18 +105,18 @@ pub(crate) fn project(ast: &Ast<'_>) -> Result<BTreeMap<RegistryName, Registry>>
 }
 
 /// The manifest a parsed `gens.ncl` holds.
-pub(crate) fn manifest(ast: &Ast<'_>) -> Result<Manifest> {
+pub(crate) fn manifest(ast: &Ast<'_>, forges: &Forges) -> Result<Manifest, BadManifest> {
     let mut found = BTreeMap::new();
     collect(ast, &FIELDS, &mut found)?;
     let gens = match found.remove(GENS) {
         None => None,
         Some(Value::String(version)) => Some(version),
-        Some(_) => return Err(format!("`{GENS}` is a version, as in \"0.1\"").into()),
+        Some(_) => return Err(BadManifest::Gens),
     };
     let name = match found.remove(NAME) {
         None => None,
         Some(Value::String(name)) => Some(name.into()),
-        Some(_) => return Err(format!("`{NAME}` is a string, as in \"loqui\"").into()),
+        Some(_) => return Err(BadManifest::Name),
     };
     let packages = match found.remove(PACKAGES) {
         None => BTreeMap::new(),
@@ -78,43 +129,44 @@ pub(crate) fn manifest(ast: &Ast<'_>) -> Result<Manifest> {
                 };
                 match inside {
                     Some(dir) => Ok((entry, dir)),
-                    None => Err(format!(
-                        "`{PACKAGES}.{entry}` is a directory inside the registry"
-                    )),
+                    None => Err(BadManifest::Entry(entry)),
                 }
             })
-            .collect::<std::result::Result<_, _>>()?,
-        Some(_) => return Err(format!("`{PACKAGES}` maps entries to directories").into()),
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err(BadManifest::Packages),
     };
     Ok(Manifest {
         name,
         packages,
         gens,
-        registries: registries(found.remove(FIELD))?,
+        registries: registries(found.remove(FIELD), forges)?,
     })
 }
 
-fn registries(found: Option<Value>) -> Result<BTreeMap<RegistryName, Registry>> {
+fn registries(
+    found: Option<Value>,
+    forges: &Forges,
+) -> Result<BTreeMap<RegistryName, Registry>, BadManifest> {
     let Some(Value::Map(registries)) = found else {
         return Ok(BTreeMap::new());
     };
     registries
         .into_iter()
-        .map(|(name, spec)| {
-            let registry = registry(&name, spec)?;
-            Ok((name.into(), registry))
+        .map(|(name, spec)| match registry(spec, forges) {
+            Ok(registry) => Ok((name.into(), registry)),
+            Err(why) => Err(BadManifest::Registry { name, why }),
         })
         .collect()
 }
 
-fn registry(name: &str, spec: Value) -> Result<Registry> {
+fn registry(spec: Value, forges: &Forges) -> Result<Registry, BadRegistry> {
     let Value::Map(mut given) = spec else {
-        return Err(format!("registry {name}: expected a record").into());
+        return Err(BadRegistry::NoRecord);
     };
     let mut text = |key: &str| match given.remove(key) {
         None => Ok(None),
         Some(Value::String(text)) => Ok(Some(text)),
-        Some(_) => Err(format!("registry {name}: `{key}` is a string")),
+        Some(_) => Err(BadRegistry::NoString(key.to_owned())),
     };
     let fields = Fields {
         path: text("path")?,
@@ -124,15 +176,18 @@ fn registry(name: &str, spec: Value) -> Result<Registry> {
         tag: text("tag")?,
         rev: text("rev")?,
     };
-    if let Some(key) = given.keys().next() {
-        return Err(format!("registry {name}: unknown field `{key}`").into());
+    if let Some((key, _)) = given.pop_first() {
+        return Err(BadRegistry::Unknown(key));
     }
-    Registry::declared(fields, &gens_git::forges())
-        .map_err(|error| format!("registry {name}: {error}").into())
+    Ok(Registry::declared(fields, forges)?)
 }
 
 /// The literal values of the named fields the top-level records of a parsed file define.
-fn collect(ast: &Ast<'_>, fields: &[&str], into: &mut BTreeMap<String, Value>) -> Result<()> {
+fn collect(
+    ast: &Ast<'_>,
+    fields: &[&str],
+    into: &mut BTreeMap<String, Value>,
+) -> Result<(), BadManifest> {
     match &ast.node {
         Node::Let { body, .. } => collect(body, fields, into),
         Node::PrimOpApp {
@@ -145,8 +200,11 @@ fn collect(ast: &Ast<'_>, fields: &[&str], into: &mut BTreeMap<String, Value>) -
                     && fields.contains(&name.label())
                 {
                     let path = dotted("", def.path);
-                    let value = def.value.as_ref().ok_or(format!("`{path}` has no value"))?;
-                    insert(into, def.path, literal(&path, value)?)?;
+                    let value = match &def.value {
+                        Some(value) => literal(&path, value)?,
+                        None => return Err(BadManifest::NoValue(path)),
+                    };
+                    insert(into, def.path, value)?;
                 }
             }
             Ok(())
@@ -156,8 +214,8 @@ fn collect(ast: &Ast<'_>, fields: &[&str], into: &mut BTreeMap<String, Value>) -
 }
 
 /// A field definition's value, as data; anything to evaluate is refused.
-fn literal(path: &str, ast: &Ast<'_>) -> Result<Value> {
-    let refused = || format!("`{path}` holds literal data only");
+fn literal(path: &str, ast: &Ast<'_>) -> Result<Value, BadManifest> {
+    let refused = || BadManifest::Computed(path.to_owned());
     match &ast.node {
         Node::Bool(boolean) => Ok(Value::Boolean(*boolean)),
         Node::String(text) => Ok(Value::String((*text).to_owned())),
@@ -167,27 +225,29 @@ fn literal(path: &str, ast: &Ast<'_>) -> Result<Value> {
                 StringChunk::Literal(text) => Ok(*text),
                 StringChunk::Expr(..) => Err(refused()),
             })
-            .collect::<std::result::Result<String, _>>()
-            .map(Value::String)
-            .map_err(Into::into),
+            .collect::<Result<String, _>>()
+            .map(Value::String),
         Node::Array(items) => items
             .iter()
             .map(|item| literal(path, item))
-            .collect::<Result<_>>()
+            .collect::<Result<_, _>>()
             .map(Value::List),
         Node::Record(record) if record.includes.is_empty() && !record.open => {
             let mut fields = BTreeMap::new();
             for def in record.field_defs {
                 let path = dotted(path, def.path);
                 if !def.metadata.is_empty() {
-                    return Err(format!("`{path}` holds literal data only").into());
+                    return Err(BadManifest::Computed(path));
                 }
-                let value = def.value.as_ref().ok_or(format!("`{path}` has no value"))?;
-                insert(&mut fields, def.path, literal(&path, value)?)?;
+                let value = match &def.value {
+                    Some(value) => literal(&path, value)?,
+                    None => return Err(BadManifest::NoValue(path)),
+                };
+                insert(&mut fields, def.path, value)?;
             }
             Ok(Value::Map(fields))
         }
-        _ => Err(refused().into()),
+        _ => Err(refused()),
     }
 }
 
@@ -209,15 +269,15 @@ fn insert(
     into: &mut BTreeMap<String, Value>,
     path: &[FieldPathElem<'_>],
     value: Value,
-) -> Result<()> {
+) -> Result<(), BadManifest> {
     let Some((FieldPathElem::Ident(name), rest)) = path.split_first() else {
-        return Err("literal field names only".into());
+        return Err(BadManifest::ComputedName);
     };
     let name = name.label();
     if rest.is_empty() {
         return match into.insert(name.to_owned(), value) {
             None => Ok(()),
-            Some(_) => Err(format!("`{name}` is defined twice").into()),
+            Some(_) => Err(BadManifest::Twice(name.to_owned())),
         };
     }
     match into
@@ -225,23 +285,21 @@ fn insert(
         .or_insert_with(|| Value::Map(BTreeMap::new()))
     {
         Value::Map(inner) => insert(inner, rest, value),
-        _ => Err(format!("`{name}` is defined twice").into()),
+        _ => Err(BadManifest::Twice(name.to_owned())),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::error::Error;
-
     use gens_registries::{Revision, Source};
     use nickel_lang_core::ast::AstAlloc;
     use nickel_lang_core::cache::{InputFormat, SourceCache, SourcePath};
 
     use super::*;
 
-    type TestResult = std::result::Result<(), Box<dyn Error>>;
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-    fn declared_in(source: &str) -> Result<BTreeMap<RegistryName, Registry>> {
+    fn declared_in(source: &str) -> TestResult<BTreeMap<RegistryName, Registry>> {
         let mut sources = SourceCache::new();
         let path = SourcePath::Path("gens.ncl".into(), InputFormat::Nickel);
         let file = sources.add_string(path, source.to_owned());
@@ -249,7 +307,7 @@ mod tests {
         let ast = sources
             .parse_nickel(&alloc, file)
             .map_err(|errors| format!("{errors:?}"))?;
-        declared(&ast)
+        Ok(declared(&ast, &gens_git::forges())?)
     }
 
     #[test]

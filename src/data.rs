@@ -45,7 +45,7 @@ pub(crate) fn print<T: Serialize + ?Sized>(data: &T) -> Printed<String> {
 }
 
 /// What printing a value gives.
-type Printed<T = ()> = std::result::Result<T, Unprintable>;
+pub(crate) type Printed<T = ()> = std::result::Result<T, Unprintable>;
 
 /// A value with no Nickel form, such as bytes or a record key that is not a string.
 #[derive(Debug)]

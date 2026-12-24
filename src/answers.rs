@@ -6,10 +6,11 @@ use std::path::Path;
 
 use gens_project::{Asking, Data, FieldPath, Form, Opening, Step, Term, Variant, Variants, Wanted};
 use nickel_lang_core::eval::value::NickelValue;
+use nickel_lang_core::term::RuntimeContract;
 use nickel_lang_core::term::record::Field;
 use nickel_lang_core::typ::{EnumRowsIteratorItem, Type, TypeF};
 
-use crate::Result;
+use crate::error::{Error, Result};
 use crate::nickel::{self, Nickel};
 use crate::project;
 
@@ -39,11 +40,11 @@ pub(crate) fn wanted(
 
 /// The answer to a question as `ask` gets it, once the field's contracts take it; nothing for an
 /// optional value left out.
-pub(crate) fn answered(
+pub(crate) fn answered<E: From<Error>>(
     nickel: &mut Nickel,
     wanted: Wanted<Known>,
-    mut ask: impl FnMut(Asking<Known>) -> Result<Step<Known>>,
-) -> Result<Option<Term>> {
+    mut ask: impl FnMut(Asking<Known>) -> Result<Step<Known>, E>,
+) -> Result<Option<Term>, E> {
     let mut step = wanted.ask();
     loop {
         step = match step {
@@ -135,11 +136,12 @@ fn data(nickel: &mut Nickel, opening: &Opening<Known>) -> Result<Data<Known>> {
 
     let empty = Term::Record(BTreeMap::new());
     let empty = Term::Variant(opening.tag().to_owned(), Some(Box::new(empty)));
-    let record = applied(nickel, field, &empty).and_then(|variant| {
-        let data = variant.as_enum_variant().and_then(|held| held.arg.clone());
-        nickel.shallow(data.ok_or("no data")?)
-    });
-    let Some(record) = record.ok().filter(|record| record.as_record().is_some()) else {
+    let record = applied(nickel, field, &empty)
+        .ok()
+        .and_then(|variant| variant.as_enum_variant()?.arg.clone())
+        .and_then(|data| nickel.shallow(data).ok())
+        .filter(|data| data.as_record().is_some());
+    let Some(record) = record else {
         return Ok(Data::Whole {
             suggested: shown(nickel, suggested.filter(|_| same)),
         });
@@ -169,7 +171,7 @@ fn data(nickel: &mut Nickel, opening: &Opening<Known>) -> Result<Data<Known>> {
 }
 
 /// Whether a field's contracts take a term, or why not.
-fn taken(nickel: &mut Nickel, field: &Field, term: &Term) -> std::result::Result<(), String> {
+fn taken(nickel: &mut Nickel, field: &Field, term: &Term) -> Result<(), String> {
     applied(nickel, field, term)
         .and_then(|value| nickel.deep(value))
         .map(drop)
@@ -179,12 +181,9 @@ fn taken(nickel: &mut Nickel, field: &Field, term: &Term) -> std::result::Result
 /// A term under a field's contracts, evaluated to its outermost constructor.
 fn applied(nickel: &mut Nickel, field: &Field, term: &Term) -> Result<NickelValue> {
     let value = nickel.load_text(Path::new("gens init"), term.lines())?;
-    let field = Field {
-        value: Some(value),
-        ..field.clone()
-    };
-    let value = field.value_with_pending_contracts().ok_or("no value")?;
-    nickel.shallow(value)
+    let at = value.pos_idx();
+    let contracts = field.pending_contracts.iter().cloned();
+    nickel.shallow(RuntimeContract::apply_all(value, contracts, at))
 }
 
 fn evaluated(nickel: &mut Nickel, value: Option<NickelValue>) -> Option<NickelValue> {
@@ -221,7 +220,7 @@ mod tests {
 
     use super::*;
 
-    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     #[derive(Clone, Copy)]
     enum Answer {
@@ -238,7 +237,7 @@ mod tests {
     }
 
     impl Script {
-        fn answer(&mut self, asking: Asking<Known>) -> Result<Step<Known>> {
+        fn answer(&mut self, asking: Asking<Known>) -> TestResult<Step<Known>> {
             if let Some(reason) = asking.refused() {
                 self.asked.push(format!("# {reason}"));
             }
@@ -275,7 +274,7 @@ mod tests {
             }
         }
 
-        fn next(&mut self, question: Question, offered: &str) -> Result<Answer> {
+        fn next(&mut self, question: Question, offered: &str) -> TestResult<Answer> {
             let Question { message, help, .. } = question;
             self.asked.push(format!("{message} [{help}] {offered}"));
             Ok(self.answers.pop_front().ok_or("one question too many")?)
@@ -283,7 +282,7 @@ mod tests {
     }
 
     /// The term answered for the field `v` of a Nickel record, and what was asked.
-    fn asked(record: &str, answers: &[Answer]) -> Result<(Option<String>, Vec<String>)> {
+    fn asked(record: &str, answers: &[Answer]) -> TestResult<(Option<String>, Vec<String>)> {
         let mut nickel = Nickel::new([]);
         let record = nickel.load_text(Path::new("package"), record.to_owned())?;
         let record = nickel.shallow(record)?;

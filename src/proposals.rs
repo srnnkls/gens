@@ -8,8 +8,8 @@ use gens_project::Entry;
 use gens_registries::RegistryName;
 use nickel_lang_core::eval::value::NickelValue;
 
-use crate::Result;
 use crate::defaults;
+use crate::error::Result;
 use crate::nickel::{self, Nickel};
 use crate::outputs::fields;
 use crate::registry::OUTPUTS;

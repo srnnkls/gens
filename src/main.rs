@@ -21,6 +21,7 @@ mod cli;
 mod corelib;
 mod data;
 mod defaults;
+mod error;
 mod files;
 mod graph;
 mod host;

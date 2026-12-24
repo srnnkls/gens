@@ -1,24 +1,31 @@
 //! Evaluates the project's `gens.ncl` with Nickel and reads what each package output declares.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
-use gens_outputs::{Claims, Declaration, Output, Places, Provenance, Provider};
-use gens_project::{Entry, FILES, GLOB, Lookups, PATHS};
-use gens_registries::{CORE, Dir, Graph, MIN_VERSION, MinVersion, Pins, Registry, RegistryName};
+use gens_files::LookUpError;
+use gens_outputs::{Claims, Declaration, Output, Overlap, Places, Provenance, Provider};
+use gens_project::{BadLookup, Entry, FILES, GLOB, Lookups, PATHS};
+use gens_registries::{
+    CORE, Dir, Graph, MIN_VERSION, MinVersion, NeedsNewer, NotAVersion, Pins, Registry,
+    RegistryName,
+};
 use nickel_lang_core::ast::Ast;
 use nickel_lang_core::eval::value::NickelValue;
 
-use crate::Result;
 use crate::cache;
+use crate::data::Unprintable;
 use crate::defaults;
+use crate::error::Error;
 use crate::files;
 use crate::graph;
 use crate::host::{self, Access};
-use crate::nickel::{self, Nickel};
+use crate::nickel::Nickel;
 use crate::outputs::{Evaluation, packages, placement};
 use crate::project;
 use crate::proposals::proposals;
+use crate::report::Report;
 use crate::sources::{self, MANIFEST};
 use crate::unread;
 use crate::unset::{Unfilled, Unset, unset, without};
@@ -29,6 +36,46 @@ pub(crate) const OUTPUTS: &str = "outputs";
 pub(crate) const REQUIRES: &str = "requires";
 /// The field of `gens.ncl` that sets the layouts' options.
 pub(crate) const LAYOUTS_FIELD: &str = "layouts";
+
+type Result<T, E = Unevaluated> = std::result::Result<T, E>;
+
+/// Why a project does not evaluate.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Unevaluated {
+    #[error(transparent)]
+    Nickel(#[from] Error),
+    #[error("this project: {0}")]
+    Version(#[from] NotAVersion),
+    #[error("this project {0}")]
+    Older(#[from] NeedsNewer),
+    #[error(transparent)]
+    Lookup(#[from] BadLookup),
+    #[error(transparent)]
+    Files(#[from] LookUpError),
+    #[error(transparent)]
+    Unlisted(#[from] io::Error),
+    #[error(transparent)]
+    Unprintable(#[from] Unprintable),
+    #[error("gens.ncl leaves values to set:\n  {}", .0.join("\n  "))]
+    Unset(Vec<String>),
+    #[error("{package} requires {required}, which gens.ncl does not merge")]
+    NotMerged { package: String, required: String },
+    #[error(transparent)]
+    Overlap(#[from] Box<Overlap>),
+    /// Its registries, the cache or the host fail.
+    #[error(transparent)]
+    Around(#[from] Box<dyn std::error::Error>),
+}
+
+impl Unevaluated {
+    /// What Nickel reported, with its places.
+    pub(crate) fn report(&self) -> Option<&Report> {
+        match self {
+            Self::Nickel(Error::Reported(report)) => Some(report),
+            _ => None,
+        }
+    }
+}
 
 /// What the package outputs declare, combined, with every seeded unit the project changed kept
 /// in sync and the directories their values are written in. `overrides` replaces declared
@@ -49,17 +96,24 @@ pub(crate) fn declaration(
     if let Some(unread) = unread::refusal(&mut nickel, root, &declaration, &read)?
         && !named_by_another(root)
     {
-        return Err(unread);
+        return Err(Error::from(unread).into());
     }
     let (absent, unset): (Vec<Unset>, Vec<Unset>) = unset(&mut nickel, declaration.clone())?
         .into_iter()
         .partition(Unset::may_stay_absent);
     if !unset.is_empty() {
-        let lines: Vec<String> = unset.iter().map(Unset::to_string).collect();
-        return Err(format!("gens.ncl leaves values to set:\n  {}", lines.join("\n  ")).into());
+        let unset = unset.iter().map(Unset::to_string).collect();
+        return Err(Unevaluated::Unset(unset));
     }
     let absent: Vec<&Unset> = absent.iter().collect();
-    let declaration = without(&mut nickel, root, "absent.ncl", declaration, &absent)?;
+    let generated = project_dir(root)?;
+    let left_out = generated.join("absent");
+    let declaration = without(
+        &mut nickel,
+        &left_out.join("absent.ncl"),
+        declaration,
+        &absent,
+    )?;
     let place = placement(&mut nickel, &declaration, graph::path(graph.core()))?;
     let declared = packages(&mut nickel, declaration.clone(), &place, Evaluation::Whole)?;
     for (name, package) in &declared {
@@ -68,9 +122,10 @@ pub(crate) fn declaration(
             .iter()
             .find(|required| !declared.contains_key(*required))
         {
-            return Err(
-                format!("{name} requires {required}, which gens.ncl does not merge").into(),
-            );
+            return Err(Unevaluated::NotMerged {
+                package: name.clone(),
+                required: required.clone(),
+            });
         }
     }
     let registries: BTreeMap<RegistryName, PathBuf> = graph
@@ -85,12 +140,16 @@ pub(crate) fn declaration(
         .copied()
         .filter(|unset| providers.contains_key(unset.path.first()))
         .collect();
-    let proposed = without(&mut nickel, root, "proposed.ncl", proposed, &provided)?;
+    let proposed = without(
+        &mut nickel,
+        &left_out.join("proposed.ncl"),
+        proposed,
+        &provided,
+    )?;
     let proposed: Vec<Output> = packages(&mut nickel, proposed, &place, Evaluation::Partial)?
         .into_values()
         .flat_map(|package| package.outputs)
         .collect();
-    let generated = project_dir(root)?;
     let mut dirs: BTreeMap<String, PathBuf> = graph
         .iter()
         .map(|(key, found)| (key.to_string(), graph::path(&found.dir).to_owned()))
@@ -224,18 +283,11 @@ pub(crate) fn imports(
 /// A registry's Nickel files: its manifest and those under each entry's directory, or every one
 /// under the registry when its manifest names no entries.
 pub(crate) fn sources(dir: &Path) -> Result<Vec<PathBuf>> {
-    let manifest = dir.join(MANIFEST);
-    let packages = if manifest.is_file() {
-        Nickel::new([])
-            .parse(&manifest, sources::manifest)?
-            .packages
-    } else {
-        BTreeMap::new()
-    };
+    let packages = sources::manifest_in(dir, &gens_git::forges())?.packages;
     if packages.is_empty() {
         return Ok(gens_files::nickel_files(dir)?);
     }
-    let mut files = vec![manifest];
+    let mut files = vec![dir.join(MANIFEST)];
     for package in packages.values() {
         files.extend(gens_files::nickel_files(&dir.join(package.as_str()))?);
     }
@@ -278,7 +330,7 @@ fn load(
     }
     let declaration = nickel
         .load(&root.join(DECLARATION))
-        .map_err(nickel::of_declaration)?;
+        .map_err(Error::of_declaration)?;
     Ok(Loaded {
         nickel,
         graph,
@@ -317,20 +369,22 @@ fn declared(
 ) -> Result<(BTreeMap<RegistryName, Registry>, Option<MinVersion>)> {
     let path = root.join(DECLARATION);
     let mut nickel = Nickel::new([]);
-    let read = |ast: &Ast<'_>| Ok((sources::project(ast)?, sources::manifest(ast)?.gens));
+    let forges = gens_git::forges();
+    let read = |ast: &Ast<'_>| {
+        let registries = sources::project(ast, &forges)?;
+        Ok((registries, sources::manifest(ast, &forges)?.gens))
+    };
     let (registries, oldest) = match drafts.get(&path) {
         Some(text) => nickel.parse_text(&path, text.clone(), read),
         None => nickel.parse(&path, read),
     }
-    .map_err(nickel::of_declaration)?;
-    let oldest: Option<MinVersion> = oldest
-        .map(|oldest: String| oldest.parse())
-        .transpose()
-        .map_err(|error| format!("this project: {error}"))?;
+    .map_err(Error::of_declaration)?
+    .map_err(Error::Manifest)?;
+    let oldest = oldest
+        .map(|oldest: String| oldest.parse::<MinVersion>())
+        .transpose()?;
     if let Some(oldest) = &oldest {
-        oldest
-            .admit(&graph::running()?)
-            .map_err(|error| format!("this project {error}"))?;
+        oldest.admit(&graph::running()?)?;
     }
     Ok((registries, oldest))
 }
@@ -340,10 +394,9 @@ fn declared(
 fn merged(root: &Path, drafts: &Drafts) -> Result<BTreeSet<Entry>> {
     let path = root.join(DECLARATION);
     let mut nickel = Nickel::new([]);
-    let read = |ast: &Ast<'_>| Ok(project::merged(ast));
-    match drafts.get(&path) {
-        Some(text) => nickel.parse_text(&path, text.clone(), read),
-        None => nickel.parse(&path, read),
-    }
-    .map_err(nickel::of_declaration)
+    let merged = match drafts.get(&path) {
+        Some(text) => nickel.parse_text(&path, text.clone(), project::merged),
+        None => nickel.parse(&path, project::merged),
+    };
+    Ok(merged.map_err(Error::of_declaration)?)
 }

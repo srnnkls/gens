@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gens_outputs::{
-    Container, DataFormat, Definition, Holds, Keys, OutputUnit, OutputValues, ProjectFile, Refusal,
-    UnitSite,
+    Container, DataFormat, Definition, Holds, Keys, Misnamed, OutputUnit, OutputValues,
+    ProjectFile, Refusal, UnitSite,
 };
 use meros::{Comment, Declared, Policy, Slot, Value, Within};
 use nickel_lang_core::eval::value::NickelValue;
@@ -12,27 +12,79 @@ use nickel_lang_core::position::TermPos;
 use nickel_lang_core::pretty::enum_tag_quoted;
 use nickel_lang_core::term::record::Field;
 
-use crate::Result;
 use crate::nickel::{self, Line, Sources};
+use crate::outputs::BadOutput;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{at}: {why}")]
+pub(crate) struct BadUnit {
+    at: Keys,
+    why: Unfit,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Unfit {
+    #[error("a refusal gives its reason")]
+    NoReason,
+    #[error("a refusal has a value")]
+    NothingRefused,
+    #[error(
+        "elements of a list of tables have no identity; declare them as a record marked \
+         gens.Keyed with the field that tells them apart, or use gens.freeze"
+    )]
+    Tables,
+    #[error(
+        "gens.Keyed {0:?} marks a record holding each table under its {0}; for a list as written, \
+         use gens.freeze"
+    )]
+    KeyedList(String),
+    #[error("gens.Keyed {0:?} marks a record of tables")]
+    KeyedValue(String),
+    #[error(
+        "gens.Seed marks no table of a list marked gens.Keyed, nor a value in one; gens keeps \
+         each such table in sync"
+    )]
+    SeededTable,
+    #[error(transparent)]
+    Misnamed(#[from] Misnamed),
+    #[error("gens.Keyed marks no list inside a value written whole; write the list")]
+    KeyedInside,
+    #[error("'{0} has no form in a data file; match it to plain data")]
+    Tag(String),
+    #[error("holds a value no data file can, such as a function")]
+    NotData,
+}
+
+impl Unfit {
+    fn at(self, at: &Keys) -> BadUnit {
+        BadUnit {
+            at: at.clone(),
+            why: self,
+        }
+    }
+}
 
 /// The units one output declares, per file.
 pub(crate) fn files_declared(
     files: &NickelValue,
     policy: &Policy,
     sources: Sources<'_>,
-) -> Result<BTreeMap<ProjectFile, OutputValues>> {
+) -> Result<BTreeMap<ProjectFile, OutputValues>, BadOutput> {
     let mut comments = Comments {
         sources,
         claimed: BTreeSet::new(),
     };
     if files.as_record().is_none() {
-        return Err("an output is a record of files".into());
+        return Err(BadOutput::NoFiles);
     }
     nickel::fields(files)
         .map(|(file, values)| {
-            let values = values.value.as_ref().ok_or(format!("{file}: no values"))?;
+            let values = values
+                .value
+                .as_ref()
+                .ok_or_else(|| BadOutput::NoValues(file.to_owned()))?;
             if values.as_record().is_none() {
-                return Err(format!("{file}: expected a record of values, or text").into());
+                return Err(BadOutput::NoRecord(file.to_owned()));
             }
             let file = ProjectFile::parse(file)?;
             let mut split = Split {
@@ -45,9 +97,9 @@ pub(crate) fn files_declared(
                 comments: &mut comments,
             };
             for (key, name, field) in nickel::named_fields(values) {
-                split
-                    .field(Keys::top(key), name, field, policy)
-                    .map_err(|error| nickel::within(error, &format!("{file}#")))?;
+                if let Err(why) = split.field(Keys::top(key), name, field, policy) {
+                    return Err(BadOutput::Unit { file, why });
+                }
             }
             Ok((file, split.into))
         })
@@ -64,7 +116,13 @@ struct Split<'s, 'n> {
 impl Split<'_, '_> {
     /// Splits a field's value, whose name is written at `name`, under the policy its contracts
     /// mark: `gens.Seed` writes once.
-    fn field(&mut self, path: Keys, name: TermPos, field: &Field, policy: &Policy) -> Result<()> {
+    fn field(
+        &mut self,
+        path: Keys,
+        name: TermPos,
+        field: &Field,
+        policy: &Policy,
+    ) -> Result<(), BadUnit> {
         let Some(value) = &field.value else {
             return Ok(());
         };
@@ -86,7 +144,7 @@ impl Split<'_, '_> {
         name: TermPos,
         expr: &NickelValue,
         policy: &Policy,
-    ) -> Result<()> {
+    ) -> Result<(), BadUnit> {
         if let Some((by, tables)) = nickel::keyed(expr) {
             return self.tables(path, by, tables, policy);
         }
@@ -112,7 +170,7 @@ impl Split<'_, '_> {
                     };
                     let reason = field("reason")
                         .and_then(NickelValue::as_string)
-                        .ok_or(format!("{path}: a refusal gives its reason"))?;
+                        .ok_or_else(|| Unfit::NoReason.at(&path))?;
                     self.into.refused.insert(
                         path.clone(),
                         Refusal {
@@ -120,7 +178,7 @@ impl Split<'_, '_> {
                             holds,
                         },
                     );
-                    let value = field("value").ok_or(format!("{path}: a refusal has a value"))?;
+                    let value = field("value").ok_or_else(|| Unfit::NothingRefused.at(&path))?;
                     self.value(path, name, value, policy)
                 }
                 _ => value(&path, expr).map(|_| ()),
@@ -141,11 +199,7 @@ impl Split<'_, '_> {
                 .iter()
                 .any(|item| matches!(item, Value::Map(_) | Value::List(_)))
             {
-                return Err(format!(
-                    "{path}: elements of a list of tables have no identity; declare them as a record \
-                     marked gens.Keyed with the field that tells them apart, or use gens.freeze"
-                )
-                .into());
+                return Err(Unfit::Tables.at(&path));
             }
             self.into.containers.insert(path.clone(), Container::Set);
         }
@@ -162,30 +216,22 @@ impl Split<'_, '_> {
         by: &str,
         tables: &NickelValue,
         policy: &Policy,
-    ) -> Result<()> {
+    ) -> Result<(), BadUnit> {
         if tables.as_record().is_none() {
-            return Err(format!(
-                "{list}: gens.Keyed {by:?} marks a record holding each table under its {by}; for a \
-                 list as written, use gens.freeze"
-            )
-            .into());
+            return Err(Unfit::KeyedList(by.to_owned()).at(&list));
         }
         for (name, at, field) in nickel::named_fields(tables) {
             let Some(expr) = &field.value else { continue };
             let path = list.child(name);
             if *policy == Policy::CreateOnly || seeded(field) {
-                return Err(format!(
-                    "{path}: gens.Seed marks no table of a list marked gens.Keyed, nor a value in \
-                     one; gens keeps each such table in sync"
-                )
-                .into());
+                return Err(Unfit::SeededTable.at(&path));
             }
             let Value::Map(mut table) = value(&path, expr)? else {
-                return Err(format!("{path}: gens.Keyed {by:?} marks a record of tables").into());
+                return Err(Unfit::KeyedValue(by.to_owned()).at(&path));
             };
             let listed = list
                 .listed(by, name, &mut table)
-                .map_err(|error| format!("{path}: {error}"))?;
+                .map_err(|why| Unfit::from(why).at(&path))?;
             let sources = &self.comments.sources;
             let mut own = Vec::new();
             written_in(sources, expr, &mut own);
@@ -316,12 +362,12 @@ impl Comments<'_> {
 }
 
 /// Reads an evaluated Nickel value, declared at `path`, as a meros value.
-fn value(path: &Keys, expr: &NickelValue) -> Result<Value> {
+fn value(path: &Keys, expr: &NickelValue) -> Result<Value, BadUnit> {
     if expr.as_record().is_some() {
         nickel::fields(expr)
             .filter_map(|(key, field)| field.value.as_ref().map(|field| (key, field)))
             .map(|(key, field)| Ok((key.to_owned(), value(&path.child(key), field)?)))
-            .collect::<Result<_>>()
+            .collect::<Result<_, _>>()
             .map(Value::Map)
     } else if let Some(array) = expr.as_array() {
         array
@@ -329,7 +375,7 @@ fn value(path: &Keys, expr: &NickelValue) -> Result<Value> {
             .into_iter()
             .flat_map(|array| array.array.iter())
             .map(|item| value(path, item))
-            .collect::<Result<_>>()
+            .collect::<Result<_, _>>()
             .map(Value::List)
     } else if let Some(text) = expr.as_string() {
         Ok(Value::String(text.as_str().to_owned()))
@@ -340,14 +386,11 @@ fn value(path: &Keys, expr: &NickelValue) -> Result<Value> {
     } else if expr.is_null() {
         Ok(Value::Null)
     } else if nickel::keyed(expr).is_some() {
-        Err(format!(
-            "{path}: gens.Keyed marks no list inside a value written whole; write the list"
-        )
-        .into())
+        Err(Unfit::KeyedInside.at(path))
     } else if let Some(variant) = expr.as_enum_variant() {
         let tag = enum_tag_quoted(variant.tag.ident());
-        Err(format!("{path}: '{tag} has no form in a data file; match it to plain data").into())
+        Err(Unfit::Tag(tag).at(path))
     } else {
-        Err(format!("{path}: holds a value no data file can, such as a function").into())
+        Err(Unfit::NotData.at(path))
     }
 }

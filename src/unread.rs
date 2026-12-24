@@ -16,9 +16,10 @@ use nickel_lang_core::position::RawSpan;
 use nickel_lang_core::pretty::ident_quoted;
 use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
-use crate::Result;
+use crate::error::Result;
 use crate::nickel::{self, Nickel};
 use crate::registry::{DECLARATION, LAYOUTS_FIELD, OUTPUTS, REQUIRES};
+use crate::report::Report;
 use crate::sources;
 
 /// Stands in for `gens.ncl` without its literal records, beside it so its imports resolve.
@@ -43,12 +44,12 @@ pub(crate) fn refusal(
     root: &Path,
     declaration: &NickelValue,
     served: &BTreeSet<String>,
-) -> Result<Option<Box<dyn std::error::Error>>> {
+) -> Result<Option<Report>> {
     let written = nickel.parse(&root.join(DECLARATION), |ast| {
         let mut written = Written::default();
         top_level(ast, &mut written);
         names_read(ast, &mut written.names_read);
-        Ok(written)
+        written
     })?;
     let Some(declared) = declared_by_packages(nickel, root, &written.literals) else {
         return Ok(None);
@@ -326,7 +327,7 @@ mod tests {
 
     use super::*;
 
-    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     const PACKAGES: &str = r#"{
       cargo = { lints.clippy.todo | default = "deny", outputs = {} },
@@ -339,7 +340,7 @@ mod tests {
         declaration: &str,
         more: &[(&str, &str)],
         served: &[&str],
-    ) -> Result<Vec<String>> {
+    ) -> TestResult<Vec<String>> {
         let dir = tempfile::tempdir()?;
         let files = [(DECLARATION, declaration), ("packages.ncl", PACKAGES)];
         for (name, text) in files.iter().chain(more) {
@@ -357,7 +358,7 @@ mod tests {
             .collect())
     }
 
-    fn refused(declaration: &str) -> Result<Vec<String>> {
+    fn refused(declaration: &str) -> TestResult<Vec<String>> {
         refused_serving(declaration, &[], &[])
     }
 

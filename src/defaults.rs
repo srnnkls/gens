@@ -16,7 +16,7 @@ use nickel_lang_core::position::TermPos;
 use nickel_lang_core::pretty::ident_quoted;
 use nickel_lang_core::traverse::{TraverseAlloc, TraverseControl};
 
-use crate::Result;
+use crate::error::{Error, Result};
 use crate::nickel::{self, Nickel};
 
 /// The fields of a package that hold no values of their own: the packages it requires, and the
@@ -24,6 +24,35 @@ use crate::nickel::{self, Nickel};
 const ROUTING: [&str; 2] = ["requires", "outputs"];
 /// The fields of gens's core library that read the project.
 const PROJECT: [&str; 5] = ["facts", "files", "glob", "paths", "host"];
+
+#[derive(Debug, thiserror::Error)]
+#[error("registry {registry}: {why}")]
+pub(crate) struct BadPackage {
+    registry: String,
+    why: Undefaulted,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Undefaulted {
+    #[error(
+        "{} not `| default`; a package declares every value a default, data through \
+         `gens.defaults`, so a project overrides one with a plain field",
+        counted(.first, *.more)
+    )]
+    Values { first: String, more: usize },
+    #[error("{} as a package field `| default` and route it", constant(.first, *.more))]
+    Constants { first: String, more: usize },
+    #[error(
+        "{file}: `gens.defaults` would read `gens.{field}` even where a project overrides the \
+         value; declare it `| default` beside `gens.defaults`"
+    )]
+    ReadsProject { file: String, field: &'static str },
+    #[error(
+        "{file}: `gens.defaults` would drop the annotations on {field}; declare it `| default` \
+         beside `gens.defaults`"
+    )]
+    Unmarked { file: String, field: String },
+}
 
 /// Fails naming the values a registry's package declares at any priority but `default`.
 pub(crate) fn require(
@@ -39,11 +68,15 @@ pub(crate) fn require(
         &mut vec![package.to_owned()],
         &mut found,
     )?;
-    if let Some(which) = counted(&found) {
-        return Err(format!(
-            "registry {registry}: {which} not `| default`; a package declares every value a \
-             default, data through `gens.defaults`, so a project overrides one with a plain field"
-        )
+    let refused = |why| BadPackage {
+        registry: registry.to_owned(),
+        why,
+    };
+    if let [first, more @ ..] = found.as_slice() {
+        return Err(refused(Undefaulted::Values {
+            first: first.clone(),
+            more: more.len(),
+        })
         .into());
     }
     let record = nickel.shallow(value)?;
@@ -60,30 +93,33 @@ pub(crate) fn require(
             found
         })?
         .unwrap_or_default();
-    let Some((first, at)) = found.first() else {
+    let [(first, at), more @ ..] = found.as_slice() else {
         return Ok(());
     };
-    let which = match found.len() - 1 {
-        0 => format!("{first} is a constant; declare it"),
-        1 => format!("{first} and 1 more value are constants; declare each"),
-        more => format!("{first} and {more} more values are constants; declare each"),
-    };
-    let message =
-        format!("registry {registry}: {which} as a package field `| default` and route it");
+    let refused = refused(Undefaulted::Constants {
+        first: first.clone(),
+        more: more.len(),
+    });
     Err(match at.into_opt() {
-        Some(span) => nickel.refusal(message, span),
-        None => message.into(),
+        Some(span) => nickel.refusal(refused.to_string(), span).into(),
+        None => refused.into(),
     })
 }
 
-/// The first of some values' paths, and how many more there are.
-fn counted(found: &[String]) -> Option<String> {
-    let first = found.first()?;
-    Some(match found.len() - 1 {
+fn counted(first: &str, more: usize) -> String {
+    match more {
         0 => format!("{first} is"),
         1 => format!("{first} and 1 more value are"),
         more => format!("{first} and {more} more values are"),
-    })
+    }
+}
+
+fn constant(first: &str, more: usize) -> String {
+    let which = counted(first, more);
+    match more {
+        0 => format!("{which} a constant; declare it"),
+        _ => format!("{which} constants; declare each"),
+    }
 }
 
 /// The paths of the constants in `outputs`'s record literals, the values that read no variable but
@@ -198,6 +234,12 @@ pub(crate) fn keep_marks(
     dir: &Path,
     files: &[PathBuf],
 ) -> Result<()> {
+    let refused = |why| {
+        Error::from(BadPackage {
+            registry: registry.to_owned(),
+            why,
+        })
+    };
     for file in files {
         let mut stripped = Vec::new();
         let mut imported = Vec::new();
@@ -211,30 +253,20 @@ pub(crate) fn keep_marks(
                 annotated(argument, &mut Vec::new(), &mut stripped, &mut imported);
                 project = project.or_else(|| reads_project(argument, &core));
             }
-            Ok(())
         })?;
         if let Some(field) = project {
-            let file = file.strip_prefix(dir).unwrap_or(file).display();
-            return Err(format!(
-                "registry {registry}: {file}: `gens.defaults` would read `gens.{field}` even where \
-                 a project overrides the value; declare it `| default` beside `gens.defaults`"
-            )
-            .into());
+            let file = file.strip_prefix(dir).unwrap_or(file).display().to_string();
+            return Err(refused(Undefaulted::ReadsProject { file, field }));
         }
         let base = file.parent().unwrap_or(dir);
         for path in imported {
             nickel.parse(&base.join(path), |ast| {
                 annotated(ast, &mut Vec::new(), &mut stripped, &mut Vec::new());
-                Ok(())
             })?;
         }
-        if let Some(field) = stripped.first() {
-            let file = file.strip_prefix(dir).unwrap_or(file).display();
-            return Err(format!(
-                "registry {registry}: {file}: `gens.defaults` would drop the annotations on \
-                 {field}; declare it `| default` beside `gens.defaults`"
-            )
-            .into());
+        if let Some(field) = stripped.into_iter().next() {
+            let file = file.strip_prefix(dir).unwrap_or(file).display().to_string();
+            return Err(refused(Undefaulted::Unmarked { file, field }));
         }
     }
     Ok(())

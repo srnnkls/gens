@@ -6,28 +6,29 @@ use std::ops::Range;
 use std::path::Path;
 
 use gens_project::{Entry, FieldPath, Term, TopLevel};
-use gens_registries::RegistryName;
+use gens_registries::{Forges, RegistryName};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Import, Node};
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::position::TermPos;
 
-use crate::Result;
+use crate::error::{Error, Result};
 use crate::nickel::{self, Nickel};
 use crate::sources;
 
 /// What the text of the `gens.ncl` at `path` declares, binds and merges.
-pub(crate) fn top_level(path: &Path, text: &str) -> Result<TopLevel> {
-    Nickel::new([]).parse_text(path, text.to_owned(), |ast| {
+pub(crate) fn top_level(path: &Path, text: &str, forges: &Forges) -> Result<TopLevel> {
+    let read = Nickel::new([]).parse_text(path, text.to_owned(), |ast| {
         let mut imported = BTreeSet::new();
         imports(ast, &mut imported);
         Ok(TopLevel {
-            declared: sources::project(ast)?,
+            declared: sources::project(ast, forges)?,
             imported,
             merged: merged(ast),
         })
-    })
+    })?;
+    read.map_err(Error::Manifest)
 }
 
 fn imports(ast: &Ast<'_>, into: &mut BTreeSet<RegistryName>) {
@@ -74,10 +75,10 @@ pub(crate) fn refilled(path: &Path, text: &str, paths: &[String]) -> Result<Vec<
         let found = nickel.parse_text(path, text.to_owned(), |ast| {
             let mut found = Vec::new();
             setting(ast, &names, &mut found);
-            Ok(found)
+            found
         })?;
         if found.is_empty() {
-            return Err(format!("--refresh {refreshed}: gens.ncl sets no {refreshed}").into());
+            return Err(Error::NotSet(refreshed.clone()));
         }
         spans.extend(found);
     }
@@ -124,17 +125,22 @@ fn setting(ast: &Ast<'_>, path: &[&str], into: &mut Vec<Range<usize>>) {
 /// The path an expression reads, as `rust.lints`; none for any other expression.
 pub(crate) fn field_path(expression: &str) -> Option<FieldPath> {
     Nickel::new([])
-        .parse_text(Path::new("lineage"), expression.to_owned(), |ast| {
-            Ok(nickel::accessed(ast))
-        })
+        .parse_text(
+            Path::new("lineage"),
+            expression.to_owned(),
+            nickel::accessed,
+        )
         .ok()?
 }
 
 /// The expression `--set` gives the value at a path, once Nickel can read it.
 pub(crate) fn expression(path: &FieldPath, source: String) -> Result<Term> {
     Nickel::new([])
-        .parse_text(Path::new("--set"), source.clone(), |_| Ok(()))
-        .map_err(|error| format!("--set {}: {error}", path.dotted()))?;
+        .parse_text(Path::new("--set"), source.clone(), |_| ())
+        .map_err(|why| Error::Expression {
+            path: path.dotted(),
+            why: Box::new(why),
+        })?;
     Ok(Term::Source(source))
 }
 
