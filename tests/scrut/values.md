@@ -14,7 +14,12 @@ $ mkdir -p kit project && cat > kit/main.ncl <<'NCL'
 >     format = {
 >       width | default = 100,
 >       days | default = ["monday"],
->       outputs = { "a.toml".width = format.width, "b.toml".days = format.days },
+>       depth | default = 2,
+>       outputs = {
+>         "a.toml".width = format.width,
+>         "b.toml".days = format.days,
+>         "c.json".depth = format.depth,
+>       },
 >     },
 >   },
 > }
@@ -49,6 +54,7 @@ a.toml#width = 9007199254740993
 $ gens -C project sync --keep
 a.toml#width: conflict, the current value has no canonical form
 b.toml#days[="monday"]: created "monday", kit default
+c.json#depth: created 2, kit default
 [1]
 ```
 
@@ -61,14 +67,33 @@ error: a.toml: width holds NaN, an infinity or an integer beyond 2^53
 $ echo 'width = inf' > project/a.toml && gens -C project sync
 a.toml#width: conflict, the current value has no canonical form
 b.toml#days[="monday"]: created "monday", kit default
+c.json#depth: created 2, kit default
 [1]
+```
+
+JSON holds longer ones still, and a sync leaves every digit.
+
+```scrut
+$ rm project/a.toml && echo '{"depth": 9223372036854775808}' > project/c.json && gens -C project trace 'c.json#depth'
+c.json#depth = 9223372036854775808
+  the current value has no canonical form
+  default  2, kit main.ncl:6
+  path     format.depth, kept in sync
+```
+
+```scrut
+$ gens -C project sync --keep; cat project/c.json
+a.toml#width: created 100, kit default
+b.toml#days[="monday"]: created "monday", kit default
+c.json#depth: conflict, the current value has no canonical form
+{"depth": 9223372036854775808}
 ```
 
 A package that declares one is refused by a sync, and by a trace of the file it goes to.
 Another file is traced as ever.
 
 ```scrut
-$ rm project/a.toml && perl -pi -e 's/default = 100/default = 9007199254740993/' kit/main.ncl && gens -C project sync 2>&1 | sed 's|/.*/||'
+$ rm project/c.json && perl -pi -e 's/default = 100/default = 9007199254740993/' kit/main.ncl && gens -C project sync 2>&1 | sed 's|/.*/||'
 error: invalid declaration for a.toml
 ```
 
@@ -96,6 +121,7 @@ A project that sets another value has no use for the package's.
 $ rm project/0.toml && echo '& { format.width = 80 }' >> project/gens.ncl && gens -C project sync
 0.toml#days[="monday"]: created "monday", kit default
 a.toml#width: created 80, set in gens.ncl:4
+c.json#depth: created 2, kit default
 ```
 
 ```scrut
@@ -131,6 +157,7 @@ $ gens -C dates sync --keep
 a.toml#width: kept in gens.ncl as format.width
 a.toml#width: 1979-05-27T07:32:00 → "1979-05-27T07:32:00", set in gens.ncl:6
 b.toml#days[="monday"]: created "monday", kit default
+c.json#depth: created 2, kit default
 ```
 
 ```scrut
@@ -150,6 +177,7 @@ $ cp -r beside listed && echo 'width = [1979-05-27]' > listed/a.toml && gens -C 
 a.toml#width: kept in gens.ncl as format.width
 a.toml#width[="1979-05-27"]: created "1979-05-27", set in gens.ncl:6
 b.toml#days[="monday"]: created "monday", kit default
+c.json#depth: created 2, kit default
 ```
 
 ```scrut
@@ -166,6 +194,7 @@ carriage returns.
 $ printf '\357\273\277due = 1979-05-27 # when\r\nmost = inf\r\nlast = 0x1F\r\nwidth = 90 # mine\r\n' > beside/a.toml && gens -C beside sync --replace
 a.toml#width: 90 → 100, kit default
 b.toml#days[="monday"]: created "monday", kit default
+c.json#depth: created 2, kit default
 ```
 
 ```scrut
