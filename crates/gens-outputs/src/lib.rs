@@ -42,7 +42,8 @@ pub use output::{
 pub use package::{NotMerged, Package, Packages, Proposals};
 pub use places::Places;
 pub use state::{
-    Acquired, Kept, NotAHash, State, TextHash, Written, WrittenText, WrittenUnit, WrittenValues,
+    Acquired, Kept, NotAHash, State, TextHash, Whence, Written, WrittenText, WrittenUnit,
+    WrittenValues,
 };
 pub use sync::{
     Carried, Change, Decided, Ended, Found, Records, Settle, Stop, Sync, SyncError, Taken, Writes,

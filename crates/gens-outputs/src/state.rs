@@ -1,10 +1,10 @@
 //! What gens wrote last into each of a project's files.
 
-use std::collections::{BTreeMap, btree_map};
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::fmt;
 use std::str::FromStr;
 
-use meros::{Record, UnitKey};
+use meros::{Comment, Entry, Record, Scheme, UnitKey, UnitKeyError};
 use sha2::{Digest, Sha256};
 
 use crate::file::{DataFormat, ProjectFile};
@@ -29,10 +29,14 @@ pub enum Written {
 pub struct WrittenValues {
     /// How the file is written.
     pub format: DataFormat,
-    /// meros's record of the units.
-    pub record: Record,
-    /// Where each unit came from.
+    /// The units.
     pub units: BTreeMap<UnitPath, WrittenUnit>,
+    /// What is recorded at keys gens writes no unit at, as inside a table of a keyed list.
+    pub unaddressed: BTreeMap<UnitKey, Entry>,
+    /// The comments gens wrote, by the unit they sit in.
+    pub comments: BTreeMap<UnitKey, Vec<Comment>>,
+    /// The tables and lists gens created around its units, which go once nothing is left in them.
+    pub made: BTreeSet<UnitKey>,
     /// The registry each package came from.
     pub registries: BTreeMap<PackageName, Provenance>,
     /// The tables and lists the units lay in, which tell what the project added in them.
@@ -41,15 +45,29 @@ pub struct WrittenValues {
     pub created: bool,
 }
 
-/// Where a unit gens wrote came from.
+/// A unit gens wrote last.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WrittenUnit {
-    /// Where its value was defined.
-    pub origin: Origin,
-    /// Who set its value.
-    pub source: Source,
-    /// How gens came to hold it.
-    pub acquired: Acquired,
+    /// The hash of its value, and whether gens owns it or only seeded it.
+    pub entry: Entry,
+    /// Where it came from.
+    pub from: Whence,
+}
+
+/// Where a unit gens wrote came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Whence {
+    /// Recorded beside the unit.
+    Recorded {
+        /// Where its value was defined.
+        origin: Origin,
+        /// Who set its value.
+        source: Source,
+        /// How gens came to hold it.
+        acquired: Acquired,
+    },
+    /// Unknown: a gens before 0.4.1 left it out for keys holding quotes or brackets.
+    Unrecorded,
 }
 
 /// How gens came to hold a value as its own.
@@ -151,43 +169,84 @@ impl WrittenText {
     }
 }
 
-impl WrittenValues {
-    /// Records the units of `more` too, each in place of those recorded at or inside it.
-    fn absorb(&mut self, more: Self) {
-        let inside = |key: &UnitKey| {
-            let mut around = more.record.entries.keys();
-            around.any(|around| key.segments().starts_with(around.segments()))
-        };
-        self.record.entries.retain(|key, _| !inside(key));
-        self.record.comments.retain(|key, _| !inside(key));
-        self.units
-            .retain(|unit, _| !more.units.keys().any(|around| around.covers(unit)));
-
-        self.record.scheme = more.record.scheme;
-        self.record.entries.extend(more.record.entries);
-        self.record.comments.extend(more.record.comments);
-        self.units.extend(more.units);
-        self.registries.extend(more.registries);
-        self.containers.extend(more.containers);
+impl WrittenUnit {
+    /// How gens came to hold it.
+    #[must_use]
+    pub fn acquired(&self) -> Acquired {
+        match self.from {
+            Whence::Recorded { acquired, .. } => acquired,
+            Whence::Unrecorded => Acquired::Wrote,
+        }
     }
 
-    /// The unit recorded at an address, or the one the address lies in.
-    fn around(&self, unit: &UnitPath) -> Option<&WrittenUnit> {
-        self.units.get(unit).or_else(|| {
-            let mut around = self.units.iter().filter(|(whole, _)| whole.covers(unit));
-            around.next().map(|(_, written)| written)
+    fn defined(&self) -> Option<(&Origin, Source)> {
+        match &self.from {
+            Whence::Recorded { origin, source, .. } => Some((origin, *source)),
+            Whence::Unrecorded => None,
+        }
+    }
+}
+
+impl WrittenValues {
+    /// meros's record of the units.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a unit meros has no key for.
+    pub fn record(&self) -> Result<Record, UnitKeyError> {
+        let units = self.units.iter();
+        let unaddressed = self.unaddressed.iter();
+        Ok(Record {
+            scheme: Scheme::Meros1,
+            entries: units
+                .map(|(unit, written)| Ok((unit.to_string().try_into()?, written.entry)))
+                .chain(unaddressed.map(|(key, entry)| Ok((key.clone(), *entry))))
+                .collect::<Result<_, UnitKeyError>>()?,
+            containers: self.made.clone(),
+            comments: self.comments.clone(),
         })
+    }
+
+    /// Whether nothing gens wrote is recorded.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.units.is_empty() && self.unaddressed.is_empty()
+    }
+
+    /// Records the units of `more` too, each in place of those recorded at or inside it.
+    fn absorb(&mut self, more: Self) {
+        let around: Vec<UnitKey> = more
+            .units
+            .keys()
+            .filter_map(|unit| unit.to_string().try_into().ok())
+            .collect();
+        let inside = |key: &UnitKey| {
+            let mut around = around.iter();
+            around.any(|around| key.segments().starts_with(around.segments()))
+        };
+        self.units
+            .retain(|unit, _| !more.units.keys().any(|around| around.covers(unit)));
+        self.unaddressed.retain(|key, _| !inside(key));
+        self.comments.retain(|key, _| !inside(key));
+
+        self.units.extend(more.units);
+        self.comments.extend(more.comments);
+        self.registries.extend(more.registries);
+        self.containers.extend(more.containers);
     }
 
     /// Where a written unit, or the value it was written in, came from.
     #[must_use]
     pub fn lineage(&self, unit: &UnitPath) -> Option<Lineage> {
-        let written = self.around(unit)?;
+        let own = self.units.get(unit).and_then(WrittenUnit::defined);
+        let (origin, source) = own.or_else(|| {
+            let mut around = self.units.iter().filter(|(whole, _)| whole.covers(unit));
+            around.find_map(|(_, written)| written.defined())
+        })?;
         Some(Lineage {
-            origin: written.origin.clone(),
+            origin: origin.clone(),
             reach: Reach::Direct,
-            registry: self.registries.get(written.origin.package()).cloned(),
-            source: written.source,
+            registry: self.registries.get(origin.package()).cloned(),
+            source,
         })
     }
 }

@@ -45,7 +45,10 @@ pub(crate) fn target(
         file: file.under(root),
         schema,
         declaration,
-        record: last.map_or_default(|last| last.record.clone()),
+        record: last
+            .map(WrittenValues::record)
+            .transpose()?
+            .unwrap_or_default(),
     }))
 }
 

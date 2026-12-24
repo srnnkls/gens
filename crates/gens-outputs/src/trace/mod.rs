@@ -14,7 +14,7 @@ use crate::held::{HeldFile, HeldValues};
 use crate::origin::{Lineage, Provenance, Reach, Source};
 use crate::output::{Definition, Proposal, Setting};
 use crate::places::Places;
-use crate::state::{Acquired, Kept, State, Written, WrittenValues};
+use crate::state::{Acquired, Kept, State, Written, WrittenUnit, WrittenValues};
 use crate::sync::{self, Settle, SyncError, UnitChange, UnitConflict};
 use crate::target;
 use crate::text::{PlannedText, TextChange, TextConflict, TextStep, WholeFile, Wrote};
@@ -409,15 +409,8 @@ impl<'a> Reader<'a> {
         let claim = claimed.and_then(|claimed| claimed.claim(unit));
         let written = self.state.values(file);
         let format = target::format(claimed, written).map_or(Format::Json, DataFormat::meros);
-        let entry = written.and_then(|written| {
-            let text = unit.to_string();
-            written
-                .record
-                .entries
-                .iter()
-                .find(|(key, _)| key.as_str() == text)
-                .map(|(_, entry)| entry)
-        });
+        let recorded = written.and_then(|written| written.units.get(unit));
+        let entry = recorded.map(|recorded| &recorded.entry);
         let standing = match (self.declaration, change) {
             (None, change) => recorded_standing(change, entry),
             (Some(_), Some(change)) => changed_standing(change),
@@ -463,9 +456,7 @@ impl<'a> Reader<'a> {
             drops_declared: listed
                 .is_some_and(|(claim, held)| !reaches(&claim.declared.value, held)),
             standing,
-            acquired: written
-                .and_then(|written| written.units.get(unit))
-                .map_or(Acquired::Wrote, |written| written.acquired),
+            acquired: recorded.map_or(Acquired::Wrote, WrittenUnit::acquired),
             hold: keeping,
             known,
         }
@@ -1508,7 +1499,7 @@ impl Trace {
 
 #[cfg(test)]
 mod tests {
-    use meros::Record;
+    use std::collections::BTreeSet;
 
     use crate::fixture::{declaration, file, text};
     use crate::origin::Origin;
@@ -1524,8 +1515,10 @@ mod tests {
         for created in [true, false] {
             let values = WrittenValues {
                 format: DataFormat::Toml,
-                record: Record::default(),
                 units: BTreeMap::new(),
+                unaddressed: BTreeMap::new(),
+                comments: BTreeMap::new(),
+                made: BTreeSet::new(),
                 registries: BTreeMap::new(),
                 containers: BTreeMap::new(),
                 created,

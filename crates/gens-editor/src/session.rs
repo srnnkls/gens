@@ -917,7 +917,7 @@ fn declared_by(file: &Path) -> Option<PathBuf> {
 mod tests {
     use gens_outputs::{
         Acquired, DataFormat, Origin, Output, OutputFile, OutputUnit, OutputValues, Places, Reach,
-        Source, Text, UnitPath, UnitSite, Written, WrittenText, WrittenUnit, WrittenValues,
+        Source, Text, UnitPath, UnitSite, Whence, Written, WrittenText, WrittenUnit, WrittenValues,
     };
 
     use super::*;
@@ -1290,9 +1290,12 @@ mod tests {
         };
         let written = |unit: Keys| {
             let written = WrittenUnit {
-                origin: Origin::new("p".into(), "p.outputs".to_owned()),
-                source: Source::Registry,
-                acquired: Acquired::Wrote,
+                entry: meros::Entry::Owned { hash: [0; 32] },
+                from: Whence::Recorded {
+                    origin: Origin::new("p".into(), "p.outputs".to_owned()),
+                    source: Source::Registry,
+                    acquired: Acquired::Wrote,
+                },
             };
             (unit.into(), written)
         };
@@ -1301,8 +1304,10 @@ mod tests {
             file: ProjectFile::parse("a.toml").unwrap(),
             written: Written::Values(WrittenValues {
                 format: DataFormat::Toml,
-                record: meros::Record::default(),
                 units: units().map(written).into(),
+                unaddressed: BTreeMap::new(),
+                comments: BTreeMap::new(),
+                made: BTreeSet::new(),
                 registries: BTreeMap::new(),
                 containers: BTreeMap::new(),
                 created: false,
