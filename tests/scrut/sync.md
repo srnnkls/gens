@@ -1616,7 +1616,12 @@ $ mkdir owners paged && cat > owners/main.ncl <<'NCL'
 > { page = { page = {
 >   team | String,
 >   dir | default = "teams",
->   outputs."owners.json" = { team = page.team, link = "/%{page.dir}/%{page.team}" },
+>   tags | default = ["core"],
+>   notice | default = "internal\n",
+>   outputs = {
+>     "owners.json" = { team = page.team, link = "/%{page.dir}/%{page.team}", tags = page.tags },
+>     "notice.txt" = page.notice,
+>   },
 > } } }
 > NCL
 ```
@@ -1626,13 +1631,15 @@ $ cat > paged/gens.ncl <<'NCL'
 > let owners = import owners in
 > { registries.owners.path = "../owners" }
 > & owners.page
-> & { page = { team = "storage", dir = "groups" } }
+> & { page = { team = "storage", dir = "groups", notice = "public\n" } }
 > NCL
 ```
 
 ```scrut
 $ gens -C paged sync
+notice.txt: created, set in gens.ncl:4
 owners.json#link: created "/groups/storage", set through the package, from values the project sets
+owners.json#tags[="core"]: created "core", owners default
 owners.json#team: created "storage", set in gens.ncl:4
 ```
 
@@ -1643,6 +1650,25 @@ owners.json#team = "storage"
   set in   gens.ncl:4
   default  none, an input the project sets; owners
   path     page.team, kept in sync
+```
+
+The default of a list's element, or of a file written whole, is the place alone.
+
+```scrut
+$ gens -C paged trace 'owners.json#tags[="core"]'
+owners.json#tags[="core"] = "core"
+  as gens wrote it
+  default  owners main.ncl:4
+  path     page.tags, kept in sync
+```
+
+```scrut
+$ gens -C paged trace notice.txt
+notice.txt, written whole
+  as gens wrote it
+  set in   gens.ncl:4
+  default  owners main.ncl:5
+  path     page.notice, kept in sync
 ```
 
 A value the package computes from several the project sets has no single path to override, so an
@@ -1657,7 +1683,7 @@ $ gens -C paged trace 'owners.json#link'
 owners.json#link = "/teams/storage"
   edited to "/teams/storage" since gens wrote it; gens would write "/groups/storage"
   set by   the package, from values the project sets
-  default  "/teams/storage", owners main.ncl:4
+  default  "/teams/storage", owners main.ncl:7
   path     page.outputs."owners.json".link, kept in sync
   to keep "/teams/storage", change the values gens.ncl sets that the package computes it from; to write "/groups/storage", run gens sync --replace
 ```
