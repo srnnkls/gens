@@ -150,10 +150,11 @@ and writes nothing, the safe first step in a project that had its setup before g
 `--replace` take them over too. `.gens/state.ncl` notes each value gens adopted, and `gens trace`
 says "adopted by gens as the file held it" until gens first writes it. `--keep` resolves only what an
 override reaches: a value a registry's package sets at one of its fields. A value `gens.ncl`
-already sets is kept by changing it there, a deleted value has nothing to keep, and a value a
-package computes in its `outputs` or from the project's values, or declares without a registry
-entry providing it, has no default to override; those stay conflicts until changed by hand or replaced. A layout's refusal is no
-conflict over a value and neither flag lifts it.
+already sets is kept by changing it there, a deleted value has nothing to keep, a date has no
+form in Nickel, and a value a package computes in its `outputs` or from the project's values, or
+declares without a registry entry providing it, has no default to override; those stay conflicts
+until changed by hand or replaced. A layout's refusal is no conflict over a value and neither flag
+lifts it.
 
 ```console
 $ gens sync

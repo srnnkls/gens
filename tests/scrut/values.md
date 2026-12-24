@@ -147,42 +147,47 @@ a.toml#width = 1979-05-27T07:32:00
   1979-05-27T07:32:00 set outside gens; gens would write 100
   default  100, kit main.ncl:4
   path     format.width, kept in sync
-  to keep 1979-05-27T07:32:00, run gens sync --keep; to write 100, run gens sync --replace
+  gens.ncl cannot keep 1979-05-27T07:32:00, since Nickel has no dates; to write 100, run gens sync --replace
 ```
 
-`gens sync --keep` sets it as a string, which the file then holds in its place.
+`gens sync --keep` leaves the date a conflict, and keeps the rest.
 
 ```scrut
-$ gens -C dates sync --keep
-a.toml#width: kept in gens.ncl as format.width
-a.toml#width: 1979-05-27T07:32:00 → "1979-05-27T07:32:00", set in gens.ncl:6
+$ echo '{"depth": 3}' > dates/c.json && gens -C dates sync --keep
+c.json#depth: kept in gens.ncl as format.depth
+a.toml#width: conflict, 1979-05-27T07:32:00 set outside gens; gens would write 100, kit default; --replace replaces it
 b.toml#days[="monday"]: created "monday", kit default
-c.json#depth: created 2, kit default
+[1]
 ```
 
 ```scrut
 $ cat dates/a.toml && tail -n 5 dates/gens.ncl
-width = "1979-05-27T07:32:00"
+width = 1979-05-27 07:32:00
 & {
   format = {
-    width = "1979-05-27T07:32:00",
+    depth = 3,
   },
 }
 ```
 
-A date in a list then stands there twice, once as a string.
+A list that holds one stays too.
 
 ```scrut
-$ cp -r beside listed && echo 'width = [1979-05-27]' > listed/a.toml && gens -C listed sync --keep
-a.toml#width: kept in gens.ncl as format.width
-a.toml#width[="1979-05-27"]: created "1979-05-27", set in gens.ncl:6
+$ echo 'width = [1979-05-27]' > dates/a.toml && gens -C dates sync --keep
+a.toml#width: conflict, [1979-05-27] set outside gens; gens would write 100, kit default; --replace replaces it
 b.toml#days[="monday"]: created "monday", kit default
-c.json#depth: created 2, kit default
+[1]
 ```
 
 ```scrut
-$ cat listed/a.toml
-width = [1979-05-27, "1979-05-27"]
+$ cat dates/a.toml
+width = [1979-05-27]
+```
+
+```scrut
+$ gens -C dates sync --replace
+a.toml#width: [1979-05-27] → 100, kit default
+b.toml#days[="monday"]: created "monday", kit default
 ```
 
 ## What stands beside a value

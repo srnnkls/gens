@@ -21,7 +21,7 @@ use crate::sync::{self, Settle, SyncError, UnitChange, UnitConflict};
 use crate::target;
 use crate::text::{PlannedText, TextChange, TextConflict, TextStep, WholeFile, Wrote};
 use crate::unit::{Container, Keys, UnitPath, UnitSite};
-use crate::value::HeldValue;
+use crate::value::{HeldValue, Unfit, Value};
 
 mod markdown;
 mod terminal;
@@ -82,6 +82,8 @@ pub(crate) struct UnitPart<L = Line> {
     next: Option<String>,
     /// The file's table lacks a value the package declares in it, which no override takes away.
     drops_declared: bool,
+    /// Why no package can declare what the file holds, if none can.
+    undeclarable: Option<Unfit>,
     standing: UnitStanding,
     acquired: Acquired,
     hold: Option<UnitHold>,
@@ -332,6 +334,7 @@ impl UnitPart<Offset> {
             held: self.held,
             next: self.next,
             drops_declared: self.drops_declared,
+            undeclarable: self.undeclarable,
             standing: self.standing,
             acquired: self.acquired,
             hold: self.hold,
@@ -460,6 +463,7 @@ impl<'a> Reader<'a> {
             held: held.map(|held| shown(held, format)),
             next,
             drops_declared: listed.is_some_and(|(declared, held)| !reaches(declared, held)),
+            undeclarable: held.and_then(|held| Value::try_from(held).err()),
             standing,
             acquired: recorded.map_or(Acquired::Wrote, WrittenUnit::acquired),
             hold: keeping,
@@ -1051,7 +1055,7 @@ enum Resolution {
 
 /// How the file's value can be kept: by `--keep`; by changing the line of `gens.ncl` that sets
 /// it; by setting, in `gens.ncl`, the package path the package computes it from; by changing the
-/// values the package computes it from; or not from `gens.ncl` at all.
+/// values the package computes it from; not from `gens.ncl` at all; or not in Nickel.
 #[derive(Debug, Clone)]
 enum Keep {
     Flag,
@@ -1059,6 +1063,7 @@ enum Keep {
     Derived(String),
     Inputs,
     Unreachable,
+    Undeclarable(Unfit),
 }
 
 impl Resolution {
@@ -1090,6 +1095,9 @@ impl Resolution {
             Self::Choose(Keep::Unreachable) => {
                 format!("gens.ncl cannot keep {held}, since no override reaches it; {replace}")
             }
+            Self::Choose(Keep::Undeclarable(why)) => {
+                format!("gens.ncl cannot keep {held}, since {why}; {replace}")
+            }
         }
     }
 
@@ -1109,7 +1117,9 @@ impl Resolution {
             Self::Choose(Keep::Derived(path)) => {
                 format!("set {path} to keep it, --replace replaces it")
             }
-            Self::Choose(Keep::Inputs | Keep::Unreachable) => "--replace replaces it".to_owned(),
+            Self::Choose(Keep::Inputs | Keep::Unreachable | Keep::Undeclarable(_)) => {
+                "--replace replaces it".to_owned()
+            }
         }
     }
 }
@@ -1341,16 +1351,18 @@ impl<L> UnitPart<L> {
 
     /// Where an override in `gens.ncl` can give the package the file's value.
     pub(crate) fn keepable(&self) -> Option<&Lineage> {
-        self.known.keepable().filter(|_| !self.drops_declared)
+        let settable = !self.drops_declared && self.undeclarable.is_none();
+        self.known.keepable().filter(|_| settable)
     }
 }
 
 impl UnitPart {
     /// How the unit's standing is settled, when it needs settling.
     fn resolution(&self) -> Option<Resolution> {
-        let keep = match self.keepable() {
-            Some(_) => Keep::Flag,
-            None => self.known.keep(),
+        let keep = match (self.keepable(), self.undeclarable) {
+            (Some(_), _) => Keep::Flag,
+            (None, Some(why)) => Keep::Undeclarable(why),
+            (None, None) => self.known.keep(),
         };
         match &self.standing {
             UnitStanding::Shared(standing) => standing.resolution(keep),
@@ -1689,6 +1701,9 @@ mod tests {
             Resolution::Choose(Keep::Derived("github.rulesets".to_owned())),
             Resolution::Choose(Keep::Inputs),
             Resolution::Choose(Keep::Unreachable),
+            Resolution::Choose(Keep::Undeclarable(Unfit::Date)),
+            Resolution::Choose(Keep::Undeclarable(Unfit::LargeInteger)),
+            Resolution::Choose(Keep::Undeclarable(Unfit::NotFinite)),
             Resolution::Merge(Keep::Flag),
             Resolution::Mark,
         ];
@@ -1766,6 +1781,12 @@ resolution, in a trace / ending a sync line
   to keep 120, change the values gens.ncl sets that the package computes it from; to write 100, run gens sync --replace
   --replace replaces it
   gens.ncl cannot keep 120, since no override reaches it; to write 100, run gens sync --replace
+  --replace replaces it
+  gens.ncl cannot keep 120, since Nickel has no dates; to write 100, run gens sync --replace
+  --replace replaces it
+  gens.ncl cannot keep 120, since gens writes no integer beyond 2^53; to write 100, run gens sync --replace
+  --replace replaces it
+  gens.ncl cannot keep 120, since gens writes neither NaN nor an infinity; to write 100, run gens sync --replace
   --replace replaces it
   to merge what the package changes into it, run gens sync --merge; to keep 120, run gens sync --keep; to write 100, run gens sync --replace
   --merge merges it, --keep keeps it, --replace replaces it

@@ -53,13 +53,16 @@ pub enum HeldValue {
 }
 
 /// Why a package can declare no such value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Unfit {
     /// It holds a whole number beyond 2^53.
+    #[error("gens writes no integer beyond 2^53")]
     LargeInteger,
     /// It holds an infinity, or a float that is no number.
+    #[error("gens writes neither NaN nor an infinity")]
     NotFinite,
     /// It holds a date or a time.
+    #[error("Nickel has no dates")]
     Date,
 }
 
