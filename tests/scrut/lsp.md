@@ -150,6 +150,28 @@ $ { opens "$gens" "$project/gens.ncl"; asks hover "$gens" '[3, 19]'; } | lsp | j
 false
 ```
 
+A hover on a written value counts the lines of that text too:
+
+```scrut
+$ { opens "$gens" <(echo; cat "$project/gens.ncl"); asks hover "$rustfmt" '[1, 0]'; } | lsp | jq -r 'select(.id).result.contents.value' | head -1
+`90`, set in [gens.ncl:5](/project/gens.ncl#L5), as gens wrote it
+```
+
+A package only that text merges has its registry's defaults:
+
+```scrut
+$ mkdir merging && printf 'let house = import house in\n{ registries.house.path = "../house" }\n' > merging/gens.ncl && { opens "$here/merging/gens.ncl" <(cat merging/gens.ncl; echo '& house.format & { format.width = 70 }'); asks hover "$here/merging/gens.ncl" '[2, 36]'; } | lsp | jq -r 'select(.id).result.contents.value'
+`rustfmt.toml#max_width`
+
+set in [gens.ncl:3](/merging/gens.ncl#L3), not in the file; gens writes 70
+
+- default: `100`, house [format/main.ncl:3](/house/format/main.ncl#L3)
+- path: `format.width`, kept in sync
+
+_From the Nickel files as the editor holds them, unsaved._
+
+```
+
 Positions count bytes for an editor that offers to, and UTF-16 units otherwise; the server says
 which:
 
