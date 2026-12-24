@@ -404,7 +404,7 @@ pub fn load(root: &Path) -> Result<State, StateError> {
     files
         .into_iter()
         .map(|(path, record)| {
-            let file = ProjectFile::parse(path)?;
+            let file = ProjectFile::parse(path.to_string_lossy())?;
             match record.parse(&file) {
                 Ok(written) => Ok((file, written)),
                 Err(why) => Err(StateError::Record { file, why }),
@@ -421,7 +421,7 @@ pub fn load(root: &Path) -> Result<State, StateError> {
 pub fn text(state: &State) -> Printed<String> {
     let files: BTreeMap<&Path, FileRecord> = state
         .iter()
-        .map(|(file, written)| Ok((file.as_path(), written.try_into()?)))
+        .map(|(file, written)| Ok((Path::new(file.as_str()), written.try_into()?)))
         .collect::<Result<_, UnitKeyError>>()
         .map_err(ser::Error::custom)?;
     data::file(HEADER, &files)

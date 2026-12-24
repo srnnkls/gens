@@ -164,7 +164,7 @@ fn plan_text(root: &Path, whole: WholeFile<'_>, settle: &Settle) -> Result<Plann
     Ok(match whole.decide(held, settle) {
         TextStep::Decided(planned) => planned,
         TextStep::Lost(lost) => {
-            let mut versions = gens_git::versions(root, lost.file().as_path());
+            let mut versions = gens_git::versions(root, Path::new(lost.file().as_str()));
             let text = versions.find(|version| lost.is(version));
             lost.found(text)
         }
