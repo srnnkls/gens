@@ -23,6 +23,10 @@ wrappers = ["gens"]
 crate = "gens-outputs"
 wrappers = ["gens"]
 
+[[bans.deny]]
+crate = "gens-files"
+wrappers = ["gens"]
+
 [graph]
 all-features = true
 

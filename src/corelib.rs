@@ -1,7 +1,5 @@
 //! gens's core library, built into gens and written into the store for Nickel to import.
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::Result;
@@ -37,31 +35,15 @@ pub(crate) fn path() -> Result<PathBuf> {
 
 /// Writes the core library to its directory, unless it is there.
 pub(crate) fn install(dir: &Path) -> Result<()> {
-    if dir.is_dir() {
-        return Ok(());
-    }
-    let partial = dir.with_file_name(format!(".gens-{VERSION}.{}", std::process::id()));
-    for (path, text) in FILES {
-        let path = partial.join(path);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&path, text)?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o444))?;
-    }
-    if let Err(error) = fs::rename(&partial, dir) {
-        fs::remove_dir_all(&partial)?;
-        if !dir.is_dir() {
-            return Err(error.into());
-        }
-    }
-    Ok(())
+    Ok(gens_files::install(dir, &FILES)?)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::collections::BTreeSet;
+    use std::fs;
+
+    use super::*;
 
     fn sources(core: &Path, dir: &Path, into: &mut BTreeSet<String>) {
         for entry in fs::read_dir(dir).unwrap() {

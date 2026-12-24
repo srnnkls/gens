@@ -79,7 +79,7 @@ pub(crate) fn answer(file: &Path) -> Result<Answer> {
     let packages = match resolve(&root, &store) {
         Ok((packages, inputs)) => {
             watch.extend(inputs);
-            write(&last, &serde_json::to_string_pretty(&packages)?)?;
+            gens_files::replace(&last, &serde_json::to_string_pretty(&packages)?)?;
             packages
         }
         Err(error) => {
@@ -160,7 +160,7 @@ fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
         stand_in_for(dir, &stand_in, &mut top_level, &mut packages);
     }
     for package in &imports.generated {
-        write(&package.dir.join(INDEX), &package.text)?;
+        gens_files::replace(&package.dir.join(INDEX), &package.text)?;
     }
     let mut watch = Vec::new();
     for (_, found) in &imports.graph {
@@ -214,32 +214,15 @@ fn write_index(path: &Path, text: &str) -> Result<()> {
         )
         .into());
     }
-    write(path, text)
-}
-
-/// Writes `text` to `path` unless it holds it already, through a file beside it moved into place.
-fn write(path: &Path, text: &str) -> Result<()> {
-    if fs::read_to_string(path).is_ok_and(|existing| existing == text) {
-        return Ok(());
-    }
-    let parent = path.parent().ok_or("a generated file has no directory")?;
-    fs::create_dir_all(parent)?;
-    let name = path.file_name().ok_or("a generated file has no name")?;
-    let partial = parent.join(format!(
-        ".{}.{}",
-        name.to_string_lossy(),
-        std::process::id()
-    ));
-    fs::write(&partial, text)?;
-    fs::set_permissions(&partial, fs::Permissions::from_mode(0o644))?;
-    fs::rename(&partial, path)?;
-    Ok(())
+    Ok(gens_files::replace(path, text)?)
 }
 
 /// Registers `gens resolve` as the Nickel language server's package driver for `gens.ncl`, when
 /// the registration is missing or differs. A failure is a warning.
 pub(crate) fn register() {
-    if let Err(error) = registration().and_then(|(path, text)| write(&path, &text)) {
+    if let Err(error) =
+        registration().and_then(|(path, text)| Ok(gens_files::replace(&path, &text)?))
+    {
         eprintln!("warning: registering gens with the Nickel language server: {error}");
     }
 }

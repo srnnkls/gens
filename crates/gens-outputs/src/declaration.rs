@@ -281,18 +281,6 @@ impl Declaration {
         self.files.keys()
     }
 
-    /// The values a layout may refuse to write, and why.
-    pub fn refused(&self) -> impl Iterator<Item = (&ProjectFile, &Keys, &Refusal)> {
-        self.files.iter().flat_map(|(file, claimed)| {
-            let refused = match claimed {
-                ClaimedFile::Values(values) => Some(&values.refused),
-                ClaimedFile::Whole(_) => None,
-            };
-            let refused = refused.into_iter().flatten();
-            refused.map(move |(unit, refusal)| (file, unit, refusal))
-        })
-    }
-
     /// Where a unit, or the list it is an element of, or a file written whole, comes from.
     #[must_use]
     pub fn lineage(&self, address: &Address) -> Option<Lineage> {

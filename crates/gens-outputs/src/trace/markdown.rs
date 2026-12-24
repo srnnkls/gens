@@ -2,23 +2,25 @@
 //! link to each place.
 
 use std::fmt::Write as _;
+use std::path::Path;
 
 use super::{Place, Trace, plain};
 
-/// A trace as markdown, for hover: its first line answers alone; links open each place.
-pub(crate) fn markdown(trace: &Trace) -> String {
-    let link = |place: &Place| match lsp_types::Url::from_file_path(&place.file) {
-        Ok(url) => format!("[{}]({url}#L{})", plain(place), place.line),
-        Err(()) => plain(place),
+/// A trace as markdown, for hover: its first line answers alone; links open each place, where
+/// its file has a `url`.
+pub fn markdown(trace: &Trace, url: impl Fn(&Path) -> Option<String>) -> String {
+    let link = |place: &Place| match url(&place.file) {
+        Some(url) => format!("[{}]({url}#L{})", plain(place), place.at.0),
+        None => plain(place),
     };
     let code = |text: &str| format!("`{text}`");
     let mut out = String::new();
     let address = &trace.address;
-    let single = matches!(trace.parts.as_slice(), [part] if part.extent == address.extent);
+    let single = matches!(trace.parts.as_slice(), [part] if part.extent() == address.extent);
     if single {
         let part = &trace.parts[0];
         let mut head: Vec<String> = Vec::new();
-        if let Some(held) = &part.held {
+        if let Some(held) = part.held() {
             head.push(code(held));
         }
         head.extend(part.setter_said(&link));

@@ -323,7 +323,7 @@ pub(crate) fn save(root: &Path, state: &State) -> Result<()> {
         .iter()
         .map(|(file, written)| (file.as_path(), written.into()))
         .collect();
-    data::write(&root.join(STATE), HEADER, &files)
+    data::write(root, STATE, HEADER, &files)
 }
 
 #[cfg(test)]

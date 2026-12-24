@@ -908,8 +908,8 @@ version = "0.4.4"
 dependencies = [
  "clap",
  "codespan-reporting",
- "diffy",
  "dirs",
+ "gens-files",
  "gens-git",
  "gens-outputs",
  "gens-registries",
@@ -928,8 +928,16 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
+ "thiserror",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "gens-files"
+version = "0.4.4"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]
@@ -945,6 +953,7 @@ dependencies = [
 name = "gens-outputs"
 version = "0.4.4"
 dependencies = [
+ "diffy",
  "gens-registries",
  "meros",
  "serde_json",

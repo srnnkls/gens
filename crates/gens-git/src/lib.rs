@@ -1,5 +1,6 @@
 //! Fetches git registries into the store every project shares, one read-only directory per
-//! commit. Git goes through phora's mirrors, which a system phora shares.
+//! commit. Git goes through phora's mirrors, which a system phora shares. Reads the history of a
+//! project's own files.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
@@ -7,12 +8,14 @@
     clippy::disallowed_methods,
     reason = "adapter: writes the store and finds phora's cache"
 )]
-#![expect(clippy::disallowed_types, reason = "adapter: fetches through git")]
+#![expect(clippy::disallowed_types, reason = "adapter: runs git")]
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::string::FromUtf8Error;
 
 use gens_registries::{Commit, Forges, GitUrl, NotACommit, RegistryKey, Revision, Source};
@@ -186,6 +189,37 @@ fn request(
         },
         revision,
     })
+}
+
+/// Every version of a file below `root` in the history of the git repository there, newest
+/// first; none where git has none.
+pub fn versions<'r>(root: &'r Path, file: &Path) -> impl Iterator<Item = Vec<u8>> + use<'r> {
+    let git = move |arguments: &[&OsStr]| {
+        let output = Command::new("git")
+            .arg("--literal-pathspecs")
+            .args(arguments)
+            .current_dir(root)
+            .output()
+            .ok()?;
+        output.status.success().then_some(output.stdout)
+    };
+    let log = [
+        "log",
+        "--format=",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--",
+    ]
+    .map(OsStr::new);
+    let log = git(&[&log[..], &[file.as_os_str()]].concat()).unwrap_or_default();
+    let blobs: Vec<String> = String::from_utf8_lossy(&log)
+        .lines()
+        .filter_map(|line| line.split(' ').nth(3).map(str::to_owned))
+        .collect();
+    blobs
+        .into_iter()
+        .filter_map(move |blob| git(&["cat-file", "blob", &blob].map(OsStr::new)))
 }
 
 /// The forges whose short form a registry's `git` may take, as phora knows them.

@@ -1,4 +1,5 @@
-//! What packages write into a project's files: values and whole files, and where each comes from.
+//! What packages write into a project's files: values and whole files, where each comes from, what
+//! a sync makes of what the files hold, and what a trace tells of it.
 
 #![forbid(
     unsafe_code,
@@ -12,10 +13,18 @@
 mod address;
 mod declaration;
 mod file;
+#[cfg(test)]
+mod fixture;
+mod held;
+mod merge;
 mod origin;
 mod output;
 mod places;
 mod state;
+mod sync;
+mod target;
+mod text;
+mod trace;
 mod unit;
 
 pub use address::{Address, Extent, MalformedAddress};
@@ -23,6 +32,7 @@ pub use declaration::{
     Claim, ClaimedFile, ClaimedText, ClaimedValues, Claims, Declaration, Overlap,
 };
 pub use file::{DataFormat, FileError, NoFormat, ProjectFile};
+pub use held::HeldFile;
 pub use origin::{Lineage, MalformedOrigin, Origin, PackageName, Provenance, Reach, Source};
 pub use output::{
     Definition, Holds, Output, OutputFile, OutputUnit, OutputValues, Proposal, Provider, Refusal,
@@ -32,4 +42,12 @@ pub use places::Places;
 pub use state::{
     Acquired, Kept, NotAHash, State, TextHash, Written, WrittenText, WrittenUnit, WrittenValues,
 };
+pub use sync::{
+    Carried, Change, Decided, Ended, Found, Records, Settle, Stop, Sync, SyncError, Taken, Writes,
+    holds_nothing, refused,
+};
+pub use text::{
+    LostText, PlannedText, TextChange, TextConflict, TextDecision, TextStep, WholeFile, Wrote,
+};
+pub use trace::{Basis, Line, Offset, Terminal, Trace, TraceError, Tracing, markdown};
 pub use unit::{Container, Keys, Listed, MalformedUnit, Misnamed, UnitPath, UnitSite};

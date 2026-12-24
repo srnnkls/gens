@@ -9,6 +9,10 @@ name = "gens"
 git_only = true
 
 [[package]]
+name = "gens-files"
+release = false
+
+[[package]]
 name = "gens-git"
 release = false
 

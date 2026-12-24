@@ -1,69 +1,55 @@
 //! The meros targets a declaration and the last state make together.
 
-#![forbid(
-    clippy::disallowed_methods,
-    clippy::disallowed_types,
-    clippy::print_stdout,
-    clippy::print_stderr
-)]
-
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use gens_outputs::{
-    ClaimedFile, ClaimedValues, Container, Declaration, Keys, ProjectFile, State, UnitSite,
-    WrittenValues,
-};
 use meros::{Comment, Declared, Policy, Schema, Target, Value, Within};
 
-use crate::Result;
+use crate::declaration::{ClaimedFile, ClaimedValues};
+use crate::file::{DataFormat, ProjectFile};
+use crate::state::{Written, WrittenValues};
+use crate::sync::SyncError;
+use crate::unit::{Container, Keys, UnitSite};
 
-/// Pairs each file's declared units with what was last written there; a file that is only
-/// recorded gets an empty declaration, so the units still mine are removed. Files written whole
-/// are left to [`crate::text`].
-pub(crate) fn targets(
+/// Pairs a file's `declared` units with what was last `written` there; a file that is only
+/// recorded gets an empty declaration, so the units still gens's are removed. None for a file
+/// gens writes no values into, or writes whole.
+pub(crate) fn target(
     root: &Path,
-    declaration: &Declaration,
-    state: &State,
-) -> Result<Vec<Target>> {
-    let recorded = state.iter().map(|(file, _)| file);
-    let files: BTreeSet<&ProjectFile> = declaration.files().chain(recorded).collect();
-    files
+    file: &ProjectFile,
+    declared: Option<&ClaimedFile>,
+    written: Option<&Written>,
+) -> Result<Option<Target>, SyncError> {
+    let last = match written {
+        Some(Written::Values(values)) => Some(values),
+        Some(Written::Whole(_)) | None => None,
+    };
+    let (format, declared) = match (declared, last) {
+        (Some(ClaimedFile::Values(declared)), _) => (declared.format, Some(declared)),
+        (None, Some(last)) => (last.format, None),
+        (Some(ClaimedFile::Whole(_)), _) | (None, None) => return Ok(None),
+    };
+    let schema = schema(containers(declared, last))?;
+    let declaration = declared
+        .map_or_else(BTreeMap::new, whole)
         .into_iter()
-        .filter_map(|file| {
-            let last = state.values(file);
-            match (declaration.file(file), last) {
-                (Some(ClaimedFile::Values(declared)), last) => {
-                    Some((file, declared.format, Some(declared), last))
-                }
-                (None, Some(last)) => Some((file, last.format, None, Some(last))),
-                (Some(ClaimedFile::Whole(_)), _) | (None, None) => None,
+        .map(|(keys, mut declared)| {
+            if !format.holds_comments() {
+                declared.comments.clear();
             }
+            Ok((keys.to_meros()?, declared))
         })
-        .map(|(file, format, declared, last)| {
-            let schema = schema(containers(declared, last))?;
-            let declaration = declared
-                .map_or_else(BTreeMap::new, whole)
-                .into_iter()
-                .map(|(keys, mut declared)| {
-                    if !format.holds_comments() {
-                        declared.comments.clear();
-                    }
-                    Ok((keys.to_meros()?, declared))
-                })
-                .collect::<Result<_>>()?;
-            Ok(Target {
-                format: format.meros(),
-                file: file.under(root),
-                schema,
-                declaration,
-                record: last.map_or_default(|last| last.record.clone()),
-            })
-        })
-        .collect()
+        .collect::<Result<_, SyncError>>()?;
+    Ok(Some(Target {
+        format: format.meros(),
+        file: file.under(root),
+        schema,
+        declaration,
+        record: last.map_or_default(|last| last.record.clone()),
+    }))
 }
 
-fn schema(containers: BTreeMap<Keys, Container>) -> Result<Schema> {
+fn schema(containers: BTreeMap<Keys, Container>) -> Result<Schema, SyncError> {
     containers
         .into_iter()
         .map(|(path, container)| Ok((path.to_meros()?, container.identity())))
@@ -100,6 +86,15 @@ fn whole(claimed: &ClaimedValues) -> BTreeMap<Keys, Declared> {
         (keys.clone(), list)
     }));
     whole
+}
+
+/// How a file is written that gens writes values into, or wrote some last.
+pub(crate) fn format(
+    declared: Option<&ClaimedValues>,
+    last: Option<&WrittenValues>,
+) -> Option<DataFormat> {
+    let declared = declared.map(|declared| declared.format);
+    declared.or_else(|| last.map(|last| last.format))
 }
 
 /// The containers of one file: those declared now, and those last written that lie neither at

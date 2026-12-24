@@ -11,10 +11,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Parser, Subcommand};
-use gens_outputs::Address;
+use gens_outputs::{Address, Settle};
 
 use crate::init::Entry;
-use crate::sync::Settle;
 
 /// Keeps a project's files aligned with the packages its `gens.ncl` declares.
 #[derive(Debug, Parser)]
