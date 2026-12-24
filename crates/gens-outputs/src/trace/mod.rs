@@ -483,11 +483,14 @@ impl<'a> Reader<'a> {
         let (known, hold) = match (declared, written) {
             (Some((claimed, places)), _) => (
                 Known::Declared(claimed.lineage(), set(&claimed.setting, None, places)),
-                match kept {
-                    _ if claimed.text.policy == Policy::CreateOnly => TextHold::Seeded,
-                    Some(Kept::Merged(_)) => TextHold::Merged,
-                    Some(Kept::Written(_) | Kept::Adopted(_) | Kept::Seeded(_)) | None => {
-                        TextHold::Kept
+                if claimed.text.policy == Policy::CreateOnly {
+                    TextHold::Seeded
+                } else {
+                    match kept {
+                        Some(Kept::Merged(_)) => TextHold::Merged,
+                        Some(Kept::Written(_) | Kept::Adopted(_) | Kept::Seeded(_)) | None => {
+                            TextHold::Kept
+                        }
                     }
                 },
             ),
@@ -549,8 +552,9 @@ fn set(setting: &Setting, declared: Option<&Value>, places: &Places) -> Set<Offs
 
 /// Whether a declared value is owned whole: a table, or a list not owned element by element.
 fn frozen(value: &Value, claimed: Option<&ClaimedValues>, unit: &UnitPath) -> bool {
-    let UnitPath::Declared(UnitSite::Value(unit)) = unit else {
-        return false;
+    let unit = match unit {
+        UnitPath::Declared(UnitSite::Value(unit)) => unit,
+        UnitPath::Declared(UnitSite::Listed(_)) | UnitPath::Element { .. } => return false,
     };
     match value {
         Value::Map(_) => true,
@@ -591,12 +595,11 @@ fn standing(entry: Option<&Entry>) -> Standing {
 /// Where a unit stands by the record alone: an empty declaration removes what still holds what
 /// gens wrote and leaves the rest.
 fn recorded_standing(change: Option<&UnitChange>, entry: Option<&Entry>) -> UnitStanding {
-    UnitStanding::Shared(match (entry, change) {
-        (Some(Entry::Seeded { .. }), _) => Standing::Seeded,
-        (_, Some(UnitChange::Removed)) => Standing::Written,
-        (_, Some(UnitChange::Conflict(UnitConflict::Deleted))) => Standing::Deleted,
-        (
-            _,
+    UnitStanding::Shared(match entry {
+        Some(Entry::Seeded { .. }) => Standing::Seeded,
+        Some(Entry::Owned { .. }) | None => match change {
+            Some(UnitChange::Removed) => Standing::Written,
+            Some(UnitChange::Conflict(UnitConflict::Deleted)) => Standing::Deleted,
             None
             | Some(
                 UnitChange::Created
@@ -612,8 +615,8 @@ fn recorded_standing(change: Option<&UnitChange>, entry: Option<&Entry>) -> Unit
                     | UnitConflict::Unhashable
                     | UnitConflict::Refused(_),
                 ),
-            ),
-        ) => Standing::Edited,
+            ) => Standing::Edited,
+        },
     })
 }
 
@@ -652,19 +655,22 @@ fn recorded_text_standing(
     kept: Option<&Kept>,
     edited: bool,
 ) -> TextStanding {
-    TextStanding::Shared(match (kept, change) {
-        (Some(Kept::Seeded(_)), _) if edited => Standing::Seeded,
-        (Some(Kept::Merged(_)), _) if edited => return TextStanding::Merged,
-        (Some(_), None) | (_, Some(TextChange::Removed)) => Standing::Written,
-        (None, None) => Standing::Declared,
-        (
-            _,
-            Some(
-                TextChange::Wrote(_)
-                | TextChange::Executable
-                | TextChange::Released
-                | TextChange::Conflict(_),
-            ),
+    let unchanged = match kept {
+        Some(Kept::Seeded(_)) if edited => return TextStanding::Shared(Standing::Seeded),
+        Some(Kept::Merged(_)) if edited => return TextStanding::Merged,
+        Some(Kept::Written(_) | Kept::Adopted(_) | Kept::Seeded(_) | Kept::Merged(_)) => {
+            Standing::Written
+        }
+        None => Standing::Declared,
+    };
+    TextStanding::Shared(match change {
+        None => unchanged,
+        Some(TextChange::Removed) => Standing::Written,
+        Some(
+            TextChange::Wrote(_)
+            | TextChange::Executable
+            | TextChange::Released
+            | TextChange::Conflict(_),
         ) => Standing::Edited,
     })
 }

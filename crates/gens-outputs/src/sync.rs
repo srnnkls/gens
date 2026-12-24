@@ -321,10 +321,11 @@ impl<'a> Sync<'a> {
         settle: &'a Settle,
     ) -> Result<Self, SyncError> {
         for (file, written) in state {
-            if let Written::Values(values) = written
-                && declaration.whole(file).is_some()
-                && !values.record.entries.is_empty()
-            {
+            let holds_values = match written {
+                Written::Values(values) => !values.record.entries.is_empty(),
+                Written::Whole(_) => false,
+            };
+            if holds_values && declaration.whole(file).is_some() {
                 return Err(SyncError::Switched(file.clone()));
             }
         }
@@ -469,7 +470,10 @@ impl<'a> Sync<'a> {
         let unchanged = self.unchanged(&plan)?;
         let untouched = Untouched { unchanged, taken };
         if changes.iter().any(Change::left) {
-            let kept = matches!(self.settle, Settle::Keep(kept) if !kept.is_empty());
+            let kept = match self.settle {
+                Settle::Keep(kept) => !kept.is_empty(),
+                Settle::Leave | Settle::Adopt | Settle::Replace | Settle::Merge => false,
+            };
             return Ok(Decided::Conflicted {
                 changes,
                 recorded: kept.then(|| self.kept(&untouched, texts)).transpose()?,
