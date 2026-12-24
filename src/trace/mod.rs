@@ -6,32 +6,25 @@ use std::error::Error;
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
-use meros::{Cause, Current, Entry, Force, Format, Outcome, Policy, Value, ValueCause};
+use gens_outputs::{
+    Acquired, Address, Claim, ClaimedText, ClaimedValues, Container, DataFormat, Declaration,
+    Definition, Extent, Kept, Keys, Lineage, Places, ProjectFile, Proposal, Provenance, Reach,
+    Setting, Source, State, UnitPath, UnitSite,
+};
+use meros::{Current, Entry, Force, Format, Policy, Value, ValueCause};
 
 use crate::Result;
-use crate::declaration::{Declaration, Definition, Places, Proposal};
-use crate::state::{self, Kept, State};
-use crate::sync::{self, Changed, Existing};
+use crate::state;
+use crate::sync::{self, Settle, UnitChange, UnitConflict};
 use crate::target;
-use crate::text::{self, Planned};
-use crate::unit::{
-    Container, Keys, Lineage, ProjectFile, Provenance, Source, UnitPath, UnitSite, short,
-};
+use crate::text::{self, Planned, TextChange, TextConflict, Wrote};
 
 mod markdown;
 mod terminal;
 
 pub(crate) use markdown::markdown;
 pub(crate) use terminal::Terminal;
-
-/// A unit in a project file, written `FILE#UNIT`, or a whole file, `FILE`.
-#[derive(Debug, Clone)]
-pub(crate) struct Address {
-    file: ProjectFile,
-    unit: Option<UnitPath>,
-}
 
 /// What a trace reads: the project evaluated, or why it does not evaluate, which leaves the
 /// record of the last sync.
@@ -54,7 +47,7 @@ pub(crate) struct Trace {
 /// writes, as the file writes them; where it stands; how gens keeps it; where it comes from.
 #[derive(Debug, Clone)]
 pub(crate) struct Part {
-    pub(crate) unit: Option<UnitPath>,
+    pub(crate) extent: Extent,
     pub(crate) held: Option<String>,
     pub(crate) next: Option<String>,
     pub(crate) standing: Standing,
@@ -141,27 +134,6 @@ pub(crate) enum Untraced {
     NotOwned(Address),
 }
 
-impl Address {
-    pub(crate) fn new(file: ProjectFile, unit: Option<UnitPath>) -> Self {
-        Self { file, unit }
-    }
-}
-
-impl FromStr for Address {
-    type Err = Box<dyn Error + Send + Sync>;
-
-    fn from_str(text: &str) -> std::result::Result<Self, Self::Err> {
-        let (file, unit) = match text.split_once('#') {
-            Some((file, unit)) => (file, Some(unit.parse()?)),
-            None => (text, None),
-        };
-        Ok(Self {
-            file: ProjectFile::parse(file)?,
-            unit,
-        })
-    }
-}
-
 /// The files positions lie in, read once each: an editor's unsaved text first, then the disk.
 pub(crate) struct Texts {
     read: BTreeMap<PathBuf, Option<String>>,
@@ -228,29 +200,29 @@ impl Held {
     }
 }
 
-/// Reads the parts of the values gens declares and records, against one declaration and the
-/// last state.
+/// Reads the parts of the values gens declares and records, against the last state and one
+/// declaration, none where the project does not evaluate.
 pub(crate) struct Reader<'a> {
-    pub(crate) declaration: &'a Declaration,
+    pub(crate) declaration: Option<&'a Declaration>,
     pub(crate) state: &'a State,
     pub(crate) texts: Texts,
-    pub(crate) evaluated: bool,
 }
 
 impl Reader<'_> {
-    /// The part of a unit, where the plan leaves it, with what the file holds there.
+    /// The part of a unit the sync changes, if it does, with what the file holds there.
     pub(crate) fn part(
         &mut self,
         file: &ProjectFile,
         unit: &UnitPath,
-        outcome: &Outcome,
+        change: Option<&UnitChange>,
         held: Option<&Value>,
-        refused: Option<&str>,
     ) -> Part {
-        let format = file.format().unwrap_or(Format::Json);
-        let claimed = self.declaration.file(file);
+        let format = DataFormat::of(file).map_or(Format::Json, DataFormat::meros);
+        let claimed = self
+            .declaration
+            .and_then(|declaration| declaration.values(file));
         let claim = claimed.and_then(|claimed| claimed.claim(unit));
-        let written = self.state.get(file);
+        let written = self.state.values(file);
         let entry = written.and_then(|written| {
             let text = unit.to_string();
             written
@@ -265,10 +237,10 @@ impl Reader<'_> {
             UnitPath::Element { literal, .. } => literal.clone(),
             UnitPath::Declared(_) => shown(&claim.declared.value, format),
         });
-        let standing = match refused {
-            Some(reason) => Standing::Blocked(reason.to_owned()),
-            None if self.evaluated => standing(outcome, entry, claim.is_some()),
-            None => recorded_standing(outcome, entry),
+        let standing = match (self.declaration, change) {
+            (None, change) => recorded_standing(change, entry),
+            (Some(_), Some(change)) => changed_standing(change),
+            (Some(_), None) => standing(entry, claim.is_some()),
         };
         let next = match standing {
             Standing::Dropped | Standing::Released | Standing::Added => None,
@@ -287,14 +259,11 @@ impl Reader<'_> {
                 Entry::Owned { .. } => Hold::Kept,
             }),
         };
-        let lineage = self
-            .declaration
-            .lineage(file, unit)
-            .or_else(|| self.state.lineage(file, unit));
+        let lineage = claim.map(Claim::lineage).or_else(|| written?.lineage(unit));
         let (setter, proposed) = if let Some(claim) = claim {
-            let setter = self.setter(claim.source, claim.set_in.as_ref());
-            let proposed = self.proposed(claim.proposal.as_ref(), claim.source, element);
-            (Some(setter), proposed)
+            let value = (!element).then_some(&claim.declared.value);
+            let proposed = self.proposed(&claim.setting, value);
+            (Some(self.setter(&claim.setting)), proposed)
         } else {
             let setter = match &lineage {
                 Some(lineage) => Some(recorded_setter(lineage.source)),
@@ -302,17 +271,15 @@ impl Reader<'_> {
             };
             (setter, Proposed::Unknown)
         };
-        let acquired = if written.is_some_and(|written| written.adopted.contains(unit)) {
-            Acquired::Adopted
-        } else {
-            Acquired::Wrote
-        };
+        let acquired = written
+            .and_then(|written| written.units.get(unit))
+            .map_or(Acquired::Wrote, |written| written.acquired);
         let drops_declared = matches!(unit, UnitPath::Declared(UnitSite::Listed(_)))
             && claim
                 .zip(held)
                 .is_some_and(|(claim, held)| !reaches(&claim.declared.value, held));
         Part {
-            unit: Some(unit.clone()),
+            extent: Extent::Unit(unit.clone()),
             held: held.map(|held| shown(held, format)),
             next,
             standing,
@@ -326,44 +293,37 @@ impl Reader<'_> {
     }
 
     /// The part of a file written whole, where its plan leaves it.
-    pub(crate) fn text_part(&mut self, file: &ProjectFile, planned: Option<&Planned>) -> Part {
+    pub(crate) fn text_part(&mut self, planned: &Planned) -> Part {
+        let file = &planned.file;
         let declared = self
             .declaration
-            .texts()
-            .find(|(declared, _)| *declared == file)
-            .map(|(_, text)| text);
-        let written = self
-            .state
-            .get(file)
-            .and_then(|written| written.text.as_ref());
-        let changed = planned.and_then(|planned| planned.changed.as_ref());
-        let as_written = written.is_some_and(|written| {
-            planned.and_then(|planned| planned.read.as_deref()) == Some(&*written.kept.hash())
-        });
-        let standing = match (changed, written) {
-            (Some(changed), _) if self.evaluated => changed_standing(changed),
+            .and_then(|declaration| declaration.whole(file));
+        let written = self.state.whole(file);
+        let change = planned.decision.change();
+        let as_written = written.is_some_and(|written| planned.read == Some(written.kept.hash()));
+        let standing = match (change, written) {
+            (Some(change), _) if self.declaration.is_some() => text_standing(change),
             (_, Some(written)) if matches!(written.kept, Kept::Seeded(_)) && !as_written => {
                 Standing::Seeded
             }
             (_, Some(written)) if matches!(written.kept, Kept::Merged(_)) && !as_written => {
                 Standing::Merged
             }
-            (None, Some(_)) | (Some(Changed::Removed), _) => Standing::Written,
+            (None, Some(_)) | (Some(TextChange::Removed), _) => Standing::Written,
             (None, None) => Standing::Declared,
             (Some(_), _) => Standing::Edited,
         };
-        let lineage = self
-            .declaration
-            .text_lineage(file)
-            .or_else(|| self.state.get(file)?.text_lineage());
-        let (setter, proposed, hold) = if let Some(text) = declared {
-            let setter = self.setter(text.source, text.set_in.as_ref());
+        let lineage = declared
+            .map(ClaimedText::lineage)
+            .or_else(|| Some(written?.lineage()));
+        let (setter, proposed, hold) = if let Some(claimed) = declared {
+            let setter = self.setter(&claimed.setting);
             let hold = match written.map(|written| &written.kept) {
-                _ if text.policy == Policy::CreateOnly => Hold::Scaffold,
+                _ if claimed.text.policy == Policy::CreateOnly => Hold::Scaffold,
                 Some(Kept::Merged(_)) => Hold::Merged,
                 _ => Hold::Kept,
             };
-            let proposed = self.proposed(text.proposal.as_ref(), text.source, false);
+            let proposed = self.proposed(&claimed.setting, None);
             (Some(setter), proposed, Some(hold))
         } else {
             let setter = lineage
@@ -382,7 +342,7 @@ impl Reader<'_> {
             Acquired::Wrote
         };
         Part {
-            unit: None,
+            extent: Extent::Whole,
             held: None,
             next: None,
             standing,
@@ -397,41 +357,42 @@ impl Reader<'_> {
 
     /// Who set a declared value: the project at its own place, when it has one outside every
     /// package.
-    fn setter(&mut self, source: Source, set_in: Option<&Definition>) -> Setter {
-        match (source, set_in) {
-            (Source::Registry, _) => Setter::Registry,
-            (Source::Unregistered, _) => Setter::Unregistered,
-            (Source::Project, Some(set_in)) => {
-                Setter::Project(Some(self.texts.place(&self.declaration.places, set_in)))
-            }
-            (Source::Project, None) => Setter::Through,
+    fn setter(&mut self, setting: &Setting) -> Setter {
+        match setting {
+            Setting::Registry { .. } => Setter::Registry,
+            Setting::Unregistered => Setter::Unregistered,
+            Setting::Project { at: Some(at), .. } => Setter::Project(self.place(at)),
+            Setting::Project { at: None, .. } => Setter::Through,
         }
     }
 
-    fn proposed(&mut self, proposal: Option<&Proposal>, source: Source, element: bool) -> Proposed {
-        match proposal {
-            Some(Proposal::Value { value, defined }) => Proposed::Value {
-                value: value
-                    .as_ref()
-                    .filter(|_| !element)
-                    .map(|value| shown(value, Format::Json)),
-                place: defined
-                    .as_ref()
-                    .map(|defined| self.texts.place(&self.declaration.places, defined)),
+    /// What the registries' entries alone write, shown for a value that is no list element:
+    /// `declared`, where the project did not set it.
+    fn proposed(&mut self, setting: &Setting, declared: Option<&Value>) -> Proposed {
+        let value = match setting {
+            Setting::Registry { .. } => declared,
+            Setting::Project { default, .. } => match default {
+                Proposal::Value { value, .. } => declared.and(Some(value)),
+                Proposal::Text { .. } => None,
+                Proposal::Input => return Proposed::Input,
+                Proposal::Nothing => return Proposed::None,
             },
-            Some(Proposal::Input) => Proposed::Input,
-            None if source == Source::Project => Proposed::None,
-            None => Proposed::Unknown,
+            Setting::Unregistered => return Proposed::Unknown,
+        };
+        Proposed::Value {
+            value: value.map(|value| shown(value, Format::Json)),
+            place: setting.default_at().and_then(|at| self.place(at)),
         }
+    }
+
+    fn place(&mut self, at: &Definition) -> Option<Place> {
+        let places = &self.declaration?.places;
+        Some(self.texts.place(places, at))
     }
 }
 
 /// Whether a declared value is owned whole: a table, or a list not owned element by element.
-fn frozen(
-    value: &Value,
-    claimed: Option<&crate::declaration::ClaimedFile>,
-    unit: &UnitPath,
-) -> bool {
+fn frozen(value: &Value, claimed: Option<&ClaimedValues>, unit: &UnitPath) -> bool {
     let UnitPath::Declared(UnitSite::Value(unit)) = unit else {
         return false;
     };
@@ -456,60 +417,73 @@ fn reaches(declared: &Value, held: &Value) -> bool {
     }
 }
 
-fn standing(outcome: &Outcome, entry: Option<&Entry>, declared: bool) -> Standing {
-    match outcome {
-        Outcome::Unchanged => match entry {
-            Some(Entry::Seeded { .. }) => Standing::Seeded,
-            Some(Entry::Owned { .. }) => Standing::Written,
-            None if declared => Standing::Declared,
-            None => Standing::Added,
-        },
-        Outcome::Created => Standing::Absent,
-        Outcome::Replaced => Standing::Replaced,
-        Outcome::Removed => Standing::Dropped,
-        Outcome::Released => Standing::Released,
-        Outcome::Forced(cause) => Standing::Forced(sync::value_cause(*cause)),
-        Outcome::Conflict(conflict) => conflict_standing(conflict.cause, entry.is_some()),
+/// Where a unit the next sync leaves as it is stands.
+fn standing(entry: Option<&Entry>, declared: bool) -> Standing {
+    match entry {
+        Some(Entry::Seeded { .. }) => Standing::Seeded,
+        Some(Entry::Owned { .. }) => Standing::Written,
+        None if declared => Standing::Declared,
+        None => Standing::Added,
     }
 }
 
 /// Where a unit stands by the record alone: an empty declaration removes what still holds what
 /// gens wrote and leaves the rest.
-fn recorded_standing(outcome: &Outcome, entry: Option<&Entry>) -> Standing {
-    match (outcome, entry) {
+fn recorded_standing(change: Option<&UnitChange>, entry: Option<&Entry>) -> Standing {
+    match (change, entry) {
         (_, Some(Entry::Seeded { .. })) => Standing::Seeded,
-        (Outcome::Removed, _) => Standing::Written,
-        (Outcome::Unchanged, None) => Standing::Added,
-        (Outcome::Conflict(conflict), _)
-            if conflict.cause == Cause::Value(ValueCause::ForeignDeletion) =>
-        {
-            Standing::Deleted
-        }
+        (Some(UnitChange::Removed), _) => Standing::Written,
+        (None, None) => Standing::Added,
+        (Some(UnitChange::Conflict(UnitConflict::Deleted)), _) => Standing::Deleted,
         _ => Standing::Edited,
     }
 }
 
-fn changed_standing(changed: &Changed) -> Standing {
-    match changed {
-        Changed::Created => Standing::Absent,
-        Changed::Replaced => Standing::Replaced,
-        Changed::Removed => Standing::Dropped,
-        Changed::Released => Standing::Released,
-        Changed::Merged => Standing::Merging,
-        Changed::Marked | Changed::Overlaps => Standing::Overlapping,
-        Changed::Executable => Standing::Unexecutable,
-        Changed::Forced(cause) => Standing::Forced(sync::value_cause(*cause)),
-        Changed::Conflict(cause, recorded) => conflict_standing(*cause, *recorded),
-        Changed::Refused(reason) => Standing::Blocked(reason.clone()),
+fn changed_standing(change: &UnitChange) -> Standing {
+    match change {
+        UnitChange::Created => Standing::Absent,
+        UnitChange::Replaced => Standing::Replaced,
+        UnitChange::Removed => Standing::Dropped,
+        UnitChange::Released => Standing::Released,
+        UnitChange::Forced(cause) => Standing::Forced(sync::value_cause(*cause)),
+        UnitChange::Conflict(conflict) => match conflict {
+            UnitConflict::Edited => Standing::Edited,
+            UnitConflict::Foreign => Standing::Foreign,
+            UnitConflict::Deleted => Standing::Deleted,
+            UnitConflict::Commented => {
+                Standing::Blocked(sync::value_cause(ValueCause::InnerComment).to_owned())
+            }
+            UnitConflict::Duplicate => {
+                Standing::Blocked("several entries share its key".to_owned())
+            }
+            UnitConflict::Misplaced => Standing::Blocked(
+                "the file holds something of another kind there that gens did not write".to_owned(),
+            ),
+            UnitConflict::Unhashable => {
+                Standing::Blocked("the current value has no canonical form".to_owned())
+            }
+            UnitConflict::Refused(reason) => Standing::Blocked(reason.clone()),
+        },
     }
 }
 
-fn conflict_standing(cause: Cause, recorded: bool) -> Standing {
-    match cause {
-        Cause::Value(ValueCause::ForeignEdit) if recorded => Standing::Edited,
-        Cause::Value(ValueCause::ForeignEdit) => Standing::Foreign,
-        Cause::Value(ValueCause::ForeignDeletion) => Standing::Deleted,
-        cause => Standing::Blocked(sync::cause(cause).to_owned()),
+fn text_standing(change: TextChange) -> Standing {
+    match change {
+        TextChange::Wrote(Wrote::Created) => Standing::Absent,
+        TextChange::Wrote(Wrote::Replaced) => Standing::Replaced,
+        TextChange::Wrote(Wrote::Merged) => Standing::Merging,
+        TextChange::Wrote(Wrote::Marked) | TextChange::Conflict(TextConflict::Overlapping) => {
+            Standing::Overlapping
+        }
+        TextChange::Executable => Standing::Unexecutable,
+        TextChange::Removed => Standing::Dropped,
+        TextChange::Released => Standing::Released,
+        TextChange::Conflict(TextConflict::Edited) => Standing::Edited,
+        TextChange::Conflict(TextConflict::Foreign) => Standing::Foreign,
+        TextChange::Conflict(TextConflict::Deleted) => Standing::Deleted,
+        TextChange::Conflict(TextConflict::Unmergeable(reason)) => {
+            Standing::Blocked(reason.to_owned())
+        }
     }
 }
 
@@ -589,10 +563,10 @@ pub(crate) fn trace(
     held: Option<&str>,
     drafts: &BTreeMap<PathBuf, String>,
 ) -> Result<Trace> {
-    let unevaluated_declaration = Declaration::default();
+    let nothing = Declaration::default();
     let (declaration, unevaluated) = match basis {
         Basis::Evaluated(declaration) => (*declaration, None),
-        Basis::Recorded(error) => (&unevaluated_declaration, Some(error.clone())),
+        Basis::Recorded(error) => (&nothing, Some(error.clone())),
     };
     let read = |file: &ProjectFile| match held.filter(|_| *file == address.file) {
         Some(held) => Ok(Some(held.as_bytes().to_vec())),
@@ -600,22 +574,19 @@ pub(crate) fn trace(
     };
     let state = state::load(root)?;
     let mut reader = Reader {
-        declaration,
+        declaration: unevaluated.is_none().then_some(declaration),
         state: &state,
         texts: Texts::new(drafts),
-        evaluated: unevaluated.is_none(),
     };
     let file = &address.file;
-    let written = state.get(file);
-    let whole = declaration.text_lineage(file).is_some()
-        || written.is_some_and(|written| written.text.is_some());
+    let whole = declaration.whole(file).is_some() || state.whole(file).is_some();
     let parts = if whole {
-        if address.unit.is_some() {
+        if address.extent != Extent::Whole {
             return Err(Untraced::NotOwned(address).into());
         }
-        let planned = text::plan(root, declaration, &state, &Existing::Leave)?;
-        let planned = planned.iter().find(|planned| planned.file == *file);
-        vec![reader.text_part(file, planned)]
+        let planned = text::plan(root, declaration, &state, &Settle::Leave)?;
+        let planned = planned.iter().filter(|planned| planned.file == *file);
+        planned.map(|planned| reader.text_part(planned)).collect()
     } else {
         let Some(target) = target::targets(root, declaration, &state)?
             .into_iter()
@@ -630,27 +601,28 @@ pub(crate) fn trace(
             Basis::Evaluated(declaration) => sync::refused(root, declaration, &state)?
                 .into_iter()
                 .filter(|(refused, _, _)| *refused == file)
-                .map(|(_, unit, reason)| (UnitPath::from(unit.clone()), reason.to_owned()))
+                .map(|(_, unit, reason)| (UnitPath::from(unit.clone()), reason))
                 .collect(),
             Basis::Recorded(_) => BTreeMap::new(),
         };
+        let entries = state.values(file).map(|written| &written.record.entries);
         let mut parts = Vec::new();
         for (key, outcome) in plan.targets().flat_map(meros::TargetPlan::outcomes) {
             let unit = UnitPath::try_from(key)?;
-            if address
-                .unit
-                .as_ref()
-                .is_some_and(|address| !address.covers(&unit))
-            {
+            let asked = match &address.extent {
+                Extent::Whole => true,
+                Extent::Unit(address) => address.covers(&unit),
+            };
+            if !asked {
                 continue;
             }
-            let part = reader.part(
-                file,
-                &unit,
-                outcome,
-                current.at(&unit)?.as_ref(),
-                refused.get(&unit).map(String::as_str),
-            );
+            let recorded = entries.is_some_and(|entries| entries.contains_key(key));
+            let change = match refused.get(&unit) {
+                Some(reason) => Some(UnitChange::refused(reason)),
+                None => UnitChange::of(outcome, recorded),
+            };
+            let held = current.at(&unit)?;
+            let part = reader.part(file, &unit, change.as_ref(), held.as_ref());
             if part.standing == Standing::Added
                 && !owned_container(&state, declaration, file, &unit)
             {
@@ -664,7 +636,8 @@ pub(crate) fn trace(
         return Err(Untraced::NotOwned(address).into());
     }
     Ok(Trace {
-        created: address.unit.is_none() && written.is_some_and(|written| written.created),
+        created: address.extent == Extent::Whole
+            && state.values(file).is_some_and(|written| written.created),
         address,
         parts,
         unevaluated,
@@ -678,19 +651,11 @@ fn owned_container(
     file: &ProjectFile,
     unit: &UnitPath,
 ) -> bool {
-    let containers = target::containers(declaration.file(file), state.get(file));
+    let containers = target::containers(declaration.values(file), state.values(file));
     containers
         .into_keys()
         .map(UnitPath::from)
         .any(|container| container != *unit && container.covers(unit))
-}
-
-/// How gens came to hold a value as its own: by writing it, or by adopting it as the file held
-/// it, which lasts until gens writes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Acquired {
-    Wrote,
-    Adopted,
 }
 
 /// Where a value stands, as a color shows it.
@@ -894,14 +859,14 @@ impl Part {
             Standing::Deleted => Resolution::Restore,
             Standing::Overlapping => Resolution::Mark,
             Standing::Edited | Standing::Foreign => {
-                let settle = if self.unit.is_none() && self.standing == Standing::Edited {
+                let settle = if self.extent == Extent::Whole && self.standing == Standing::Edited {
                     Resolution::Merge
                 } else {
                     Resolution::Choose
                 };
                 settle(match (&self.setter, &self.lineage) {
                     _ if self.keepable().is_some() => Keep::Flag,
-                    (Some(Setter::Registry), Some(lineage)) if lineage.origin.is_derived() => {
+                    (Some(Setter::Registry), Some(lineage)) if lineage.reach == Reach::Computed => {
                         Keep::Derived(lineage.origin.to_string())
                     }
                     (Some(Setter::Project(Some(place))), _) => Keep::Change(place.clone()),
@@ -944,9 +909,9 @@ impl Part {
     fn default_at(&self, place: Option<&Place>, link: &dyn Fn(&Place) -> String) -> String {
         let mut parts = Vec::new();
         if let Some(registry) = self.registry() {
-            parts.push(registry.registry.clone());
+            parts.push(registry.registry.to_string());
             if let Some(commit) = &registry.commit {
-                parts.push(short(commit).to_owned());
+                parts.push(commit.short().to_owned());
             }
         }
         if let Some(place) = place {
@@ -954,7 +919,7 @@ impl Part {
                 Some(dir)
                     if self
                         .registry()
-                        .is_none_or(|registry| registry.registry != *dir) =>
+                        .is_none_or(|registry| registry.registry.as_str() != dir) =>
                 {
                     parts.push(format!("{dir}:{}", link(place)));
                 }
@@ -1030,11 +995,11 @@ impl Part {
 
     /// The Nickel path to override the value at, with how gens keeps it.
     fn path_said(&self, code: &dyn Fn(&str) -> String) -> Option<String> {
-        let origin = &self.lineage.as_ref()?.origin;
-        let path = if origin.is_derived() {
-            format!("computed from {}", code(&origin.to_string()))
-        } else {
-            code(&origin.to_string())
+        let lineage = self.lineage.as_ref()?;
+        let path = code(lineage.origin.path());
+        let path = match lineage.reach {
+            Reach::Direct => path,
+            Reach::Computed => format!("computed from {path}"),
         };
         Some(match self.hold {
             Some(hold) => format!("{path}, {}", hold.said()),
@@ -1049,14 +1014,14 @@ impl Part {
 
     /// The part's key below an address and what the file holds there: a list element by its
     /// value, and whether the file holds it.
-    fn columns(&self, address: Option<&UnitPath>) -> (String, Cell) {
-        let Some(unit) = &self.unit else {
+    fn columns(&self, address: &Extent) -> (String, Cell) {
+        let Extent::Unit(unit) = &self.extent else {
             return (String::new(), Cell::Value(None));
         };
-        let below = address.map_or_else(
-            || unit.keys().to_string(),
-            |address| unit.keys().below(address.keys()),
-        );
+        let below = match address {
+            Extent::Whole => unit.keys().to_string(),
+            Extent::Unit(address) => unit.keys().below(address.keys()),
+        };
         let cell = match unit {
             UnitPath::Element { literal, .. } => Cell::Element {
                 literal: literal.clone(),
@@ -1134,16 +1099,6 @@ impl Trace {
     }
 }
 
-impl fmt::Display for Address {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.file)?;
-        match &self.unit {
-            Some(unit) => write!(f, "#{unit}"),
-            None => Ok(()),
-        }
-    }
-}
-
 impl fmt::Display for Untraced {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1157,6 +1112,8 @@ impl Error for Untraced {}
 
 #[cfg(test)]
 mod tests {
+    use gens_outputs::Origin;
+
     use super::*;
 
     #[test]
@@ -1182,20 +1139,21 @@ mod tests {
         }
     }
 
-    /// A value gens wrote from loqui's default, `rust.format.max_width`, as `setter` set it.
-    fn part(setter: Setter, proposed: Proposed, origin: crate::unit::Origin) -> Part {
+    /// A value gens wrote from loqui's default at `path`, as `setter` set it.
+    fn part(setter: Setter, proposed: Proposed, path: &str, reach: Reach) -> Part {
         Part {
-            unit: None,
+            extent: Extent::Whole,
             held: HELD.map(str::to_owned),
             next: NEXT.map(str::to_owned),
             standing: Standing::Written,
             acquired: Acquired::Wrote,
             hold: Some(Hold::Kept),
             lineage: Some(Lineage {
-                origin,
+                origin: Origin::new("rust".into(), path.to_owned()),
+                reach,
                 registry: Some(Provenance {
-                    registry: "loqui".to_owned(),
-                    commit: Some("613f0bbcd3a9".to_owned()),
+                    registry: "loqui".into(),
+                    commit: "613f0bbcd3a9".repeat(4)[..40].parse().ok(),
                 }),
                 source: Source::Registry,
             }),
@@ -1268,9 +1226,9 @@ mod tests {
             (Setter::Through, Proposed::Unknown),
             (Setter::Unregistered, Proposed::Unknown),
         ];
-        let max_width = crate::unit::Origin::new("rust", "rust.format.max_width");
+        let max_width = "rust.format.max_width";
         for (setter, proposed) in cases {
-            let part = part(setter, proposed, max_width.clone());
+            let part = part(setter, proposed, max_width, Reach::Direct);
             let said = part.setter_said(&plain).unwrap_or_default();
             let default = part
                 .proposed_said(&|text| text.to_owned(), &plain)
@@ -1278,11 +1236,11 @@ mod tests {
             let _ = writeln!(page, "  {said} / {default}");
         }
         page.push_str("path\n");
-        for origin in [
-            crate::unit::Origin::new("rust", "rust.format.max_width"),
-            crate::unit::Origin::derived("github", "github.rulesets"),
+        for (path, reach) in [
+            (max_width, Reach::Direct),
+            ("github.rulesets", Reach::Computed),
         ] {
-            let part = part(Setter::Registry, Proposed::Unknown, origin);
+            let part = part(Setter::Registry, Proposed::Unknown, path, reach);
             let said = part.path_said(&|text| text.to_owned()).unwrap_or_default();
             let _ = writeln!(page, "  {said}");
         }

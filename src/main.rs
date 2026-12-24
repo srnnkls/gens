@@ -18,7 +18,6 @@ mod cache;
 mod cli;
 mod corelib;
 mod data;
-mod declaration;
 mod defaults;
 mod files;
 mod graph;
@@ -37,7 +36,6 @@ mod sync;
 mod target;
 mod text;
 mod trace;
-mod unit;
 mod unread;
 
 use std::collections::BTreeMap;
@@ -51,9 +49,9 @@ use clap::Parser;
 use gens_registries::{Dir, Pins, RegistryName};
 
 use crate::ask::Prompts;
-use crate::cli::{Cli, Command, InitArgs, Settle, SyncArgs};
+use crate::cli::{Cli, Command, InitArgs, SyncArgs};
 use crate::init::Declared;
-use crate::sync::{Action, Existing, Verdict};
+use crate::sync::{Action, Settle, Verdict};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -113,13 +111,13 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
             }
             let registries = replaced(registries)?;
             let root = fs::canonicalize(project)?;
-            if settle != Some(Settle::Keep) {
-                let synced = sync::sync(&root, &registries, action, &existing(settle))?;
+            let Settle::Keep(_) = settle.0 else {
+                let synced = sync::sync(&root, &registries, action, &settle.0)?;
                 return Ok(report(&synced));
-            }
+            };
             let declaration = root.join(registry::DECLARATION);
             let held = fs::read_to_string(&declaration)?;
-            match sync_keeping(&root, &declaration, &registries, &existing(settle), true) {
+            match sync_keeping(&root, &declaration, &registries, &settle.0) {
                 Ok((synced, kept)) => {
                     for kept in &kept {
                         println!("{kept}");
@@ -128,7 +126,7 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
                 }
                 Err(error) => {
                     let before = (declaration.as_path(), Some(held));
-                    Err(undo(&*error, before, None, Settle::command(settle))?.into())
+                    Err(undo(&*error, before, None, settle.command())?.into())
                 }
             }
         }
@@ -192,17 +190,6 @@ fn dumb() -> bool {
     std::env::var_os("TERM").is_some_and(|term| term == "dumb")
 }
 
-/// What a sync does with the values gens did not write: `--keep` adopts those that agree before
-/// keeping the rest.
-fn existing(settle: Option<Settle>) -> Existing {
-    match settle {
-        None => Existing::Leave,
-        Some(Settle::Adopt | Settle::Keep) => Existing::Adopt,
-        Some(Settle::Replace) => Existing::Replace,
-        Some(Settle::Merge) => Existing::Merge,
-    }
-}
-
 fn report(synced: &sync::Synced) -> ExitCode {
     for change in &synced.changes {
         println!("{change}");
@@ -213,19 +200,18 @@ fn report(synced: &sync::Synced) -> ExitCode {
     }
 }
 
-/// Syncs; with `keep`, writes the values gens did not write that `gens.ncl` can keep into it as
+/// Syncs; to keep the values gens did not write, writes those `gens.ncl` can keep into it as
 /// overrides and syncs again, recording them as gens's; the first sync, in conflict, wrote nothing.
 fn sync_keeping(
     root: &std::path::Path,
     declaration: &std::path::Path,
     registries: &BTreeMap<RegistryName, Dir>,
-    existing: &Existing,
-    keep: bool,
+    settle: &Settle,
 ) -> Result<(sync::Synced, Vec<init::Kept>)> {
-    let synced = sync::sync(root, registries, Action::Apply, existing)?;
-    if !keep {
+    let synced = sync::sync(root, registries, Action::Apply, settle)?;
+    let Settle::Keep(_) = settle else {
         return Ok((synced, Vec::new()));
-    }
+    };
     let (kept, overrides) = init::keep(root, &synced.changes)?;
     let Some(overrides) = overrides else {
         return Ok((synced, kept));
@@ -235,7 +221,7 @@ fn sync_keeping(
         declaration,
         format!("{}\n& {overrides}\n", current.trim_end()),
     )?;
-    let taken = Existing::Kept(kept.iter().map(init::Kept::address).collect());
+    let taken = Settle::Keep(kept.iter().map(init::Kept::address).collect());
     let again = sync::sync(root, registries, Action::Apply, &taken)?;
     Ok((again, kept))
 }
@@ -368,13 +354,7 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
     let synced = capture(&root, &declaration, &base, sets, prompts).and_then(|captured| {
         Ok((
             captured,
-            sync_keeping(
-                &root,
-                &declaration,
-                &BTreeMap::new(),
-                &existing(settle),
-                settle == Some(Settle::Keep),
-            )?,
+            sync_keeping(&root, &declaration, &BTreeMap::new(), &settle.0)?,
         ))
     });
     match synced {
@@ -399,7 +379,7 @@ fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
             let [declared, pinned] = held;
             let before = (declaration.as_path(), declared);
             let lock = Some((lock.as_path(), pinned));
-            Err(undo(&*error, before, lock, Settle::command(settle))?.into())
+            Err(undo(&*error, before, lock, settle.command())?.into())
         }
     }
 }

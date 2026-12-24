@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use codespan_reporting::diagnostic::Diagnostic as CodespanDiagnostic;
+use gens_outputs::{
+    Address, Declaration, Definition, Keys, ProjectFile, UnitPath, UnitSite, Written, WrittenValues,
+};
 use gens_registries::Pins;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
@@ -29,13 +32,11 @@ use nickel_lang_lsp_diagnostics::diagnostic::{DiagnosticCompat as _, LocationCom
 use serde::de::DeserializeOwned;
 
 use crate::Result;
-use crate::declaration::{Declaration, Definition};
 use crate::locate::{self, Step};
-use crate::nickel::{Nickel, Reported};
+use crate::nickel::{Nickel, Raised, Reported};
 use crate::registry;
-use crate::state::{self, Written};
-use crate::trace::{self, Address, Basis};
-use crate::unit::{Keys, ProjectFile, UnitPath, UnitSite};
+use crate::state;
+use crate::trace::{self, Basis};
 
 /// Serves the language server over stdin and stdout until the client shuts it down.
 pub(crate) fn serve() -> Result<()> {
@@ -121,13 +122,12 @@ type Placed = BTreeMap<PathBuf, Vec<Diagnostic>>;
 /// server's.
 const SOURCE: &str = "gens";
 
-/// A position in a file gens writes: the project, the file, the unit or table or list there, none
-/// in a file written whole, and the units it covers; with the bytes naming them.
+/// A position in a file gens writes: the project, the unit or table or list there, or the file
+/// written whole, and what gens wrote in it; with the bytes naming it.
 struct Located {
     root: PathBuf,
-    file: ProjectFile,
-    unit: Option<UnitPath>,
-    units: Vec<UnitPath>,
+    address: Address,
+    written: Vec<Address>,
     span: Option<Range<usize>>,
     text: String,
 }
@@ -255,8 +255,7 @@ impl Server<'_> {
         let Some(located) = self.locate(&params.text_document_position_params)? else {
             return self.written(&params.text_document_position_params);
         };
-        let address = Address::new(located.file.clone(), located.unit.clone());
-        let Some(traced) = self.traced(&located.root, address, Some(&located.text)) else {
+        let Some(traced) = self.traced(&located.root, located.address, Some(&located.text)) else {
             return Ok(None);
         };
         let lines = Lines::new(&located.text);
@@ -316,13 +315,9 @@ impl Server<'_> {
             let Ok(declaration) = self.evaluated(&root) else {
                 continue;
             };
-            let defined = declaration.defined_at(&path, offset, line_start..line_end);
-            for (file, unit) in defined {
-                let heading = match &unit {
-                    Some(unit) => format!("`{file}#{unit}`"),
-                    None => format!("`{file}`"),
-                };
-                if let Some(markdown) = self.traced(&root, Address::new(file, unit), None) {
+            for address in declaration.defined_at(&path, offset, &(line_start..line_end)) {
+                let heading = format!("`{address}`");
+                if let Some(markdown) = self.traced(&root, address, None) {
                     traced.push(format!("{heading}\n\n{markdown}"));
                 }
             }
@@ -349,20 +344,15 @@ impl Server<'_> {
             return Ok(None);
         };
         let declaration = self.evaluated(&located.root)?;
-        let find = |unit: Option<&UnitPath>| match target {
-            Target::Winner => declaration.definition(&located.file, unit),
-            Target::Default => declaration.proposed_definition(&located.file, unit),
-        };
-        let mut defined: Vec<Definition> = if located.units.is_empty() {
-            find(None).into_iter().cloned().collect()
-        } else {
-            located
-                .units
-                .iter()
-                .filter_map(|unit| find(Some(unit)))
-                .cloned()
-                .collect()
-        };
+        let mut defined: Vec<Definition> = located
+            .written
+            .iter()
+            .filter_map(|address| match target {
+                Target::Winner => declaration.definition(address),
+                Target::Default => declaration.default_at(address),
+            })
+            .cloned()
+            .collect();
         defined.dedup();
         let mut locations = Vec::new();
         for defined in defined {
@@ -403,23 +393,23 @@ impl Server<'_> {
             Some(text) => text.clone(),
             None => fs::read_to_string(&path)?,
         };
-        if written.text.is_some() {
-            return Ok(Some(Located {
-                root,
-                file,
-                unit: None,
-                units: Vec::new(),
-                span: None,
-                text,
-            }));
-        }
-        let Ok(format) = file.format() else {
-            return Ok(None);
+        let written = match written {
+            Written::Values(values) => values,
+            Written::Whole(_) => {
+                let address = Address::whole(file);
+                return Ok(Some(Located {
+                    root,
+                    written: vec![address.clone()],
+                    address,
+                    span: None,
+                    text,
+                }));
+            }
         };
         let Some(offset) = Lines::new(&text).offset(at.position, self.encoding) else {
             return Ok(None);
         };
-        let keys = locate::keys_at(format, &text, offset);
+        let keys = locate::keys_at(written.format.meros(), &text, offset);
         let mut units: Vec<(UnitPath, &locate::Key)> = Vec::new();
         for key in &keys {
             let unit = match (units.last().map(|(unit, _)| unit), &key.step) {
@@ -444,11 +434,11 @@ impl Server<'_> {
         let found = units
             .iter()
             .rev()
-            .find(|(unit, _)| written.origins.contains_key(unit));
+            .find(|(unit, _)| written.units.contains_key(unit));
         let (unit, units, span) = match (found, units.last()) {
             (Some((unit, key)), _) => (unit.clone(), vec![unit.clone()], span(key)),
             (None, Some((container, key))) => {
-                let inside = written.origins.keys();
+                let inside = written.units.keys();
                 let inside = inside.filter(|unit| container.covers(unit)).cloned();
                 (container.clone(), inside.collect(), span(key))
             }
@@ -456,9 +446,11 @@ impl Server<'_> {
         };
         Ok((!units.is_empty()).then_some(Located {
             root,
-            file,
-            unit: Some(unit),
-            units,
+            written: units
+                .into_iter()
+                .map(|unit| Address::unit(file.clone(), unit))
+                .collect(),
+            address: Address::unit(file, unit),
             span,
             text,
         }))
@@ -575,13 +567,13 @@ impl Errors<'_> {
     }
 
     fn reported(&self, reported: &Reported, placed: &mut Placed) {
-        if reported.static_ && reported.declaration {
+        if reported.raised == Raised::LoadingDeclaration {
             return;
         }
         let files = &reported.files;
         for diagnostic in &reported.diagnostics {
             let mut targets: Vec<FileId> = Vec::new();
-            if !reported.static_ {
+            if reported.raised == Raised::Evaluating {
                 for label in &diagnostic.labels {
                     if Path::new(files.name(label.file_id)).is_absolute()
                         && !targets.contains(&label.file_id)
@@ -646,7 +638,7 @@ impl Errors<'_> {
         for (file, unit, reason) in refused {
             let message = format!("{file}#{unit}: {reason}");
             let at = declaration
-                .definition(file, Some(&unit.clone().into()))
+                .definition(&Address::unit(file.clone(), unit.clone()))
                 .and_then(|defined| {
                     let text = self.text(&defined.file)?;
                     let range = Lines::new(&text).range(defined.span.clone(), self.encoding);
@@ -748,14 +740,14 @@ fn is_nickel(path: &Path) -> bool {
 
 /// The table gens recorded of a keyed list that a file's `text` holds there at `index`.
 fn table(
-    written: &Written,
+    written: &WrittenValues,
     list: &Keys,
     index: usize,
     path: &Path,
     text: &str,
 ) -> Option<UnitPath> {
     let mut recorded = written
-        .origins
+        .units
         .keys()
         .filter_map(|unit| match unit {
             UnitPath::Declared(UnitSite::Listed(listed)) if unit.keys() == list => {
@@ -899,6 +891,8 @@ fn saturate(count: usize) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use gens_outputs::Extent;
+
     use super::*;
     use crate::nickel;
 
@@ -1061,7 +1055,10 @@ mod tests {
         let position = Lines::new(text).position(offset, server.encoding);
         let document = lsp_types::TextDocumentIdentifier { uri };
         let located = server.locate(&TextDocumentPositionParams::new(document, position))?;
-        Ok(located.and_then(|located| Some(located.unit?.to_string())))
+        Ok(located.and_then(|located| match located.address.extent {
+            Extent::Whole => None,
+            Extent::Unit(unit) => Some(unit.to_string()),
+        }))
     }
 
     #[test]

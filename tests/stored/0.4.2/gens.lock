@@ -1,0 +1,29 @@
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
+  registries = {
+    a = {
+      git = "https://example.com/a",
+      commit = "4c5cd501f74f7c989b671883068de75717589495",
+    },
+    b = {
+      git = "https://example.com/b",
+      branch = "main",
+      commit = "937e34f1321fc29ebadc4a64eafda26f984b702f",
+    },
+    c = {
+      git = "https://example.com/c",
+      tag = "v1",
+      commit = "cb77aa817e548f50d98db05f7e5cfee14be071cc",
+    },
+    d = {
+      git = "https://example.com/d",
+      rev = "adfd940bb729cf74ec0d938d89bbe4c2b8df9f7f",
+      commit = "adfd940bb729cf74ec0d938d89bbe4c2b8df9f7f",
+    },
+    e = {
+      git = "https://example.com/e",
+      dir = "in",
+      commit = "467e1c70de68eae3ba7ec3350b23c9fedfaa2970",
+    },
+  },
+}

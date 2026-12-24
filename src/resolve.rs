@@ -152,7 +152,7 @@ fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
         }
         let stand_in = project
             .join("registries")
-            .join(&crate::text::hash(dir.as_os_str().as_encoded_bytes())[..16]);
+            .join(cache::key(dir.as_os_str().as_encoded_bytes()));
         let absolute = entries
             .iter()
             .map(|(name, entry)| (name, format!("{}/{entry}", dir.display())));

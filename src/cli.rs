@@ -7,13 +7,14 @@
     clippy::print_stderr
 )]
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use clap::error::ErrorKind;
-use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Id, Parser, Subcommand};
+use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Parser, Subcommand};
+use gens_outputs::Address;
 
 use crate::init::Entry;
-use crate::trace::Address;
+use crate::sync::Settle;
 
 /// Keeps a project's files aligned with the packages its `gens.ncl` declares.
 #[derive(Debug, Parser)]
@@ -70,7 +71,7 @@ pub(crate) struct SyncArgs {
     #[arg(long, conflicts_with = "keep")]
     pub(crate) check: bool,
     #[command(flatten)]
-    pub(crate) settle: Option<Settle>,
+    pub(crate) settle: Settling,
 }
 
 #[derive(Debug, Args)]
@@ -100,7 +101,7 @@ pub(crate) struct InitArgs {
     #[arg(long, requires = "git")]
     pub(crate) rev: Option<String>,
     #[command(flatten)]
-    pub(crate) settle: Option<Settle>,
+    pub(crate) settle: Settling,
     /// Sets a package value in `gens.ncl`, as `go.module=example.com/demo`; the value is a string,
     /// or an environment variable's, as `go.module=@env:MODULE`. `PATH:=TERM` sets a Nickel term,
     /// as `license.terms:='Mit { holder = "Ines Bakker", year = "2024" }`.
@@ -115,40 +116,36 @@ pub(crate) struct InitArgs {
     pub(crate) yes: bool,
 }
 
-/// How a sync settles the values the files hold that gens did not write, or lack though it did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Settle {
-    Keep,
-    Replace,
-    Adopt,
-    Merge,
-}
+/// The flag saying how a sync settles the values the files hold that gens did not write, or lack
+/// though it did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Settling(pub(crate) Settle);
 
-impl Settle {
+impl Settling {
     const GROUP: &str = "settle";
 
-    const FLAGS: [(Self, &str, &str); 4] = [
+    const FLAGS: [(Settle, &str, &str); 4] = [
         (
-            Self::Keep,
+            Settle::Keep(BTreeSet::new()),
             "keep",
             "Settles each conflict toward the file: writes the file's value into `gens.ncl` as an \
              override, and records it as gens's; records values that already agree too",
         ),
         (
-            Self::Replace,
+            Settle::Replace,
             "replace",
             "Settles each conflict toward the package: records the value as gens's and writes the \
              package's over the file's, or where the file lacks it; records values that already \
              agree too",
         ),
         (
-            Self::Adopt,
+            Settle::Adopt,
             "adopt",
             "Records as gens's the values the files already hold where packages declare the same, \
              writing nothing; leaves conflicts as they are",
         ),
         (
-            Self::Merge,
+            Settle::Merge,
             "merge",
             "Keeps the edits of each file gens writes whole and merges what its package changes \
              into it, now and from then on; leaves conflicts over values as they are",
@@ -156,24 +153,20 @@ impl Settle {
     ];
 }
 
-impl Settle {
+impl Settling {
     /// The `gens sync` settling values the same way.
-    pub(crate) fn command(settle: Option<Self>) -> &'static str {
-        match settle {
-            None => "gens sync",
-            Some(Self::Keep) => "gens sync --keep",
-            Some(Self::Replace) => "gens sync --replace",
-            Some(Self::Adopt) => "gens sync --adopt",
-            Some(Self::Merge) => "gens sync --merge",
+    pub(crate) fn command(&self) -> &'static str {
+        match self.0 {
+            Settle::Leave => "gens sync",
+            Settle::Keep(_) => "gens sync --keep",
+            Settle::Replace => "gens sync --replace",
+            Settle::Adopt => "gens sync --adopt",
+            Settle::Merge => "gens sync --merge",
         }
     }
 }
 
-impl Args for Settle {
-    fn group_id() -> Option<Id> {
-        Some(Self::GROUP.into())
-    }
-
+impl Args for Settling {
     fn augment_args(command: clap::Command) -> clap::Command {
         let flag = |(_, name, help)| {
             Arg::new(name)
@@ -191,12 +184,12 @@ impl Args for Settle {
     }
 }
 
-impl FromArgMatches for Settle {
+impl FromArgMatches for Settling {
     fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
-        Self::FLAGS
+        let given = Self::FLAGS
             .into_iter()
-            .find_map(|(settle, name, _)| matches.get_flag(name).then_some(settle))
-            .ok_or_else(|| clap::Error::new(ErrorKind::MissingRequiredArgument))
+            .find_map(|(settle, name, _)| matches.get_flag(name).then_some(settle));
+        Ok(Self(given.unwrap_or(Settle::Leave)))
     }
 
     fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
@@ -218,6 +211,8 @@ fn named<T: From<String>>(argument: &str) -> Result<(String, T), String> {
 mod tests {
     use clap::{CommandFactory, Parser as _};
 
+    use std::collections::BTreeSet;
+
     use super::{Cli, Command, Settle};
 
     #[test]
@@ -230,18 +225,18 @@ mod tests {
         let settle = |flags: &[&str]| {
             let arguments = ["gens", "sync"].iter().chain(flags);
             match Cli::try_parse_from(arguments).ok()?.command {
-                Command::Sync(sync) => Some(sync.settle),
+                Command::Sync(sync) => Some(sync.settle.0),
                 _ => None,
             }
         };
-        assert_eq!(settle(&[]), Some(None));
+        assert_eq!(settle(&[]), Some(Settle::Leave));
         for (way, flag) in [
-            (Settle::Keep, "--keep"),
+            (Settle::Keep(BTreeSet::new()), "--keep"),
             (Settle::Replace, "--replace"),
             (Settle::Adopt, "--adopt"),
             (Settle::Merge, "--merge"),
         ] {
-            assert_eq!(settle(&[flag]), Some(Some(way)));
+            assert_eq!(settle(&[flag]), Some(way));
         }
         assert_eq!(settle(&["--keep", "--merge"]), None);
         assert_eq!(settle(&["--check", "--keep"]), None);

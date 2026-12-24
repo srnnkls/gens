@@ -107,3 +107,21 @@ pub(crate) fn change(root: &Path, change: &LockChange) -> Result<()> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_an_older_gens_wrote_is_written_back_unchanged() -> Result<()> {
+        let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stored/0.4.2");
+        let lock = read(&stored)?.ok_or("no lock")?;
+        let project = tempfile::tempdir()?;
+        change(project.path(), &LockChange::Replace(lock))?;
+        assert_eq!(
+            fs::read_to_string(project.path().join(LOCK))?,
+            fs::read_to_string(stored.join(LOCK))?
+        );
+        Ok(())
+    }
+}

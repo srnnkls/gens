@@ -911,6 +911,7 @@ dependencies = [
  "diffy",
  "dirs",
  "gens-git",
+ "gens-outputs",
  "gens-registries",
  "glob",
  "ignore",
@@ -938,6 +939,18 @@ dependencies = [
  "gens-registries",
  "phora",
  "thiserror",
+]
+
+[[package]]
+name = "gens-outputs"
+version = "0.4.4"
+dependencies = [
+ "gens-registries",
+ "meros",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror",
+ "toml_edit",
 ]
 
 [[package]]

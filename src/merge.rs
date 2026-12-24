@@ -3,8 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::text::hash;
-use crate::unit::ProjectFile;
+use gens_outputs::{ProjectFile, TextHash};
 
 /// A project's edits and a package's change of one text, together.
 #[derive(Debug, PartialEq, Eq)]
@@ -29,7 +28,7 @@ pub(crate) fn marked(text: &str) -> bool {
 }
 
 /// The version of a file with this hash in git's history, where git has one.
-pub(crate) fn committed(root: &Path, file: &ProjectFile, wanted: &str) -> Option<String> {
+pub(crate) fn committed(root: &Path, file: &ProjectFile, wanted: TextHash) -> Option<String> {
     let git = |arguments: &[&str]| {
         let output = Command::new("git")
             .arg("--literal-pathspecs")
@@ -53,7 +52,7 @@ pub(crate) fn committed(root: &Path, file: &ProjectFile, wanted: &str) -> Option
         .lines()
         .filter_map(|line| line.split(' ').nth(3))
         .filter_map(|blob| git(&["cat-file", "blob", blob]))
-        .find(|version| hash(version) == wanted)
+        .find(|version| TextHash::of(version) == wanted)
         .and_then(|version| String::from_utf8(version).ok())
 }
 

@@ -1,69 +1,46 @@
-//! What gens last wrote, kept between runs in `.gens/state.ncl`.
+//! `.gens/state.ncl`: what gens last wrote, kept between runs.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use meros::{Record, UnitKey};
+use gens_outputs::{
+    Acquired, Container, DataFormat, Kept, Origin, ProjectFile, Provenance, Source, State,
+    UnitPath, Written, WrittenText, WrittenUnit, WrittenValues,
+};
+use gens_registries::RegistryName;
+use meros::Record;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::data;
-use crate::text;
-use crate::unit::{Container, Keys, Lineage, Origin, ProjectFile, Provenance, Source, UnitPath};
 
 const STATE: &str = ".gens/state.ncl";
 const HEADER: &str =
     "Written by gens sync: what it wrote into each file, and where each value came from.";
 
-/// What was last written in one file: meros's record, the origin of each unit, the registry
-/// each package came from, who set each unit's value where the registry did not, the containers
-/// the units lay in, which tell what the project added in them, and the units gens adopted as the
-/// file held them, recorded but not yet written; or the file's whole text. A file gens created
-/// goes once nothing gens wrote is left in it.
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
-pub(crate) struct Written {
-    #[serde(default, skip_serializing_if = "unrecorded")]
-    pub(crate) record: Record,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) origins: BTreeMap<UnitPath, Origin>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) registries: BTreeMap<String, Provenance>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) sources: BTreeMap<UnitPath, Source>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) containers: BTreeMap<Keys, Container>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub(crate) adopted: BTreeSet<UnitPath>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) text: Option<WrittenText>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) created: bool,
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct FileRecord {
+    #[serde(skip_serializing_if = "unrecorded")]
+    record: Record,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    origins: BTreeMap<String, String>,
+    /// By package.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    registries: BTreeMap<String, ProvenanceRecord>,
+    /// Absent for a unit the registry set.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    sources: BTreeMap<String, SourceRecord>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    containers: BTreeMap<String, ContainerRecord>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    adopted: BTreeSet<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<TextRecord>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    created: bool,
 }
 
-/// A file written whole: how gens keeps it, where it is defined and who set it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "TextRecord", into = "TextRecord")]
-pub(crate) struct WrittenText {
-    pub(crate) kept: Kept,
-    pub(crate) origin: Origin,
-    pub(crate) source: Source,
-}
-
-/// How gens keeps a file written whole, with what it takes to tell the project's edits.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Kept {
-    /// Gens's while its text has this hash.
-    Written(String),
-    /// Gens's while its text has this hash, which it had before gens wrote it.
-    Adopted(String),
-    /// Gens's until its text has another hash than this, then the project's.
-    Seeded(String),
-    /// Edited by the project; gens merges into it what the package changes in this text.
-    Merged(String),
-}
-
-/// A file written whole as `.gens/state.ncl` holds it.
 #[derive(Serialize, Deserialize)]
 struct TextRecord {
     hash: String,
@@ -74,196 +51,364 @@ struct TextRecord {
     /// The lines of the text the project's edits were last merged with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     merged: Option<Vec<String>>,
-    origin: Origin,
+    origin: String,
     #[serde(default)]
-    source: Source,
+    source: SourceRecord,
 }
 
-impl Kept {
-    /// The hash of the package's text gens last wrote, adopted or merged.
-    pub(crate) fn hash(&self) -> Cow<'_, str> {
-        match self {
-            Self::Written(hash) | Self::Adopted(hash) | Self::Seeded(hash) => hash.into(),
-            Self::Merged(base) => text::hash(base.as_bytes()).into(),
-        }
-    }
+#[derive(Serialize, Deserialize)]
+struct ProvenanceRecord {
+    registry: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<String>,
 }
 
-impl TryFrom<TextRecord> for WrittenText {
-    type Error = &'static str;
-
-    fn try_from(record: TextRecord) -> std::result::Result<Self, Self::Error> {
-        let kept = match (record.merged, record.seeded, record.adopted) {
-            (None, false, false) => Kept::Written(record.hash),
-            (None, false, true) => Kept::Adopted(record.hash),
-            (None, true, false) => Kept::Seeded(record.hash),
-            (Some(lines), false, false) => Kept::Merged(lines.join("\n")),
-            _ => return Err("a file written whole is one of seeded, adopted and merged"),
-        };
-        Ok(Self {
-            kept,
-            origin: record.origin,
-            source: record.source,
-        })
-    }
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SourceRecord {
+    #[default]
+    Registry,
+    Project,
+    Unregistered,
 }
 
-impl From<WrittenText> for TextRecord {
-    fn from(text: WrittenText) -> Self {
-        Self {
-            hash: text.kept.hash().into_owned(),
-            seeded: matches!(text.kept, Kept::Seeded(_)),
-            adopted: matches!(text.kept, Kept::Adopted(_)),
-            merged: match text.kept {
-                Kept::Merged(base) => Some(base.split('\n').map(str::to_owned).collect()),
-                Kept::Written(_) | Kept::Adopted(_) | Kept::Seeded(_) => None,
-            },
-            origin: text.origin,
-            source: text.source,
-        }
-    }
+#[derive(Serialize, Deserialize)]
+enum ContainerRecord {
+    Members,
+    Set,
+    Keyed(String),
 }
 
 fn unrecorded(record: &Record) -> bool {
     record.entries.is_empty()
 }
 
-impl Written {
-    /// Where the file written whole came from.
-    pub(crate) fn text_lineage(&self) -> Option<Lineage> {
-        let text = self.text.as_ref()?;
-        Some(Lineage {
-            origin: text.origin.clone(),
-            registry: self.registries.get(text.origin.package()).cloned(),
-            source: text.source,
-        })
-    }
-
-    /// Records the units of `more` too, each in place of those recorded at or inside it.
-    fn absorb(&mut self, more: Self) {
-        let inside = |key: &UnitKey| {
-            let mut around = more.record.entries.keys();
-            around.any(|around| key.segments().starts_with(around.segments()))
-        };
-        self.record.entries.retain(|key, _| !inside(key));
-        self.record.comments.retain(|key, _| !inside(key));
-        let covered = |unit: &UnitPath| more.origins.keys().any(|around| around.covers(unit));
-        self.origins.retain(|unit, _| !covered(unit));
-        self.sources.retain(|unit, _| !covered(unit));
-        self.adopted.retain(|unit| !covered(unit));
-
-        self.record.scheme = more.record.scheme;
-        self.record.entries.extend(more.record.entries);
-        self.record.comments.extend(more.record.comments);
-        self.origins.extend(more.origins);
-        self.registries.extend(more.registries);
-        self.sources.extend(more.sources);
-        self.containers.extend(more.containers);
-        self.adopted.extend(more.adopted);
-        self.text = None;
-    }
-
-    /// Where a written unit, or the value it was written in, came from.
-    pub(crate) fn lineage(&self, unit: &UnitPath) -> Option<Lineage> {
-        let (unit, origin) = self
-            .origins
-            .get_key_value(unit)
-            .or_else(|| self.origins.iter().find(|(whole, _)| whole.covers(unit)))?;
-        Some(Lineage {
-            origin: origin.clone(),
-            registry: self.registries.get(origin.package()).cloned(),
-            source: self.sources.get(unit).copied().unwrap_or_default(),
-        })
-    }
-}
-
-/// What was last written, per file.
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
-#[serde(transparent)]
-pub(crate) struct State(BTreeMap<ProjectFile, Written>);
-
-impl State {
-    pub(crate) fn get(&self, file: &ProjectFile) -> Option<&Written> {
-        self.0.get(file)
-    }
-
-    pub(crate) fn files(&self) -> impl Iterator<Item = &ProjectFile> {
-        self.0.keys()
-    }
-
-    pub(crate) fn insert(&mut self, file: ProjectFile, written: Written) {
-        self.0.insert(file, written);
-    }
-
-    /// Records the units `more` holds of a file beside those recorded there.
-    pub(crate) fn absorb(&mut self, file: ProjectFile, more: Written) {
-        self.0.entry(file).or_default().absorb(more);
-    }
-
-    /// Holds of a file what `before` did.
-    pub(crate) fn revert(&mut self, file: &ProjectFile, before: &Self) {
-        self.0.remove(file);
-        if let Some(written) = before.get(file) {
-            self.insert(file.clone(), written.clone());
+impl FileRecord {
+    fn parse(self, file: &ProjectFile) -> Result<Written> {
+        match self {
+            Self {
+                record,
+                origins,
+                mut registries,
+                sources: _,
+                containers,
+                adopted: _,
+                text: Some(text),
+                created: false,
+            } if unrecorded(&record) && origins.is_empty() && containers.is_empty() => {
+                let origin: Origin = text.origin.parse()?;
+                Ok(Written::Whole(WrittenText {
+                    registry: registries
+                        .remove(origin.package().as_str())
+                        .map(ProvenanceRecord::parse)
+                        .transpose()?,
+                    source: text.source.into(),
+                    origin,
+                    kept: text.kept()?,
+                }))
+            }
+            Self { text: Some(_), .. } => {
+                Err("recorded both as a file written whole and by its values".into())
+            }
+            Self {
+                record,
+                origins,
+                registries,
+                sources,
+                containers,
+                adopted,
+                text: None,
+                created,
+            } => Ok(Written::Values(WrittenValues {
+                format: DataFormat::of(file)?,
+                record,
+                units: units(origins, &sources, &adopted)?,
+                registries: registries
+                    .into_iter()
+                    .map(|(package, registry)| Ok((package.into(), registry.parse()?)))
+                    .collect::<Result<_>>()?,
+                containers: containers
+                    .into_iter()
+                    .map(|(list, container)| Ok((list.try_into()?, container.into())))
+                    .collect::<Result<_>>()?,
+                created,
+            })),
         }
     }
+}
 
-    /// Where a written unit, or the value it was written in, came from.
-    pub(crate) fn lineage(&self, file: &ProjectFile, unit: &UnitPath) -> Option<Lineage> {
-        self.0.get(file)?.lineage(unit)
+fn units(
+    origins: BTreeMap<String, String>,
+    sources: &BTreeMap<String, SourceRecord>,
+    adopted: &BTreeSet<String>,
+) -> Result<BTreeMap<UnitPath, WrittenUnit>> {
+    origins
+        .into_iter()
+        .map(|(unit, origin)| {
+            let written = WrittenUnit {
+                origin: origin.parse()?,
+                source: sources.get(&unit).copied().unwrap_or_default().into(),
+                acquired: if adopted.contains(&unit) {
+                    Acquired::Adopted
+                } else {
+                    Acquired::Wrote
+                },
+            };
+            Ok((unit.parse()?, written))
+        })
+        .collect()
+}
+
+impl From<&Written> for FileRecord {
+    fn from(written: &Written) -> Self {
+        match written {
+            Written::Whole(text) => Self {
+                registries: text
+                    .registry
+                    .iter()
+                    .map(|registry| (text.origin.package().to_string(), registry.into()))
+                    .collect(),
+                text: Some(text.into()),
+                ..Self::default()
+            },
+            Written::Values(values) => {
+                let WrittenValues {
+                    format: _,
+                    record,
+                    units,
+                    registries,
+                    containers,
+                    created,
+                } = values;
+                Self {
+                    record: record.clone(),
+                    origins: units
+                        .iter()
+                        .map(|(unit, written)| (unit.to_string(), stored(&written.origin)))
+                        .collect(),
+                    registries: registries
+                        .iter()
+                        .map(|(package, registry)| (package.to_string(), registry.into()))
+                        .collect(),
+                    sources: units
+                        .iter()
+                        .filter(|(_, written)| written.source != Source::Registry)
+                        .map(|(unit, written)| (unit.to_string(), written.source.into()))
+                        .collect(),
+                    containers: containers
+                        .iter()
+                        .map(|(list, container)| (list.to_string(), container.into()))
+                        .collect(),
+                    adopted: units
+                        .iter()
+                        .filter(|(_, written)| written.acquired == Acquired::Adopted)
+                        .map(|(unit, _)| unit.to_string())
+                        .collect(),
+                    text: None,
+                    created: *created,
+                }
+            }
+        }
     }
 }
 
-impl IntoIterator for State {
-    type Item = (ProjectFile, Written);
-    type IntoIter = std::collections::btree_map::IntoIter<ProjectFile, Written>;
+fn stored(origin: &Origin) -> String {
+    format!("{}/{}", origin.package(), origin.path())
+}
 
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
+impl TextRecord {
+    fn kept(self) -> Result<Kept> {
+        Ok(match (self.merged, self.seeded, self.adopted) {
+            (None, false, false) => Kept::Written(self.hash.parse()?),
+            (None, false, true) => Kept::Adopted(self.hash.parse()?),
+            (None, true, false) => Kept::Seeded(self.hash.parse()?),
+            (Some(lines), false, false) => Kept::Merged(lines.join("\n")),
+            (_, true, true) | (Some(_), true, _) | (Some(_), _, true) => {
+                return Err("a file written whole is one of seeded, adopted and merged".into());
+            }
+        })
     }
 }
 
-impl FromIterator<(ProjectFile, Written)> for State {
-    fn from_iter<I: IntoIterator<Item = (ProjectFile, Written)>>(files: I) -> Self {
-        Self(files.into_iter().collect())
+impl From<&WrittenText> for TextRecord {
+    fn from(text: &WrittenText) -> Self {
+        Self {
+            hash: text.kept.hash().to_string(),
+            seeded: matches!(text.kept, Kept::Seeded(_)),
+            adopted: matches!(text.kept, Kept::Adopted(_)),
+            merged: match &text.kept {
+                Kept::Merged(base) => Some(base.split('\n').map(str::to_owned).collect()),
+                Kept::Written(_) | Kept::Adopted(_) | Kept::Seeded(_) => None,
+            },
+            origin: stored(&text.origin),
+            source: text.source.into(),
+        }
+    }
+}
+
+impl ProvenanceRecord {
+    fn parse(self) -> Result<Provenance> {
+        Ok(Provenance {
+            registry: RegistryName::from(self.registry),
+            commit: self.commit.map(|commit| commit.parse()).transpose()?,
+        })
+    }
+}
+
+impl From<&Provenance> for ProvenanceRecord {
+    fn from(provenance: &Provenance) -> Self {
+        Self {
+            registry: provenance.registry.to_string(),
+            commit: provenance.commit.as_ref().map(ToString::to_string),
+        }
+    }
+}
+
+impl From<SourceRecord> for Source {
+    fn from(source: SourceRecord) -> Self {
+        match source {
+            SourceRecord::Registry => Self::Registry,
+            SourceRecord::Project => Self::Project,
+            SourceRecord::Unregistered => Self::Unregistered,
+        }
+    }
+}
+
+impl From<Source> for SourceRecord {
+    fn from(source: Source) -> Self {
+        match source {
+            Source::Registry => Self::Registry,
+            Source::Project => Self::Project,
+            Source::Unregistered => Self::Unregistered,
+        }
+    }
+}
+
+impl From<ContainerRecord> for Container {
+    fn from(container: ContainerRecord) -> Self {
+        match container {
+            ContainerRecord::Members => Self::Members,
+            ContainerRecord::Set => Self::Set,
+            ContainerRecord::Keyed(by) => Self::Keyed(by),
+        }
+    }
+}
+
+impl From<&Container> for ContainerRecord {
+    fn from(container: &Container) -> Self {
+        match container {
+            Container::Members => Self::Members,
+            Container::Set => Self::Set,
+            Container::Keyed(by) => Self::Keyed(by.clone()),
+        }
     }
 }
 
 pub(crate) fn load(root: &Path) -> Result<State> {
-    Ok(data::read(&root.join(STATE))?.unwrap_or_default())
+    let files: BTreeMap<PathBuf, FileRecord> = data::read(&root.join(STATE))?.unwrap_or_default();
+    files
+        .into_iter()
+        .map(|(path, record)| {
+            let file = ProjectFile::parse(path).map_err(|why| format!("{STATE}: {why}"))?;
+            let written = record
+                .parse(&file)
+                .map_err(|why| format!("{STATE}: {file}: {why}"))?;
+            Ok((file, written))
+        })
+        .collect()
 }
 
 pub(crate) fn save(root: &Path, state: &State) -> Result<()> {
-    data::write(&root.join(STATE), HEADER, state)
-}
-
-/// Whether two states are stored as the same text.
-pub(crate) fn same(state: &State, other: &State) -> Result<bool> {
-    Ok(data::print(state)? == data::print(other)?)
+    let files: BTreeMap<&Path, FileRecord> = state
+        .iter()
+        .map(|(file, written)| (file.as_path(), written.into()))
+        .collect();
+    data::write(&root.join(STATE), HEADER, &files)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use gens_outputs::TextHash;
+
     use super::*;
 
-    fn text(fields: &str) -> std::result::Result<WrittenText, serde_json::Error> {
-        serde_json::from_str(&format!(
-            r#"{{"hash":"5f",{fields}"origin":"rust/rust.ci","source":"registry"}}"#
-        ))
+    fn text(fields: &str) -> Result<WrittenText> {
+        let hash = TextHash::of(b"a\n");
+        let record: FileRecord = serde_json::from_str(&format!(
+            r#"{{"text":{{"hash":"{hash}",{fields}"origin":"rust/rust.ci","source":"registry"}}}}"#
+        ))?;
+        match record.parse(&ProjectFile::parse("a.toml")?)? {
+            Written::Whole(text) => Ok(text),
+            Written::Values(_) => Err("values".into()),
+        }
+    }
+
+    #[test]
+    fn a_state_an_older_gens_wrote_is_written_back_unchanged() -> Result<()> {
+        let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stored");
+        for written in ["0.4.2", "merged"] {
+            let project = tempfile::tempdir()?;
+            save(project.path(), &load(&stored.join(written))?)?;
+            assert_eq!(
+                fs::read_to_string(project.path().join(STATE))?,
+                fs::read_to_string(stored.join(written).join(STATE))?,
+                "{written}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn files_are_stored_in_the_order_of_their_paths() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let state = ["a-b/x.toml", "a/x.toml", "a.toml"].map(|file| {
+            let written = Written::Whole(text("").expect("reads"));
+            (ProjectFile::parse(file).expect("a file"), written)
+        });
+        save(project.path(), &state.into_iter().collect())?;
+        let stored = fs::read_to_string(project.path().join(STATE))?;
+        let files: Vec<&str> = stored
+            .lines()
+            .filter_map(|line| line.strip_prefix("  \"")?.split_once("\" = {"))
+            .map(|(file, _)| file)
+            .collect();
+        assert_eq!(files, ["a/x.toml", "a-b/x.toml", "a.toml"]);
+        Ok(())
     }
 
     #[test]
     fn a_text_is_kept_one_way() {
+        let hash = TextHash::of(b"a\n");
         for (fields, kept) in [
-            ("", Kept::Written("5f".to_owned())),
-            (r#""adopted":true,"#, Kept::Adopted("5f".to_owned())),
-            (r#""seeded":true,"#, Kept::Seeded("5f".to_owned())),
+            ("", Kept::Written(hash)),
+            (r#""adopted":true,"#, Kept::Adopted(hash)),
+            (r#""seeded":true,"#, Kept::Seeded(hash)),
             (r#""merged":["a",""],"#, Kept::Merged("a\n".to_owned())),
         ] {
             assert_eq!(text(fields).expect("reads").kept, kept);
         }
         assert!(text(r#""seeded":true,"adopted":true,"#).is_err());
         assert!(text(r#""seeded":true,"merged":["a"],"#).is_err());
+        assert!(text(r#""adopted":true,"merged":["a"],"#).is_err());
+    }
+
+    #[test]
+    fn a_file_is_recorded_whole_or_by_its_values() {
+        let file = ProjectFile::parse("a.toml").expect("a file");
+        let hash = TextHash::of(b"a\n");
+        let text = format!(r#""text":{{"hash":"{hash}","origin":"rust/rust.ci"}}"#);
+        for (beside, reads) in [
+            (r#""registries":{"rust":{"registry":"loqui"}}"#, true),
+            (r#""origins":{"a":"rust/rust.a"}"#, false),
+            (r#""containers":{"a":"Members"}"#, false),
+            (r#""created":true"#, false),
+        ] {
+            let record: FileRecord =
+                serde_json::from_str(&format!("{{{beside},{text}}}")).expect("reads");
+            assert_eq!(record.parse(&file).is_ok(), reads, "{beside}");
+        }
     }
 
     #[test]
@@ -271,9 +416,8 @@ mod tests {
         for base in ["", "a", "a\n", "a\r\n\n\nb"] {
             let mut written = text("").expect("reads");
             written.kept = Kept::Merged(base.to_owned());
-            let json = serde_json::to_string(&written).expect("writes");
-            let read: WrittenText = serde_json::from_str(&json).expect("reads");
-            assert_eq!(read, written);
+            let record = TextRecord::from(&written);
+            assert_eq!(record.kept().expect("reads"), written.kept);
         }
     }
 }

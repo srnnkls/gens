@@ -14,7 +14,7 @@ pub(crate) fn markdown(trace: &Trace) -> String {
     let code = |text: &str| format!("`{text}`");
     let mut out = String::new();
     let address = &trace.address;
-    let single = matches!(trace.parts.as_slice(), [part] if part.unit == address.unit);
+    let single = matches!(trace.parts.as_slice(), [part] if part.extent == address.extent);
     if single {
         let part = &trace.parts[0];
         let mut head: Vec<String> = Vec::new();
@@ -51,7 +51,7 @@ pub(crate) fn markdown(trace: &Trace) -> String {
     }
     out.push('\n');
     for part in &trace.parts {
-        let (key, cell) = part.columns(address.unit.as_ref());
+        let (key, cell) = part.columns(&address.extent);
         let mut row = if key.is_empty() {
             format!("- {}", cell.shown(&code))
         } else {

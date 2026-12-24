@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use codespan_reporting::diagnostic::Diagnostic;
 use codespan_reporting::term::termcolor::NoColor;
+use gens_outputs::Definition;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::{FieldDef, FieldPathElem, Record};
 use nickel_lang_core::ast::{Ast, AstAlloc, Node};
@@ -25,28 +26,35 @@ use nickel_lang_core::term::record::{Field, RecordData};
 use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
 use crate::Result;
-use crate::declaration::Definition;
 
 /// The file `import <package>` loads.
 const PACKAGE_INDEX: &str = "main.ncl";
 
 /// A Nickel error with the sources it points into: rendered, and as the diagnostics it renders
-/// from. A static one is raised parsing, typechecking or importing; one raised loading
-/// `gens.ncl` itself is what Nickel's language server reports.
+/// from.
 pub(crate) struct Reported {
     pub(crate) text: String,
     pub(crate) diagnostics: Vec<Diagnostic<FileId>>,
     pub(crate) files: Files,
-    pub(crate) static_: bool,
-    pub(crate) declaration: bool,
+    pub(crate) raised: Raised,
+}
+
+/// What Nickel did when it raised an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Raised {
+    /// Parsed, typechecked or imported `gens.ncl` itself, whose errors Nickel's language server
+    /// reports.
+    LoadingDeclaration,
+    /// Parsed, typechecked or imported another file.
+    Loading,
+    Evaluating,
 }
 
 impl std::fmt::Debug for Reported {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Reported")
             .field("text", &self.text)
-            .field("static_", &self.static_)
-            .field("declaration", &self.declaration)
+            .field("raised", &self.raised)
             .finish_non_exhaustive()
     }
 }
@@ -55,7 +63,9 @@ impl std::fmt::Debug for Reported {
 pub(crate) fn of_declaration(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
     match error.downcast::<Reported>() {
         Ok(mut reported) => {
-            reported.declaration = true;
+            if reported.raised == Raised::Loading {
+                reported.raised = Raised::LoadingDeclaration;
+            }
             reported
         }
         Err(error) => error,
@@ -395,20 +405,19 @@ impl Nickel {
             diagnostics,
             text,
             files: self.context.import_resolver.sources.files().clone(),
-            static_: false,
-            declaration: false,
+            raised: Raised::Evaluating,
         })
     }
 
     /// Renders an error with the sources it points into, without the leading `error: ` gens
     /// prints before every error.
     fn report(&self, error: NickelError) -> Box<dyn std::error::Error> {
-        let static_ = matches!(
-            error,
+        let raised = match error {
             NickelError::ParseErrors(_)
-                | NickelError::TypecheckError(_)
-                | NickelError::ImportError(_)
-        );
+            | NickelError::TypecheckError(_)
+            | NickelError::ImportError(_) => Raised::Loading,
+            _ => Raised::Evaluating,
+        };
         let mut files = self.context.import_resolver.sources.files().clone();
         let diagnostics = error.into_diagnostics(&mut files);
         let mut text = NoColor::new(Vec::new());
@@ -428,8 +437,7 @@ impl Nickel {
             text,
             diagnostics,
             files,
-            static_,
-            declaration: false,
+            raised,
         })
     }
 }
