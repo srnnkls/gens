@@ -1,8 +1,11 @@
 //! Where a unit's value comes from.
 
-use std::borrow::Borrow;
-use std::fmt;
-use std::str::FromStr;
+use alloc::borrow::ToOwned as _;
+use alloc::format;
+use alloc::string::String;
+use core::borrow::Borrow;
+use core::fmt;
+use core::str::FromStr;
 
 use gens_registries::{Commit, RegistryName};
 

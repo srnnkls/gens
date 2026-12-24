@@ -1,7 +1,7 @@
 //! What a report, a trace or a flag names in a project's files.
 
-use std::fmt;
-use std::str::FromStr;
+use core::fmt;
+use core::str::FromStr;
 
 use crate::file::{FileError, ProjectFile};
 use crate::unit::{MalformedUnit, UnitPath};

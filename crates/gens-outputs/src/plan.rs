@@ -1,6 +1,6 @@
 //! What the next sync makes of the values in one file.
 
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
 
 use crate::file::{DataFormat, ProjectFile};
 use crate::record::{Record, UnitKey};

@@ -1,6 +1,8 @@
 //! The packages a project merges, and the registries' entries that provide them.
 
-use std::collections::BTreeMap;
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 
 use crate::declaration::{Declaration, Overlap};
 use crate::origin::{PackageName, Provenance};
@@ -85,6 +87,8 @@ impl Packages {
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::ToString as _;
+
     use super::*;
 
     fn merged(packages: &[(&str, &[&str])]) -> Result<Packages, NotMerged> {

@@ -78,7 +78,10 @@ impl Plan {
     ///
     /// Fails for a plan with a conflict in it, with nothing written.
     pub fn apply(self) -> Result<Carried, Error> {
-        let within = |file: &Path| ProjectFile::within(&self.root, file);
+        let within = |file: &Path| {
+            let below = file.strip_prefix(&self.root).unwrap_or(file);
+            ProjectFile::parse(below.to_string_lossy())
+        };
         let (settled, stopped) = match meros::apply(self.edits) {
             Ok(applied) => (applied.targets, None),
             Err(ApplyError::Io {

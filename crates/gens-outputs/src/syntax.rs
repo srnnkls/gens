@@ -1,6 +1,10 @@
 //! The text of an address: keys as TOML writes them, and what picks one table or element of a list.
 
-use std::borrow::Cow;
+use alloc::borrow::Cow;
+use alloc::borrow::ToOwned as _;
+use alloc::format;
+use alloc::string::{String, ToString as _};
+use alloc::vec::Vec;
 
 use toml_parser::decoder::ScalarKind;
 use toml_parser::lexer::TokenKind;

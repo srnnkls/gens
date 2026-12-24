@@ -1,9 +1,14 @@
 //! The trace workflow: the values an address covers, each with what the file holds, who set it,
 //! the registries' default and what the next sync writes.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
-use std::path::Path;
+use alloc::borrow::ToOwned as _;
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::{String, ToString as _};
+use alloc::vec;
+use alloc::vec::Vec;
+use core::fmt::Write as _;
 
 use gens_registries::FilePath;
 
@@ -19,7 +24,7 @@ use crate::places::Places;
 use crate::plan::Planned;
 use crate::state::{Acquired, Kept, State, WrittenUnit};
 use crate::sync::{self, Settle, SyncError, UnitChange, UnitConflict};
-use crate::target::{self, Target, ValuesFile};
+use crate::target::{self, Target, Unwritable, ValuesFile};
 use crate::text::{PlannedText, TextChange, TextConflict, TextStep, WholeFile, Wrote};
 use crate::unit::{Container, Keys, UnitPath, UnitSite};
 use crate::value::{HeldValue, Unfit, Value};
@@ -259,7 +264,7 @@ impl Place<Offset> {
         let text = texts.get(&self.file);
         let before = text.and_then(|text| text.get(..self.at.0));
         Place {
-            at: Line(before.map_or(1, |before| before.matches('\n').count() + 1)),
+            at: Line(before.map_or(1, |before| before.split('\n').count())),
             file: self.file,
             dir: self.dir,
             path: self.path,
@@ -793,13 +798,13 @@ impl<'a> Tracing<'a> {
 }
 
 impl ValuesTracing<'_> {
-    /// The values to plan in the file, in the project at `root`.
+    /// The values to plan in the file.
     ///
     /// # Errors
     ///
     /// Fails for a value declared there that no package can declare.
-    pub fn target(&self, root: &Path) -> Result<Target, SyncError> {
-        self.file.target(root)
+    pub fn target(&self) -> Result<Target, Unwritable> {
+        self.file.target()
     }
 
     /// The units whose values in the file the trace has to know, once the file is planned.
@@ -1399,9 +1404,10 @@ impl UnitPart {
                 },
             ),
             UnitPath::Declared(UnitSite::Value(_)) => (below, Cell::Value(held.clone())),
-            UnitPath::Declared(UnitSite::Listed(listed)) => {
-                (below + &listed.selector(), Cell::Value(held.clone()))
-            }
+            UnitPath::Declared(UnitSite::Listed(listed)) => (
+                format!("{below}{}", listed.selector()),
+                Cell::Value(held.clone()),
+            ),
         }
     }
 }
@@ -1506,7 +1512,7 @@ impl Trace {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use alloc::collections::BTreeSet;
 
     use crate::fixture::{declaration, file, source, text};
     use crate::origin::Origin;

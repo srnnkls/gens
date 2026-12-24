@@ -1,7 +1,10 @@
 //! A trace as markdown, for hover: a first line that answers alone, bullets for the rest, and a
 //! link to each place.
 
-use std::fmt::Write as _;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::Write as _;
 
 use gens_registries::FilePath;
 
@@ -46,7 +49,8 @@ fn single(
     let mut first: Vec<String> = held.map(code).into_iter().collect();
     first.extend(known.setter_said(link));
     first.push(standing.clone());
-    let mut out = first.join(", ") + "\n";
+    let mut out = first.join(", ");
+    out.push('\n');
     let default = known.default_said(code, link);
     let path = known.path_said(*hold, code);
     let mut bullets: Vec<String> = default

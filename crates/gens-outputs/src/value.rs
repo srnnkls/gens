@@ -1,6 +1,8 @@
 //! The values packages declare, and those a project's files hold.
 
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
 
 /// A value a package declares, which every data file holds as it is.
 #[derive(Debug, Clone, PartialEq)]
@@ -177,6 +179,9 @@ impl From<Result<Value, Undeclarable>> for HeldValue {
 
 #[cfg(test)]
 mod tests {
+    use alloc::borrow::ToOwned as _;
+    use alloc::vec;
+
     use super::*;
 
     #[test]

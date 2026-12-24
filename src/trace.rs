@@ -29,14 +29,15 @@ pub(crate) fn trace(
     let held = match held {
         Some(text) => Some(HeldFile {
             bytes: text.as_bytes().to_vec(),
-            executable: gens_files::executes(&address.file.under(root)).unwrap_or(false),
+            executable: gens_files::executes(&paths::under(root, &address.file)).unwrap_or(false),
         }),
         None => sync::held_file(root, &address.file)?,
     };
     let trace = match tracing {
         Tracing::Values(tracing) => {
             let bytes = held.map(|held| held.bytes);
-            let target = tracing.target(root)?;
+            let target = tracing.target();
+            let target = target.map_err(|unwritable| sync::invalid(root, &unwritable))?;
             let planned = InMemory::read(root, &target, bytes.as_deref())?.plan()?;
             let asked = tracing.asked(&planned);
             let held = gens_formats::held(planned.format, bytes.as_deref(), &asked)?;
@@ -93,7 +94,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let places = Places::new(paths::dir(dir.path())?, [], []);
         let declaration = Declaration::combine([output.claims(None)], places)?;
-        fs::write(address.file.under(dir.path()), disk)?;
+        fs::write(paths::under(dir.path(), &address.file), disk)?;
         store::save(dir.path(), state)?;
         let basis = Basis::Evaluated(&declaration);
         let trace = trace(dir.path(), &basis, &address, unsaved, &Drafts::new())?;

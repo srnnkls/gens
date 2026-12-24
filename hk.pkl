@@ -103,7 +103,7 @@ local data = ###"""
       ]
     },
     "rust-core": {
-      "check": "CLIPPY_CONF_DIR=lints/core cargo clippy -p gens-registries --lib --no-deps -- -D warnings -D clippy::arithmetic_side_effects -D clippy::as_conversions -D clippy::expect_used -D clippy::indexing_slicing -D clippy::match_wildcard_for_single_variants -D clippy::panic -D clippy::string_slice -D clippy::unreachable -D clippy::unwrap_used -D clippy::wildcard_enum_match_arm",
+      "check": "CLIPPY_CONF_DIR=lints/core cargo clippy -p gens-outputs -p gens-registries --lib --no-deps -- -D warnings -D clippy::arithmetic_side_effects -D clippy::as_conversions -D clippy::expect_used -D clippy::indexing_slicing -D clippy::match_wildcard_for_single_variants -D clippy::panic -D clippy::string_slice -D clippy::unreachable -D clippy::unwrap_used -D clippy::wildcard_enum_match_arm",
       "glob": [
         "**/*.rs",
         "**/Cargo.toml",
@@ -161,7 +161,7 @@ local data = ###"""
   },
   "heavy": {
     "rust-core-build": {
-      "check": "cargo build -p gens-registries --target wasm32v1-none",
+      "check": "cargo build -p gens-outputs -p gens-registries --target wasm32v1-none",
       "glob": [
         "**/*.rs",
         "**/Cargo.toml",

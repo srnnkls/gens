@@ -1,6 +1,6 @@
 //! What the project's flags take of the values a file holds, before the sync is planned.
 
-use std::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet};
 
 use crate::address::Address;
 use crate::declaration::ClaimedValues;
