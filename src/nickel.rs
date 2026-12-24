@@ -711,6 +711,15 @@ pub(crate) fn is_hidden(field: &Field) -> bool {
         .is_some_and(|metadata| metadata.not_exported)
 }
 
+/// An expression as written, on one line.
+pub(crate) fn source_text(ast: &Ast<'_>, text: &str) -> Option<String> {
+    let (TermPos::Original(span) | TermPos::Inherited(span)) = ast.pos else {
+        return None;
+    };
+    let written = text.get(span.start.to_usize()..span.end.to_usize())?;
+    Some(written.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// The path a variable or a field of one reads, as `loqui.rust`.
 pub(crate) fn accessed(ast: &Ast<'_>) -> Option<FieldPath> {
     match &ast.node {
