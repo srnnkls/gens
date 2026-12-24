@@ -11,7 +11,6 @@ publish.workspace = true
 [dependencies]
 diffy = "0.5.2"
 gens-registries.workspace = true
-meros.workspace = true
 ryu-js = { version = "1.0.4", default-features = false }
 sha2.workspace = true
 thiserror.workspace = true

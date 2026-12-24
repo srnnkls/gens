@@ -13,7 +13,6 @@
 mod address;
 mod comment;
 mod declaration;
-mod edited;
 mod file;
 #[cfg(test)]
 mod fixture;
@@ -25,10 +24,12 @@ mod origin;
 mod output;
 mod package;
 mod places;
+mod plan;
 mod record;
 mod state;
 mod sync;
 mod syntax;
+mod taking;
 mod target;
 mod text;
 mod trace;
@@ -42,7 +43,7 @@ pub use declaration::{
 };
 pub use file::{DataFormat, FileError, NoFormat, ProjectFile};
 pub use hash::{NotAHash, TextHash, ValueHash};
-pub use held::{HeldFile, held_value};
+pub use held::{HeldFile, HeldValues};
 pub use json::quoted;
 pub use origin::{Lineage, MalformedOrigin, Origin, PackageName, Provenance, Reach, Source};
 pub use output::{
@@ -51,16 +52,21 @@ pub use output::{
 };
 pub use package::{NotMerged, Package, Packages, Proposals};
 pub use places::Places;
+pub use plan::{Cause, Conflict, Outcome, Planned};
 pub use record::{Entry, NotAKey, Record, UnitKey};
 pub use state::{Acquired, Kept, State, Whence, Written, WrittenText, WrittenUnit, WrittenValues};
 pub use sync::{
-    Carried, Change, Decided, Ended, Found, Records, Settle, Stop, Sync, SyncError, Taken, Writes,
-    holds_nothing, refused,
+    Carried, Change, Decided, Ended, Found, Records, Settle, Stop, Sync, SyncError, Writes,
+    crowding, holds_nothing, refused,
 };
+pub use taking::{Offer, TakeStep, Taken, Taking};
+pub use target::{Declared, Target};
 pub use text::{
     LostText, PlannedText, TextChange, TextConflict, TextDecision, TextStep, TextWrite, WholeFile,
     Wrote,
 };
-pub use trace::{Basis, Line, Offset, Terminal, Trace, TraceError, Tracing, markdown};
+pub use trace::{
+    Basis, Line, Offset, Terminal, TextTracing, Trace, TraceError, Tracing, ValuesTracing, markdown,
+};
 pub use unit::{Container, Keys, Listed, MalformedUnit, Misnamed, UnitPath, UnitSite};
 pub use value::{Finite, HeldValue, Integer, Undeclarable, Unfit, Value};

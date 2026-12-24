@@ -6,13 +6,14 @@ use std::fs;
 use std::path::Path;
 
 use gens_editor::Refused;
+use gens_formats::{InMemory, Plan, Read};
 use gens_nickel::state;
 use gens_outputs::{
-    Change, Decided, Declaration, Ended, Found, HeldFile, Offset, PlannedText, ProjectFile, Settle,
-    State, Stop, Sync, TextHash, TextStep, TextWrite, WholeFile, Writes,
+    Change, Decided, Declaration, Ended, Found, HeldFile, HeldValues, Offset, Planned, PlannedText,
+    ProjectFile, Settle, State, Stop, Sync, TakeStep, Taken, Target, TextHash, TextStep, TextWrite,
+    UnitPath, WholeFile, Writes,
 };
 use gens_registries::{Dir, Pins, RegistryName};
-use meros::{Force, Plan, ReadError};
 
 use crate::Result;
 use crate::evaluation::{self, Drafts};
@@ -77,7 +78,7 @@ fn run(
     let declaration = evaluation::declaration(root, registries, pins, &Drafts::new())?;
     let state = state::load(root)?;
     let sync = Sync::new(root, &declaration, &state, settle)?;
-    let found = find(root, sync)?;
+    let (found, plan) = find(root, sync)?;
     let (changes, verdict) = match sync.decide(found)? {
         Decided::Conflicted { changes, recorded } => {
             if let Some(state) = recorded {
@@ -91,7 +92,7 @@ fn run(
                 Action::Check if changes.is_empty() => Verdict::Aligned,
                 Action::Check => Verdict::Pending,
                 Action::Apply => {
-                    if let Err(stop) = carry_out(root, *writes)? {
+                    if let Err(stop) = carry_out(root, plan, *writes)? {
                         return Ok(Err(stop));
                     }
                     if changes.iter().any(Change::marked) {
@@ -114,51 +115,62 @@ fn lined(changes: Vec<Change<Offset>>) -> Vec<Change> {
     changes.map(|change| change.lined(&texts)).collect()
 }
 
-/// Reads what the project's files hold, once the values the flags take are recorded.
-fn find(root: &Path, sync: Sync<'_>) -> Result<Found> {
+/// Reads and plans the project's files, once the values the flags take are recorded.
+fn find(root: &Path, sync: Sync<'_>) -> Result<(Found, Plan)> {
     let settle = sync.settle();
     let (mut targets, refused) = sync.targets();
     let mut taken = Vec::new();
     if *settle != Settle::Leave {
-        for target in &mut targets {
-            let bytes = gens_files::read(&target.file).map_err(|source| ReadError::Io {
-                file: target.file.clone(),
-                source,
-            })?;
-            let (settled, from) = sync.take(target.clone(), bytes.as_deref())?;
-            *target = settled;
-            taken.push(from);
-        }
+        let settled = targets.into_iter().map(|target| take(root, sync, target));
+        (targets, taken) = settled.collect::<Result<_>>()?;
     }
-    let absent = targets
-        .iter()
-        .filter(|target| fs::symlink_metadata(&target.file).is_err())
-        .map(|target| ProjectFile::within(root, &target.file))
-        .collect::<std::result::Result<BTreeSet<_>, _>>()?;
-    let snapshot = meros::read(targets)?;
+    let files = targets.iter().map(|target| &target.file);
+    let absent = files
+        .filter(|file| fs::symlink_metadata(file.under(root)).is_err())
+        .cloned()
+        .collect();
+    let read = Read::files(root, &targets)?;
     refused.map_or(Ok(()), Err)?;
-    let plan = meros::plan(&snapshot, &Force::Off)?;
+    let plan = read.plan()?;
+    let planned = plan.planned()?;
     let texts = sync.texts().map(|whole| plan_text(root, whole, settle));
     let texts = texts.collect::<Result<_>>()?;
-    Ok(Found {
-        held: held_values(root, &plan)?,
-        plan,
+    let held = planned.iter().map(|planned| {
+        let held = held_values(root, planned, &sync.asked(planned))?;
+        Ok((planned.file.clone(), held))
+    });
+    let found = Found {
+        held: held.collect::<Result<_>>()?,
+        planned,
         texts,
         taken,
         absent,
-    })
+    };
+    Ok((found, plan))
 }
 
-/// The bytes of the files a plan writes values into.
-fn held_values(root: &Path, plan: &Plan) -> Result<BTreeMap<ProjectFile, Vec<u8>>> {
-    let mut files = BTreeMap::new();
-    for target in plan.targets() {
-        let file = ProjectFile::within(root, target.file())?;
-        if let Some(bytes) = held(root, &file)? {
-            files.insert(file, bytes);
+/// Records in a target as gens's what the project's flags take of the values its file holds.
+fn take(root: &Path, sync: Sync<'_>, target: Target) -> Result<(Target, Taken)> {
+    let path = target.file.under(root);
+    let bytes = gens_files::read(&path).map_err(|_| format!("cannot read {}", path.display()))?;
+    let mut step = sync.take(target);
+    loop {
+        match step {
+            TakeStep::Look(taking) => {
+                let file = InMemory::read(root, taking.target(), bytes.as_deref())?;
+                let offer = file.offer()?;
+                let record = file.adopt(&taking.chosen(&offer))?;
+                step = taking.recorded(&offer, record)?;
+            }
+            TakeStep::Done { target, taken } => return Ok((target, taken)),
         }
     }
-    Ok(files)
+}
+
+/// The values a planned file holds at the units a sync `asked` about.
+fn held_values(root: &Path, planned: &Planned, asked: &BTreeSet<UnitPath>) -> Result<HeldValues> {
+    let bytes = held(root, &planned.file)?;
+    Ok(gens_formats::held(planned.format, bytes.as_deref(), asked)?)
 }
 
 fn plan_text(root: &Path, whole: WholeFile<'_>, settle: &Settle) -> Result<PlannedText> {
@@ -201,7 +213,9 @@ pub(crate) fn refusals(
             && !claimed.refused.is_empty()
         {
             let bytes = gens_files::read(&file.under(root)).ok().flatten();
-            let refused = gens_outputs::refused(claimed, state.values(file), bytes.as_deref())?;
+            let crowding = gens_outputs::crowding(claimed);
+            let held = gens_formats::held(claimed.format, bytes.as_deref(), &crowding)?;
+            let refused = gens_outputs::refused(claimed, state.values(file), &held)?;
             refusals.extend(refused.into_iter().map(|(unit, reason)| Refused {
                 file: file.clone(),
                 unit,
@@ -214,13 +228,9 @@ pub(crate) fn refusals(
 
 /// Writes what a sync planned and records it, up to a write that fails; the inner error is one
 /// after which the state records other files.
-fn carry_out(root: &Path, writes: Writes<'_>) -> Result<Result<(), Stop>> {
-    let Writes {
-        plan,
-        texts,
-        records,
-    } = writes;
-    let mut carried = records.values(meros::apply(plan))?;
+fn carry_out(root: &Path, plan: Plan, writes: Writes<'_>) -> Result<Result<(), Stop>> {
+    let Writes { texts, records } = writes;
+    let mut carried = plan.apply()?;
     (carried.texts, carried.stopped) = write_texts(root, texts, carried.stopped);
     for file in records.emptied(&carried) {
         if let Err(why) = remove_empty(root, &file) {

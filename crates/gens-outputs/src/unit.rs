@@ -5,8 +5,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use meros::Identity;
-
 use crate::json;
 use crate::record::UnitKey;
 use crate::syntax::{self, Step};
@@ -164,15 +162,6 @@ impl Keys {
             .collect();
         names.join(".")
     }
-
-    /// The keys as a meros path.
-    ///
-    /// # Errors
-    ///
-    /// Fails for keys meros cannot read.
-    pub fn to_meros(&self) -> Result<meros::Path, meros::PathError> {
-        meros::Path::parse(&self.to_string())
-    }
 }
 
 fn joined(keys: &[String]) -> String {
@@ -224,7 +213,8 @@ impl Listed {
     }
 
     /// The field telling the table from the others.
-    pub(crate) fn key(&self) -> &str {
+    #[must_use]
+    pub fn key(&self) -> &str {
         &self.by
     }
 }
@@ -245,6 +235,16 @@ impl UnitSite {
             Self::Value(keys) => keys.clone(),
             Self::Listed(listed) => listed.list.child(&listed.id.to_string()),
         }
+    }
+
+    /// What a package declares here to have the file hold `held`: a table of a keyed list goes
+    /// without the field telling it apart.
+    #[must_use]
+    pub fn declares(&self, mut held: HeldValue) -> HeldValue {
+        if let (Self::Listed(listed), HeldValue::Table(table)) = (self, &mut held) {
+            table.remove(&listed.by);
+        }
+        held
     }
 
     /// Whether one file cannot hold both: equal, nested, or keying one list by two fields.
@@ -277,16 +277,6 @@ impl UnitPath {
         match self {
             Self::Declared(site) => Some(site),
             Self::Element { .. } => None,
-        }
-    }
-
-    /// The identity its value, or the list holding it, has in a schema that addresses it.
-    #[must_use]
-    pub fn identity(&self) -> Identity {
-        match self {
-            Self::Declared(UnitSite::Value(_)) => Identity::Atomic,
-            Self::Declared(UnitSite::Listed(listed)) => Identity::Keyed(listed.by.clone()),
-            Self::Element { .. } => Identity::Set,
         }
     }
 
@@ -473,18 +463,6 @@ pub enum Container {
     Set,
     /// A list of tables, each told from the others by the named field.
     Keyed(String),
-}
-
-impl Container {
-    /// The identity meros gives what lies in it.
-    #[must_use]
-    pub fn identity(self) -> Identity {
-        match self {
-            Self::Members => Identity::Members,
-            Self::Set => Identity::Set,
-            Self::Keyed(by) => Identity::Keyed(by),
-        }
-    }
 }
 
 #[cfg(test)]

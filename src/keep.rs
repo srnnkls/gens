@@ -1,6 +1,6 @@
 //! Keeps the values gens did not write: as overrides in `gens.ncl`, recorded as gens's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -62,7 +62,9 @@ fn value(root: &Path, address: &Address) -> Result<Option<Term>> {
         return Ok(None);
     };
     let bytes = fs::read(file)?;
-    let held = gens_outputs::held_value(DataFormat::of(&address.file)?, &bytes, site)?;
+    let format = DataFormat::of(&address.file)?;
+    let held = gens_formats::held(format, Some(&bytes), &BTreeSet::from([unit.clone()]))?;
+    let held = held.at(unit).map(|held| site.declares(held.clone()));
     let value = held.and_then(|held| Value::try_from(held).ok());
     Ok(value.map(Term::from))
 }

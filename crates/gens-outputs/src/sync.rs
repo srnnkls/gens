@@ -6,23 +6,22 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use gens_registries::FilePath;
-use meros::{
-    AppliedTarget, ApplyError, Cause, Force, Outcome, Plan, Target, TargetPlan, ValueCause,
-};
 
 use crate::address::{Address, Extent};
 use crate::declaration::{Claim, ClaimedValues, Declaration};
-use crate::file::{FileError, ProjectFile};
+use crate::file::ProjectFile;
 use crate::held::HeldValues;
 use crate::origin::Lineage;
 use crate::output::{Holds, Policy};
-use crate::record::{NotAKey, Record, UnitKey};
+use crate::plan::{Cause, Outcome, Planned};
+use crate::record::{Record, UnitKey};
 use crate::state::{Acquired, State, Whence, Written, WrittenUnit, WrittenValues};
-use crate::target;
+use crate::taking::{TakeStep, Taken};
+use crate::target::{self, Target, ValuesFile};
 use crate::text::{PlannedText, TextChange, TextConflict, WholeFile, Wrote};
 use crate::trace::{Line, Offset, Reader, TextPart, UnitPart};
 use crate::unit::{Keys, MalformedUnit, UnitPath};
-use crate::value::{HeldValue, Value};
+use crate::value::HeldValue;
 
 /// How a sync settles the values the files hold that gens did not write, or lack though it did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,36 +58,12 @@ pub enum SyncError {
     /// and the text would write one file in one sync.
     #[error("{0}: switches from values to a whole file; sync once without it first")]
     Switched(ProjectFile),
-    /// A planned file lies outside the project.
-    #[error(transparent)]
-    File(#[from] FileError),
-    /// meros names a unit gens does not declare.
+    /// The plan names something gens writes no value at.
     #[error(transparent)]
     Unit(#[from] MalformedUnit),
-    /// meros takes no value at a declared unit's keys.
-    #[error(transparent)]
-    Path(#[from] meros::PathError),
-    /// gens and meros write an address in different forms.
-    #[error(transparent)]
-    Key(#[from] NotAKey),
     /// An output writes a value into a file that no package can declare.
     #[error("invalid declaration for {}", .0.display())]
     Undeclarable(PathBuf),
-    /// A file cannot be read as its format, or its declaration is none.
-    #[error(transparent)]
-    Read(#[from] meros::ReadError),
-    /// A file cannot be read as its format.
-    #[error(transparent)]
-    Format(#[from] meros::FormatError),
-    /// A file cannot be edited.
-    #[error(transparent)]
-    Plan(#[from] meros::PlanError),
-    /// A value the file holds cannot be recorded.
-    #[error(transparent)]
-    Adopt(#[from] meros::AdoptError),
-    /// The plan of the values was refused, with nothing written.
-    #[error(transparent)]
-    Refused(ApplyError),
 }
 
 /// One sync: what the packages declare, what gens wrote last, and how it settles conflicts.
@@ -100,24 +75,17 @@ pub struct Sync<'a> {
     settle: &'a Settle,
 }
 
-/// The values of a file a sync records as gens's for the project's flags.
-#[derive(Debug)]
-pub struct Taken {
-    file: ProjectFile,
-    record: Record,
-}
-
 /// What a sync found in the project's files.
 #[derive(Debug)]
 pub struct Found {
-    /// meros's plan of the values, made from the files.
-    pub plan: Plan,
+    /// The plans of the files values are written into.
+    pub planned: Vec<Planned>,
     /// The plans of the files written whole.
     pub texts: Vec<PlannedText>,
     /// The values taken before the plan.
     pub taken: Vec<Taken>,
-    /// The files values are written into, with their bytes; those absent hold none.
-    pub held: BTreeMap<ProjectFile, Vec<u8>>,
+    /// The values these files hold, of those the sync asked about.
+    pub held: BTreeMap<ProjectFile, HeldValues>,
     /// The files values are written into whose path names nothing, no link either.
     pub absent: BTreeSet<ProjectFile>,
 }
@@ -145,11 +113,9 @@ pub enum Decided<'a> {
 /// What a sync writes, and what records it.
 #[derive(Debug)]
 pub struct Writes<'a> {
-    /// The values.
-    pub plan: Plan,
     /// The files written whole.
     pub texts: Vec<PlannedText>,
-    /// What records them.
+    /// What records them and the values.
     pub records: Records<'a>,
 }
 
@@ -238,8 +204,6 @@ pub(crate) enum UnitChange {
     Removed,
     /// Left to the project, since no output writes it any more.
     Released,
-    /// Written over what gens did not write.
-    Forced(ValueCause),
     /// Left as it is.
     Conflict(UnitConflict),
 }
@@ -274,14 +238,13 @@ impl UnitChange {
             Outcome::Replaced => Self::Replaced,
             Outcome::Removed => Self::Removed,
             Outcome::Released => Self::Released,
-            Outcome::Forced(cause) => Self::Forced(*cause),
             Outcome::Conflict(conflict) => Self::Conflict(match conflict.cause {
-                Cause::Value(ValueCause::ForeignEdit) if recorded => UnitConflict::Edited,
-                Cause::Value(ValueCause::ForeignEdit) => UnitConflict::Foreign,
-                Cause::Value(ValueCause::ForeignDeletion) => UnitConflict::Deleted,
-                Cause::Value(ValueCause::InnerComment) => UnitConflict::Commented,
+                Cause::Another if recorded => UnitConflict::Edited,
+                Cause::Another => UnitConflict::Foreign,
+                Cause::Gone => UnitConflict::Deleted,
+                Cause::Commented => UnitConflict::Commented,
                 Cause::Duplicate => UnitConflict::Duplicate,
-                Cause::ScalarParent | Cause::WrongContainerKind => UnitConflict::Misplaced,
+                Cause::Misplaced => UnitConflict::Misplaced,
                 Cause::Unhashable => UnitConflict::Unhashable,
             }),
         })
@@ -295,9 +258,7 @@ impl UnitChange {
     fn conflict(&self) -> Option<&UnitConflict> {
         match self {
             Self::Conflict(conflict) => Some(conflict),
-            Self::Created | Self::Replaced | Self::Removed | Self::Released | Self::Forced(_) => {
-                None
-            }
+            Self::Created | Self::Replaced | Self::Removed | Self::Released => None,
         }
     }
 
@@ -351,15 +312,18 @@ impl<'a> Sync<'a> {
         self.settle
     }
 
-    /// The values to write, per file, for meros to read and plan, up to the first file a value is
-    /// declared for that cannot be written, and that error.
+    /// The values to plan, per file, up to the first file a value is declared for that cannot be
+    /// written, and that error.
     #[must_use]
     pub fn targets(&self) -> (Vec<Target>, Option<SyncError>) {
         let mut targets = Vec::new();
         for file in self.files() {
             let (declared, written) = (self.declaration.file(file), self.state.get(file));
-            match target::target(self.root, file, declared, written) {
-                Ok(target) => targets.extend(target),
+            let Some(values) = ValuesFile::of(file, declared, written) else {
+                continue;
+            };
+            match values.target(self.root) {
+                Ok(target) => targets.push(target),
                 Err(refused) => return (targets, Some(refused)),
             }
         }
@@ -380,107 +344,48 @@ impl<'a> Sync<'a> {
         self.declaration.files().chain(recorded).collect()
     }
 
-    /// Records in a target as gens's what the project's flags take of the values its file, holding
-    /// `bytes`, has at declared units, and forgets the recorded values they take that the project
-    /// edited or deleted and that are no unit in the file now, until neither changes the plan: it
-    /// then writes the package's values.
-    ///
-    /// # Errors
-    ///
-    /// Fails for a file that cannot be read as its format.
-    pub fn take(
-        &self,
-        mut target: Target,
-        bytes: Option<&[u8]>,
-    ) -> Result<(Target, Taken), SyncError> {
-        let file = ProjectFile::within(self.root, &target.file)?;
-        let mut anew = BTreeSet::new();
-        while let Some(claimed) = self.declaration.values(&file) {
-            let record = self.settled(&target, bytes, &file, claimed)?;
-            if record == target.record {
-                break;
-            }
-            let last = &target.record.entries;
-            let changed = record
-                .entries
-                .iter()
-                .filter(|(key, entry)| last.get(*key) != Some(*entry));
-            anew.extend(changed.map(|(key, _)| key.clone()));
-            target.record = record;
-        }
-        let mut record = target.record.clone();
-        record.entries.retain(|key, _| anew.contains(key));
-        record.comments.retain(|key, _| anew.contains(key));
-        record.containers.clear();
-        let record = record.try_into()?;
-        Ok((target, Taken { file, record }))
+    /// Begins to record in a target as gens's what the project's flags take of the values its file
+    /// holds, until that changes nothing any more: the sync then writes the package's values.
+    #[must_use]
+    pub fn take(&self, target: Target) -> TakeStep<'a> {
+        let claimed = self.declaration.values(&target.file);
+        TakeStep::first(target, claimed, self.settle)
     }
 
-    /// The record of a target with each unit the flags take of those its plan finds in conflict,
-    /// or unchanged and not gens's. Any other unit is gens's already or the project's, as an
-    /// element it added to a list.
-    fn settled(
-        &self,
-        target: &Target,
-        bytes: Option<&[u8]>,
-        file: &ProjectFile,
-        claimed: &ClaimedValues,
-    ) -> Result<meros::Record, SyncError> {
-        let snapshot = meros::read_bytes(vec![(target.clone(), bytes.map(<[u8]>::to_vec))])?;
-        let plan = meros::plan(&snapshot, &Force::Off)?;
-        let open = |key: &meros::UnitKey| {
-            plan.targets()
-                .any(|planned| match planned.outcomes().get(key) {
-                    Some(Outcome::Conflict(_)) => true,
-                    Some(Outcome::Unchanged) => !planned.record().entries.contains_key(key),
-                    Some(
-                        Outcome::Created
-                        | Outcome::Replaced
-                        | Outcome::Removed
-                        | Outcome::Released
-                        | Outcome::Forced(_),
-                    )
-                    | None => false,
-                })
-        };
-        let mut held = BTreeSet::new();
-        let mut record = meros::adopt(&snapshot, &target.file, |key, value| {
-            held.insert(key.clone());
-            let unit = UnitPath::try_from(key).ok()?;
-            let declared = claimed.claim(&unit)?.value.as_ref().ok()?;
-            let agrees = agrees(declared, &unit, &value.clone().into());
-            let address = Address::unit(file.clone(), unit);
-            (open(key) && self.settle.takes(&address, agrees)).then_some(meros::Policy::Enforce)
-        })?;
-        for conflict in plan.conflicts() {
-            let changed = matches!(
-                conflict.cause,
-                Cause::Value(ValueCause::ForeignEdit | ValueCause::ForeignDeletion)
-            );
-            let address = Address::unit(file.clone(), UnitPath::try_from(&conflict.unit)?);
-            if changed && !held.contains(&conflict.unit) && self.settle.takes(&address, false) {
-                record.entries.remove(&conflict.unit);
-            }
+    /// The units whose values in a file the sync has to know, once the file is planned: those it
+    /// changes or a layout may refuse, and the tables that hold the latter.
+    #[must_use]
+    pub fn asked(&self, planned: &Planned) -> BTreeSet<UnitPath> {
+        let outcomes = planned.outcomes.iter();
+        let changed = outcomes.filter(|(_, outcome)| **outcome != Outcome::Unchanged);
+        let mut asked: BTreeSet<UnitPath> = changed
+            .filter_map(|(key, _)| UnitPath::try_from(key).ok())
+            .collect();
+        if let Some(claimed) = self.declaration.values(&planned.file) {
+            asked.extend(claimed.refused.keys().cloned().map(UnitPath::from));
+            asked.extend(crowding(claimed));
         }
-        Ok(record)
+        asked
     }
 
     /// What the sync comes to, given what it found in the project's files.
     ///
     /// # Errors
     ///
-    /// Fails for a file that cannot be read as its format.
+    /// Fails for a plan of something gens writes no value at.
     pub fn decide(self, found: Found) -> Result<Decided<'a>, SyncError> {
         let Found {
-            plan,
+            planned,
             texts,
             taken,
             held,
             absent,
         } = found;
-        let changes = self.changes(&plan, &texts, &held)?;
-        let unchanged = self.unchanged(&plan)?;
-        let untouched = Untouched { unchanged, taken };
+        let changes = self.changes(&planned, &texts, &held)?;
+        let untouched = Untouched {
+            unchanged: unchanged(&planned),
+            taken,
+        };
         if changes.iter().any(Change::left) {
             let kept = match self.settle {
                 Settle::Keep(kept) => !kept.is_empty(),
@@ -491,77 +396,53 @@ impl<'a> Sync<'a> {
                 recorded: kept.then(|| self.kept(&untouched, texts)).transpose()?,
             });
         }
-        let values = plan.targets().map(TargetPlan::file);
         let records = Records {
             sync: self,
             untouched,
             absent,
-            values: values
-                .map(|file| ProjectFile::within(self.root, file))
-                .collect::<Result<_, _>>()?,
+            values: planned.into_iter().map(|planned| planned.file).collect(),
             texts: texts.iter().map(|planned| planned.file.clone()).collect(),
         };
-        let writes = Box::new(Writes {
-            plan,
-            texts,
-            records,
-        });
+        let writes = Box::new(Writes { texts, records });
         Ok(Decided::Ready { changes, writes })
-    }
-
-    /// The units a plan leaves as the file holds them.
-    fn unchanged(&self, plan: &Plan) -> Result<BTreeSet<(ProjectFile, UnitKey)>, SyncError> {
-        let mut unchanged = BTreeSet::new();
-        for target in plan.targets() {
-            let file = ProjectFile::within(self.root, target.file())?;
-            let outcomes = target.outcomes().iter();
-            for (key, _) in outcomes.filter(|(_, outcome)| **outcome == Outcome::Unchanged) {
-                unchanged.insert((file.clone(), key.try_into()?));
-            }
-        }
-        Ok(unchanged)
     }
 
     /// Every unit and whole file the plans do not leave unchanged, and every unit a layout
     /// refuses, with what its file holds before the sync, file by file.
     fn changes(
         &self,
-        plan: &Plan,
+        planned: &[Planned],
         texts: &[PlannedText],
-        held: &BTreeMap<ProjectFile, Vec<u8>>,
+        held: &BTreeMap<ProjectFile, HeldValues>,
     ) -> Result<Vec<Change<Offset>>, SyncError> {
         let reader = Reader::new(Some(self.declaration), self.state);
         let mut changes = Vec::new();
-        for target in plan.targets() {
-            let file = ProjectFile::within(self.root, target.file())?;
-            let bytes = held.get(&file).map(Vec::as_slice);
-            let (claimed, last) = (self.declaration.values(&file), self.state.values(&file));
+        for planned in planned {
+            let file = &planned.file;
+            let nothing = HeldValues::default();
+            let held = held.get(file).unwrap_or(&nothing);
+            let (claimed, last) = (self.declaration.values(file), self.state.values(file));
             let mut refused = match claimed {
-                Some(claimed) => refused(claimed, last, bytes)?,
+                Some(claimed) => refused(claimed, last, held)?,
                 None => BTreeMap::new(),
             };
-            let planned = unit_changes(target, &refused, last)?;
-            for (unit, _) in &planned {
+            let outcomes = unit_changes(planned, &refused, last)?;
+            for (unit, _) in &outcomes {
                 refused.remove(unit);
             }
-            let moved = planned
+            let moved = outcomes
                 .into_iter()
                 .filter_map(|(unit, change)| Some((unit, change?)));
             let refused = refused
                 .into_iter()
                 .map(|(unit, reason)| (unit, UnitChange::refused(reason)));
-            let Some(format) = target::format(claimed, last) else {
-                continue;
-            };
-            let current = HeldValues::new(format.meros(), bytes);
-            for (unit, change) in moved.chain(refused) {
-                let value = current.at(&unit)?;
-                let part = reader.unit(&file, &unit, Some(&change), value.as_ref());
-                changes.push(Change {
+            changes.extend(moved.chain(refused).map(|(unit, change)| {
+                let part = reader.unit(file, &unit, Some(&change), held.at(&unit));
+                Change {
                     file: file.clone(),
                     changed: Changed::Unit(change, part),
-                });
-            }
+                }
+            }));
         }
         changes.extend(texts.iter().filter_map(|planned| {
             Some(Change {
@@ -597,7 +478,7 @@ impl<'a> Sync<'a> {
         Ok(state)
     }
 
-    /// What gens has written into a file once meros records `record`, none where no unit is
+    /// What gens has written into a file once it records `record`, none where no unit is
     /// left; the units adopted as the file held them and left so since stay marked.
     fn written(
         &self,
@@ -657,11 +538,11 @@ impl<'a> Sync<'a> {
 /// Each unit of a file's plan with what the sync does to it, if it does anything, where a layout
 /// `refused` some and gens wrote what it did `last`.
 pub(crate) fn unit_changes(
-    planned: &TargetPlan,
+    planned: &Planned,
     refused: &BTreeMap<UnitPath, &str>,
     last: Option<&WrittenValues>,
 ) -> Result<Vec<(UnitPath, Option<UnitChange>)>, SyncError> {
-    let outcomes = planned.outcomes().iter();
+    let outcomes = planned.outcomes.iter();
     outcomes
         .map(|(key, outcome)| {
             let unit = UnitPath::try_from(key)?;
@@ -685,32 +566,45 @@ fn lineage(
     declared.map(Claim::lineage).or_else(|| last?.lineage(unit))
 }
 
-/// Whether a unit holding `held` holds what its package declares.
-fn agrees(declared: &Value, unit: &UnitPath, held: &HeldValue) -> bool {
-    Value::try_from(held).is_ok_and(|held| match (unit, declared) {
-        (UnitPath::Element { .. }, Value::List(items)) => items.contains(&held),
-        (UnitPath::Element { .. }, _) => false,
-        (UnitPath::Declared(_), declared) => held == *declared,
-    })
+/// The units plans leave as the files hold them.
+fn unchanged(planned: &[Planned]) -> BTreeSet<(ProjectFile, UnitKey)> {
+    let units = planned.iter().flat_map(|planned| {
+        let outcomes = planned.outcomes.iter();
+        let left = outcomes.filter(|(_, outcome)| **outcome == Outcome::Unchanged);
+        left.map(|(key, _)| (planned.file.clone(), key.clone()))
+    });
+    units.collect()
 }
 
-/// The units a layout refuses to write now into a file holding `bytes`, and why: a crowded
-/// refusal holds while the table holding the unit holds a value gens did not write.
+/// The tables whose values decide whether a layout refuses a unit in them.
+#[must_use]
+pub fn crowding(claimed: &ClaimedValues) -> BTreeSet<UnitPath> {
+    let refused = claimed.refused.iter();
+    refused
+        .filter(|(_, refusal)| match refusal.holds {
+            Holds::Always => false,
+            Holds::WhileCrowded => true,
+        })
+        .filter_map(|(unit, _)| Some(unit.parent()?.into()))
+        .collect()
+}
+
+/// The units a layout refuses to write now into a file, and why: a crowded refusal holds while
+/// the table holding the unit, one of those `crowding`, holds a value gens did not write.
 ///
 /// # Errors
 ///
-/// Fails for a file that cannot be read as its format.
+/// Fails for a record of something gens writes no value at.
 pub fn refused<'a>(
     claimed: &'a ClaimedValues,
     last: Option<&WrittenValues>,
-    bytes: Option<&[u8]>,
+    held: &HeldValues,
 ) -> Result<BTreeMap<UnitPath, &'a str>, SyncError> {
-    let held = HeldValues::new(claimed.format.meros(), bytes);
     let mut refused = BTreeMap::new();
     for (unit, refusal) in &claimed.refused {
         let holds = match refusal.holds {
             Holds::Always => true,
-            Holds::WhileCrowded => crowded(&held, unit, last)?,
+            Holds::WhileCrowded => crowded(held, unit, last)?,
         };
         if holds {
             refused.insert(unit.clone().into(), refusal.reason.as_str());
@@ -721,14 +615,14 @@ pub fn refused<'a>(
 
 /// Whether the table holding a unit holds a value besides it that gens did not write.
 fn crowded(
-    held: &HeldValues<'_>,
+    held: &HeldValues,
     unit: &Keys,
     last: Option<&WrittenValues>,
 ) -> Result<bool, SyncError> {
     let Some(parent) = unit.parent() else {
         return Ok(false);
     };
-    let Some(table) = held.at(&parent.clone().into())? else {
+    let Some(table) = held.at(&parent.clone().into()) else {
         return Ok(false);
     };
     for key in last.into_iter().flat_map(|last| last.unaddressed.keys()) {
@@ -738,7 +632,7 @@ fn crowded(
         last.is_some_and(|last| last.units.keys().any(|written| written.covers(leaf)))
     };
     let mut leaves = Vec::new();
-    leaves_of(parent, &table, &mut leaves);
+    leaves_of(parent, table, &mut leaves);
     Ok(leaves
         .into_iter()
         .filter(|leaf| leaf != unit)
@@ -794,43 +688,6 @@ impl Untouched {
 }
 
 impl Records<'_> {
-    /// What meros wrote of the values, and why it stopped.
-    ///
-    /// # Errors
-    ///
-    /// Fails for a plan meros refused, with nothing written.
-    pub fn values(
-        &self,
-        applied: Result<meros::Applied, ApplyError>,
-    ) -> Result<Carried, SyncError> {
-        let within = |file: &PathBuf| ProjectFile::within(self.sync.root, file);
-        let (settled, stopped) = match applied {
-            Ok(applied) => (applied.targets, None),
-            Err(ApplyError::Io {
-                file,
-                source,
-                settled,
-            }) => (settled, Some(Stop::at(within(&file)?, &source))),
-            Err(ApplyError::Changed { file, settled }) => {
-                (settled, Some(Stop::changed(within(&file)?)))
-            }
-            Err(
-                refused @ (ApplyError::InMemory { .. }
-                | ApplyError::Conflicted { .. }
-                | ApplyError::Unverified { .. }),
-            ) => return Err(SyncError::Refused(refused)),
-        };
-        let values = settled
-            .into_iter()
-            .map(|AppliedTarget { file, record, .. }| Ok((within(&file)?, record.try_into()?)))
-            .collect::<Result<_, SyncError>>()?;
-        Ok(Carried {
-            values,
-            texts: Vec::new(),
-            stopped,
-        })
-    }
-
     /// The files gens created and no longer writes into, which go when nothing is left in them.
     #[must_use]
     pub fn emptied(&self, carried: &Carried) -> Vec<ProjectFile> {
@@ -981,9 +838,6 @@ impl fmt::Display for Change {
                 (UnitChange::Removed, Some(held), _) => write!(f, ": removed {held}{by}"),
                 (UnitChange::Removed, None, _) => write!(f, ": removed{by}"),
                 (UnitChange::Released, _, _) => write!(f, ": released to the project{by}"),
-                (UnitChange::Forced(cause), _, _) => {
-                    write!(f, ": forced, {}{by}", value_cause(*cause))
-                }
                 (UnitChange::Conflict(conflict), _, _) => match conflict {
                     UnitConflict::Edited
                     | UnitConflict::Foreign
@@ -1030,258 +884,5 @@ fn left(
     match flags {
         Some(flags) => write!(f, "; {flags}"),
         None => Ok(()),
-    }
-}
-
-/// Why meros holds a value for no longer gens's.
-pub(crate) fn value_cause(cause: ValueCause) -> &'static str {
-    match cause {
-        ValueCause::ForeignEdit => "edited since written",
-        ValueCause::ForeignDeletion => "deleted since written",
-        ValueCause::InnerComment => "holds a comment",
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::error::Error;
-
-    use crate::fixture::{declaration, file, origin, refusing, values};
-    use crate::hash::TextHash;
-    use crate::held::HeldFile;
-    use crate::origin::Source;
-    use crate::state::{Kept, WrittenText};
-    use crate::text::TextStep;
-
-    use super::*;
-
-    type TestResult = Result<(), Box<dyn Error>>;
-
-    const ROOT: &str = "/project";
-
-    /// What a sync comes to in a project holding the `held` files, by their paths and texts.
-    fn decide<'a, const N: usize>(
-        declared: &'a Declaration,
-        state: &'a State,
-        settle: &'a Settle,
-        held: [(&str, &str); N],
-    ) -> Result<Decided<'a>, Box<dyn Error>> {
-        let held: BTreeMap<ProjectFile, Vec<u8>> = held
-            .map(|(path, text)| (file(path), text.as_bytes().to_vec()))
-            .into();
-        let sync = Sync::new(Path::new(ROOT), declared, state, settle)?;
-        let mut taken = Vec::new();
-        let mut targets = Vec::new();
-        let (planned, refused) = sync.targets();
-        refused.map_or(Ok(()), Err)?;
-        for target in planned {
-            let bytes = held.get(&ProjectFile::within(Path::new(ROOT), &target.file)?);
-            let (target, from) = sync.take(target, bytes.map(Vec::as_slice))?;
-            targets.push((target, bytes.cloned()));
-            taken.push(from);
-        }
-        let texts = sync.texts().filter_map(|whole| {
-            let bytes = held.get(whole.file()).cloned();
-            let executable = false;
-            match whole.decide(bytes.map(|bytes| HeldFile { bytes, executable }), settle) {
-                TextStep::Decided(planned) => Some(planned),
-                TextStep::Lost(_) => None,
-            }
-        });
-        Ok(sync.decide(Found {
-            texts: texts.collect(),
-            plan: meros::plan(&meros::read_bytes(targets)?, &Force::Off)?,
-            taken,
-            absent: BTreeSet::new(),
-            held,
-        })?)
-    }
-
-    /// How a sync ends that writes the values of the `carried` files alone, and every file
-    /// written whole that is one of them, or needs no write.
-    fn ended<const N: usize>(
-        decided: Decided<'_>,
-        carried: [&str; N],
-        stopped: Option<Stop>,
-    ) -> Result<Ended, Box<dyn Error>> {
-        let Decided::Ready { writes, .. } = decided else {
-            return Err("conflicts".into());
-        };
-        let Writes {
-            plan,
-            texts,
-            records,
-        } = *writes;
-        let carried = carried.map(file);
-        let mut values = BTreeMap::new();
-        for target in plan.targets() {
-            let file = ProjectFile::within(Path::new(ROOT), target.file())?;
-            if carried.contains(&file) {
-                values.insert(file, target.record().clone().try_into()?);
-            }
-        }
-        let texts = texts.into_iter();
-        Ok(records.ended(Carried {
-            values,
-            texts: texts
-                .filter(|planned| {
-                    planned.decision.write().is_none() || carried.contains(&planned.file)
-                })
-                .collect(),
-            stopped,
-        })?)
-    }
-
-    fn recorded(state: &State, path: &str) -> Vec<(String, Acquired)> {
-        let units = state.values(&file(path)).map(|written| &written.units);
-        let units = units.into_iter().flatten();
-        units
-            .map(|(unit, written)| (unit.to_string(), written.acquired()))
-            .collect()
-    }
-
-    fn stop(path: &str) -> Stop {
-        Stop::at(file(path), &"read-only file system")
-    }
-
-    #[test]
-    fn a_stopped_sync_records_what_it_wrote_and_keeps_the_rest_as_it_was() -> TestResult {
-        let files = |value| {
-            declaration([
-                ("a.toml", values([("lints", value)])),
-                ("b.toml", values([("lints", value)])),
-            ])
-        };
-        let (first, second) = (files("warn"), files("deny"));
-        let (none, leave) = (State::default(), Settle::Leave);
-        let everything = ["a.toml", "b.toml"];
-        let Ended::Done(before) = ended(decide(&first, &none, &leave, [])?, everything, None)?
-        else {
-            return Err("stopped".into());
-        };
-
-        let held = [
-            ("a.toml", "lints = \"warn\"\n"),
-            ("b.toml", "lints = \"warn\"\n"),
-        ];
-        let decided = || decide(&second, &before, &leave, held);
-        let Ended::Stopped {
-            recorded: Some(state),
-            ..
-        } = ended(decided()?, ["a.toml"], Some(stop("b.toml")))?
-        else {
-            return Err("records nothing".into());
-        };
-        assert_eq!(state.get(&file("b.toml")), before.get(&file("b.toml")));
-        assert_ne!(state.get(&file("a.toml")), before.get(&file("a.toml")));
-
-        assert_eq!(
-            ended(decided()?, [], Some(stop("a.toml")))?,
-            Ended::Stopped {
-                stop: stop("a.toml"),
-                recorded: None
-            }
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn a_file_given_values_after_a_whole_text_keeps_the_record_of_the_text_until_they_are_written()
-    -> TestResult {
-        let text = "[lints]\n";
-        let written = WrittenText {
-            kept: Kept::Written(TextHash::of(text.as_bytes())),
-            origin: origin(),
-            registry: None,
-            source: Source::Registry,
-        };
-        let before = State::from_iter([(file("a.toml"), Written::Whole(written))]);
-        let declared = declaration([("a.toml", values([("lints.rust", "warn")]))]);
-        let decided = || decide(&declared, &before, &Settle::Leave, [("a.toml", text)]);
-
-        let Ended::Done(state) = ended(decided()?, ["a.toml"], None)? else {
-            return Err("stopped".into());
-        };
-        assert_eq!(
-            recorded(&state, "a.toml"),
-            [("lints.rust".to_owned(), Acquired::Wrote)]
-        );
-        assert_eq!(
-            ended(decided()?, [], Some(stop("a.toml")))?,
-            Ended::Stopped {
-                stop: stop("a.toml"),
-                recorded: None
-            }
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn what_keep_set_is_recorded_though_another_value_conflicts() -> TestResult {
-        let declared = declaration([(
-            "a.toml",
-            values([("edition", "2024"), ("license", "MIT"), ("name", "gens")]),
-        )]);
-        let held = [(
-            "a.toml",
-            "edition = \"2024\"\nlicense = \"MIT\"\nname = \"mine\"\n",
-        )];
-        let state = State::default();
-        for (kept, records) in [
-            (BTreeSet::new(), None),
-            (
-                BTreeSet::from(["a.toml#edition".parse()?]),
-                Some(vec![
-                    ("edition".to_owned(), Acquired::Adopted),
-                    ("license".to_owned(), Acquired::Adopted),
-                ]),
-            ),
-        ] {
-            let settle = Settle::Keep(kept);
-            let Decided::Conflicted {
-                changes,
-                recorded: state,
-            } = decide(&declared, &state, &settle, held)?
-            else {
-                return Err("no conflict".into());
-            };
-            let left: Vec<String> = changes
-                .iter()
-                .filter(|change| change.left())
-                .map(|change| change.address().to_string())
-                .collect();
-            assert_eq!(left, ["a.toml#name"]);
-            assert_eq!(state.map(|state| recorded(&state, "a.toml")), records);
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn a_crowded_table_refuses_a_value_until_gens_wrote_all_it_holds() -> TestResult {
-        let units = [("lints.workspace", "true"), ("lints.rust", "warn")];
-        let declared = declaration([("a.toml", refusing(units, ["lints.workspace"]))]);
-        let claimed = declared.values(&file("a.toml")).ok_or("no values")?;
-        let refuses = |last, text: Option<&str>| -> Result<bool, SyncError> {
-            Ok(!refused(claimed, last, text.map(str::as_bytes))?.is_empty())
-        };
-        assert!(!refuses(None, None)?);
-        assert!(!refuses(None, Some("lints.workspace = \"false\"\n"))?);
-        assert!(!refuses(None, Some("[package]\nname = \"a\"\n"))?);
-        assert!(refuses(None, Some("lints = \"warn\"\n"))?);
-        assert!(refuses(None, Some("lints.rust = \"warn\"\n"))?);
-
-        let leave = Settle::Leave;
-        let state = State::default();
-        let Ended::Done(state) = ended(decide(&declared, &state, &leave, [])?, ["a.toml"], None)?
-        else {
-            return Err("stopped".into());
-        };
-        let last = state.values(&file("a.toml"));
-        assert!(!refuses(last, Some("lints.rust = \"warn\"\n"))?);
-        assert!(refuses(
-            last,
-            Some("lints = { rust = \"warn\", clippy = 1 }\n")
-        )?);
-        Ok(())
     }
 }

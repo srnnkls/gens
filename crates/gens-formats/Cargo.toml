@@ -1,0 +1,17 @@
+[package]
+name = "gens-formats"
+description = "Reads the values TOML, JSON and YAML files hold, plans what a sync writes into them, and writes it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+gens-outputs.workspace = true
+meros.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
