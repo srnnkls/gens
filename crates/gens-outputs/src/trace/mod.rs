@@ -110,7 +110,6 @@ enum Standing {
     Foreign,
     Deleted,
     Blocked(String),
-    Added,
 }
 
 /// How gens keeps a value: in sync, written once, seeded whole until the project edits it, or
@@ -125,14 +124,13 @@ enum Hold {
 }
 
 /// Who set a value: a registry's entry; the project, at a place of its own when known; the
-/// package, from values the project sets; nobody gens can name; or the file, outside gens.
+/// package, from values the project sets; or nobody gens can name.
 #[derive(Debug, Clone)]
 enum Setter<L> {
     Registry,
     Project(Option<Place<L>>),
     Through,
     Unregistered,
-    File,
 }
 
 /// What the registries' entries alone write for a value: a value, shown, at a place; none, the
@@ -210,7 +208,6 @@ impl Setter<Offset> {
             Self::Registry => Setter::Registry,
             Self::Through => Setter::Through,
             Self::Unregistered => Setter::Unregistered,
-            Self::File => Setter::File,
         }
     }
 }
@@ -234,8 +231,7 @@ impl Part<Offset> {
     pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
         let set_at = match &self.setter {
             Some(Setter::Project(place)) => place.as_ref(),
-            Some(Setter::Registry | Setter::Through | Setter::Unregistered | Setter::File)
-            | None => None,
+            Some(Setter::Registry | Setter::Through | Setter::Unregistered) | None => None,
         };
         let default_at = match &self.proposed {
             Proposed::Value { place, .. } => place.as_ref(),
@@ -321,12 +317,9 @@ impl<'a> Reader<'a> {
         let standing = match (self.declaration, change) {
             (None, change) => recorded_standing(change, entry),
             (Some(_), Some(change)) => changed_standing(change),
-            (Some(_), None) => standing(entry, claim.is_some()),
+            (Some(_), None) => standing(entry),
         };
-        let gone = matches!(
-            standing,
-            Standing::Dropped | Standing::Released | Standing::Added
-        );
+        let gone = matches!(standing, Standing::Dropped | Standing::Released);
         let keeping = match claim {
             Some(claim) => Some(if claim.declared.policy == Policy::CreateOnly {
                 Hold::Seeded
@@ -349,10 +342,8 @@ impl<'a> Reader<'a> {
             let proposed = self.proposed(&claim.setting, value);
             (Some(self.setter(&claim.setting)), proposed)
         } else {
-            let setter = match &lineage {
-                Some(lineage) => Some(recorded_setter(lineage.source)),
-                None => (standing == Standing::Added).then_some(Setter::File),
-            };
+            let setter = lineage.as_ref();
+            let setter = setter.map(|lineage| recorded_setter(lineage.source));
             (setter, Proposed::Unknown)
         };
         let acquired = written
@@ -512,12 +503,11 @@ fn reaches(declared: &Value, held: &Value) -> bool {
 }
 
 /// Where a unit the next sync leaves as it is stands.
-fn standing(entry: Option<&Entry>, declared: bool) -> Standing {
+fn standing(entry: Option<&Entry>) -> Standing {
     match entry {
         Some(Entry::Seeded { .. }) => Standing::Seeded,
         Some(Entry::Owned { .. }) => Standing::Written,
-        None if declared => Standing::Declared,
-        None => Standing::Added,
+        None => Standing::Declared,
     }
 }
 
@@ -527,7 +517,6 @@ fn recorded_standing(change: Option<&UnitChange>, entry: Option<&Entry>) -> Stan
     match (change, entry) {
         (_, Some(Entry::Seeded { .. })) => Standing::Seeded,
         (Some(UnitChange::Removed), _) => Standing::Written,
-        (None, None) => Standing::Added,
         (Some(UnitChange::Conflict(UnitConflict::Deleted)), _) => Standing::Deleted,
         _ => Standing::Edited,
     }
@@ -744,10 +733,6 @@ fn values(
         Some(claimed) => sync::refused(claimed, last, bytes)?,
         None => BTreeMap::new(),
     };
-    let containers: Vec<UnitPath> = target::containers(claimed, last)
-        .into_keys()
-        .map(UnitPath::from)
-        .collect();
     let mut parts = Vec::new();
     for planned in plan.targets() {
         for (unit, change) in sync::unit_changes(planned, &refused, last)? {
@@ -759,11 +744,7 @@ fn values(
                 continue;
             }
             let held = current.at(&unit)?;
-            let part = reader.unit(&address.file, &unit, change.as_ref(), held.as_ref());
-            let inside = |container: &UnitPath| *container != unit && container.covers(&unit);
-            if part.standing != Standing::Added || containers.iter().any(inside) {
-                parts.push(part);
-            }
+            parts.push(reader.unit(&address.file, &unit, change.as_ref(), held.as_ref()));
         }
     }
     Ok(parts)
@@ -860,7 +841,6 @@ impl Standing {
                 format!("deleted since gens {wrote} it; gens would write {next}"),
             ),
             Self::Blocked(reason) => (Tone::Conflict, reason.clone()),
-            Self::Added => (Tone::Quiet, "added in the file, not gens's".to_owned()),
         }
     }
 }
@@ -1024,8 +1004,7 @@ impl Part {
             | Standing::Forced(_)
             | Standing::Merged
             | Standing::Merging
-            | Standing::Blocked(_)
-            | Standing::Added => return None,
+            | Standing::Blocked(_) => return None,
         })
     }
 
@@ -1122,7 +1101,6 @@ impl Part {
             Setter::Project(None) => "set in gens.ncl".to_owned(),
             Setter::Through => "set through the package, from values the project sets".to_owned(),
             Setter::Unregistered => "from no registry entry".to_owned(),
-            Setter::File => return None,
         })
     }
 
@@ -1341,7 +1319,6 @@ mod tests {
             Standing::Foreign,
             Standing::Deleted,
             Standing::Blocked("the member sets lints of its own".to_owned()),
-            Standing::Added,
         ];
         for standing in standings {
             let wrote = standing.said(HELD, NEXT, Acquired::Wrote).1;
@@ -1456,7 +1433,6 @@ mod tests {
   Foreign: 120 set outside gens; gens would write 100
   Deleted: deleted since gens wrote it; gens would write 100 | adopted: deleted since gens adopted it; gens would write 100
   Blocked("the member sets lints of its own"): the member sets lints of its own
-  Added: added in the file, not gens's
 keeping
   Kept: kept in sync
   Seeded: seeded once
