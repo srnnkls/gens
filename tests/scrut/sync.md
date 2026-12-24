@@ -1609,6 +1609,66 @@ error: contract broken by the caller
        missing field `python`
 ```
 
+A value the project has to set has no default, and `gens trace` says so.
+
+```scrut
+$ mkdir owners paged && cat > owners/main.ncl <<'NCL'
+> { page = { page = {
+>   team | String,
+>   dir | default = "teams",
+>   outputs."owners.json" = { team = page.team, link = "/%{page.dir}/%{page.team}" },
+> } } }
+> NCL
+```
+
+```scrut
+$ cat > paged/gens.ncl <<'NCL'
+> let owners = import owners in
+> { registries.owners.path = "../owners" }
+> & owners.page
+> & { page = { team = "storage", dir = "groups" } }
+> NCL
+```
+
+```scrut
+$ gens -C paged sync
+owners.json#link: created "/groups/storage", set through the package, from values the project sets
+owners.json#team: created "storage", set in gens.ncl:4
+```
+
+```scrut
+$ gens -C paged trace 'owners.json#team'
+owners.json#team = "storage"
+  as gens wrote it
+  set in   gens.ncl:4
+  default  none, an input the project sets; owners
+  path     page.team, kept in sync
+```
+
+A value the package computes from several the project sets has no single path to override, so an
+edit to it is kept by changing those.
+
+```scrut
+$ sed 's|/groups/|/teams/|' paged/owners.json > edited.json && mv edited.json paged/owners.json
+```
+
+```scrut
+$ gens -C paged trace 'owners.json#link'
+owners.json#link = "/teams/storage"
+  edited to "/teams/storage" since gens wrote it; gens would write "/groups/storage"
+  set by   the package, from values the project sets
+  default  "/teams/storage", owners main.ncl:4
+  path     page.outputs."owners.json".link, kept in sync
+  to keep "/teams/storage", change the values gens.ncl sets that the package computes it from; to write "/groups/storage", run gens sync --replace
+```
+
+With a project that does not evaluate, the last sync's record still tells who set the value.
+
+```scrut
+$ echo '& {' >> paged/gens.ncl && gens -C paged trace 'owners.json#team' | grep 'set in'
+  set in  gens.ncl
+```
+
 A record marked `gens.Seed` seeds every value in it.
 
 ```scrut
