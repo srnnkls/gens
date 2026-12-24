@@ -1,5 +1,12 @@
 //! The keys a position in a data file lies under, read from the file's own syntax.
 
+#![forbid(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::print_stdout,
+    clippy::print_stderr
+)]
+
 use std::ops::Range;
 
 use jsonc_parser::common::Ranged;

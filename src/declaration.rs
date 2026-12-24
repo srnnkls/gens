@@ -1,6 +1,13 @@
 //! What package outputs declare: per output as evaluated, then combined into one declaration in
 //! which every unit has exactly one output declaring it.
 
+#![forbid(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::print_stdout,
+    clippy::print_stderr
+)]
+
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;

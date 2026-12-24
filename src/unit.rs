@@ -1,5 +1,12 @@
 //! The simple types every workflow shares: where a unit lives, and where its value comes from.
 
+#![forbid(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::print_stdout,
+    clippy::print_stderr
+)]
+
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::error::Error;

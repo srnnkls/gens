@@ -7,6 +7,14 @@ allow-wildcard-paths = true
 multiple-versions = "warn"
 wildcards = "deny"
 
+[[bans.deny]]
+crate = "gens"
+wrappers = ["gens"]
+
+[[bans.deny]]
+crate = "gens-registries"
+wrappers = ["gens-registries"]
+
 [graph]
 all-features = true
 

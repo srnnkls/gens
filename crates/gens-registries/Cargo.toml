@@ -1,0 +1,12 @@
+[package]
+name = "gens-registries"
+description = "The registries a gens.ncl names: where they come from, what they are pinned to, and which of them import which"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
