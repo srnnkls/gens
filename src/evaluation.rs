@@ -13,7 +13,10 @@ use gens_nickel::{
 };
 use gens_outputs::{Declaration, NotMerged, Overlap, Packages, Places, Proposals, Provenance};
 use gens_project::{BadLookup, DECLARATION, FILES, GLOB, Lookups, PATHS};
-use gens_registries::{Dir, Graph, MIN_VERSION, MinVersion, Pins, Registry, RegistryName, Unfit};
+use gens_registries::{
+    Dir, Graph, MIN_VERSION, MinVersion, NeedsNewer, NotAVersion, Pins, Registry, RegistryName,
+    Unfit,
+};
 
 use crate::cache;
 use crate::graph;
@@ -26,8 +29,10 @@ type Result<T, E = Unevaluated> = std::result::Result<T, E>;
 pub(crate) enum Unevaluated {
     #[error(transparent)]
     Nickel(#[from] Error),
-    #[error("this project{0}")]
-    Unfit(#[from] Unfit),
+    #[error("this project: {0}")]
+    Unreadable(NotAVersion),
+    #[error("this project {0}")]
+    Older(NeedsNewer),
     #[error(transparent)]
     Lookup(#[from] BadLookup),
     #[error(transparent)]
@@ -43,6 +48,15 @@ pub(crate) enum Unevaluated {
     /// Its registries, the cache or the host fail.
     #[error(transparent)]
     Around(#[from] Box<dyn std::error::Error>),
+}
+
+impl From<Unfit> for Unevaluated {
+    fn from(why: Unfit) -> Self {
+        match why {
+            Unfit::Unreadable(why) => Self::Unreadable(why),
+            Unfit::Older(why) => Self::Older(why),
+        }
+    }
 }
 
 impl Unevaluated {

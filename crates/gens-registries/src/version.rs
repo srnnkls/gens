@@ -36,10 +36,10 @@ pub enum Oldest {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Unfit {
     /// The manifest names no version.
-    #[error(": {0}")]
+    #[error(transparent)]
     Unreadable(NotAVersion),
     /// The gens is older than the one needed.
-    #[error(" {0}")]
+    #[error(transparent)]
     Older(NeedsNewer),
 }
 

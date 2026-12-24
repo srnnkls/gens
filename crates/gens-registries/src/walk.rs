@@ -12,7 +12,8 @@ use semver::Version;
 
 use crate::{
     CORE, Commit, Contents, Dir, Entries, Found, GENERATED, GitUrl, Graph, Inside, LocalPath, Lock,
-    Pin, Pins, Registry, RegistryKey, RegistryName, Reserved, Revision, Source, Unfit,
+    NeedsNewer, NotAVersion, Pin, Pins, Registry, RegistryKey, RegistryName, Reserved, Revision,
+    Source, Unfit,
 };
 
 /// The registries a walk starts from: those `gens.ncl` declares, and gens's core library.
@@ -151,13 +152,21 @@ pub enum WalkError {
         /// The directory.
         dir: Dir,
     },
-    /// The running gens cannot use a registry.
-    #[error("registry {key}{why}")]
-    Unfit {
+    /// A registry's manifest names no version for the oldest gens it works with.
+    #[error("registry {key}: {why}")]
+    Unreadable {
         /// The registry.
         key: RegistryKey,
-        /// Why.
-        why: Unfit,
+        /// What it names.
+        why: NotAVersion,
+    },
+    /// A registry needs a newer gens than the running one.
+    #[error("registry {key} {why}")]
+    Older {
+        /// The registry.
+        key: RegistryKey,
+        /// Which.
+        why: NeedsNewer,
     },
     /// Two registries import one source at different revisions.
     #[error(
@@ -628,7 +637,8 @@ impl Reading {
         };
         let gens = match manifest.gens.admit(&walk.project.running) {
             Ok(gens) => gens,
-            Err(why) => return Err(WalkError::Unfit { key, why }),
+            Err(Unfit::Unreadable(why)) => return Err(WalkError::Unreadable { key, why }),
+            Err(Unfit::Older(why)) => return Err(WalkError::Older { key, why }),
         };
         let mut imports = BTreeMap::new();
         if key.as_str() != CORE {
