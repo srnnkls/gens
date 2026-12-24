@@ -3,15 +3,15 @@
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 
-use crate::{Inside, Registry, RegistryName};
+use crate::{Inside, Oldest, Registry, RegistryName};
 
 /// What a `gens.ncl` says as a registry's manifest.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Manifest {
     /// What the registry calls itself.
     pub name: Option<RegistryName>,
-    /// The oldest gens it works with, as written.
-    pub gens: Option<String>,
+    /// The oldest gens it works with.
+    pub gens: Oldest,
     /// The directory of each entry it names.
     pub packages: BTreeMap<String, Inside>,
     /// The registries it imports.

@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use gens_registries::{
-    Commit, Contents, Dir, GitUrl, Lock, LockChange, Manifest, Pin, Pins, Project, Registry,
-    RegistryName, Resolved, Revision, Roots, Scope, Source, Step, WalkError,
+    Commit, Contents, Dir, GitUrl, Lock, LockChange, Manifest, Oldest, Pin, Pins, Project,
+    Registry, RegistryName, Resolved, Revision, Roots, Scope, Source, Step, WalkError,
 };
 
 const NOTHING: [&str; 0] = [];
@@ -588,7 +588,7 @@ fn a_registry_names_the_gens_it_needs() {
     let needing = |version: &str| {
         let mut world = World::new([("a", path("../a"))]);
         let manifest = Manifest {
-            gens: Some(version.to_owned()),
+            gens: Oldest::read(version),
             ..Manifest::default()
         };
         world.manifests.insert("/a", manifest);
@@ -600,5 +600,8 @@ fn a_registry_names_the_gens_it_needs() {
         "registry a needs gens >= 0.5, and this is gens 0.4.0; \
          install it, e.g. mise use -g github:srnnkls/gens@0.5"
     );
-    assert!(matches!(needing("soon"), Err(WalkError::Minimum { .. })));
+    assert_eq!(
+        needing(" soon ").unwrap_err().to_string(),
+        "registry a: `gens = \"soon\"` is not a version, as in \"0.3.0\""
+    );
 }

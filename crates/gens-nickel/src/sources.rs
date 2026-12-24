@@ -6,7 +6,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use gens_registries::{Fields, Forges, Inside, Manifest, NotARegistry, Registry, RegistryName};
+use gens_registries::{
+    Fields, Forges, Inside, Manifest, NotARegistry, Oldest, Registry, RegistryName,
+};
 use meros::Value;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
@@ -136,8 +138,8 @@ pub(crate) fn manifest(ast: &Ast<'_>, forges: &Forges) -> Result<Manifest, BadMa
     let mut found = BTreeMap::new();
     collect(ast, &FIELDS, &mut found)?;
     let gens = match found.remove(GENS) {
-        None => None,
-        Some(Value::String(version)) => Some(version),
+        None => Oldest::Any,
+        Some(Value::String(version)) => Oldest::read(&version),
         Some(_) => return Err(BadManifest::Gens),
     };
     let name = match found.remove(NAME) {

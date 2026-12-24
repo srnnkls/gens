@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use gens_project::{Entry, FieldPath, Term, TopLevel};
-use gens_registries::{Forges, Registry, RegistryName};
+use gens_registries::{Forges, Oldest, Registry, RegistryName};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Import, Node};
@@ -61,7 +61,7 @@ pub fn declared(
     path: &Path,
     unsaved: Option<&String>,
     forges: &Forges,
-) -> Result<(BTreeMap<RegistryName, Registry>, Option<String>)> {
+) -> Result<(BTreeMap<RegistryName, Registry>, Oldest)> {
     let read = Nickel::default().parse_held(path, unsaved, |ast| {
         let registries = sources::project(ast, forges)?;
         Ok((registries, sources::manifest(ast, forges)?.gens))

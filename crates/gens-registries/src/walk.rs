@@ -12,8 +12,7 @@ use semver::Version;
 
 use crate::{
     CORE, Commit, Contents, Dir, Entries, Found, GENERATED, GitUrl, Graph, Inside, LocalPath, Lock,
-    MinVersion, NeedsNewer, NotAVersion, Pin, Pins, Registry, RegistryKey, RegistryName, Reserved,
-    Revision, Source,
+    Pin, Pins, Registry, RegistryKey, RegistryName, Reserved, Revision, Source, Unfit,
 };
 
 /// The registries a walk starts from: those `gens.ncl` declares, and gens's core library.
@@ -127,21 +126,13 @@ pub enum WalkError {
         /// The directory.
         dir: Dir,
     },
-    /// A registry's oldest gens is no version.
-    #[error("registry {key}: {why}")]
-    Minimum {
+    /// The running gens cannot use a registry.
+    #[error("registry {key}{why}")]
+    Unfit {
         /// The registry.
         key: RegistryKey,
-        /// What it names instead.
-        why: NotAVersion,
-    },
-    /// A registry works with newer versions of gens only.
-    #[error("registry {key} {why}")]
-    TooOld {
-        /// The registry.
-        key: RegistryKey,
-        /// The gens it needs.
-        why: NeedsNewer,
+        /// Why.
+        why: Unfit,
     },
     /// Two registries import one source at different revisions.
     #[error(
@@ -640,13 +631,9 @@ impl Reading {
         let Some(entries) = Entries::of(manifest.packages, contents.has_index) else {
             return Err(WalkError::NoEntries { key, dir });
         };
-        let gens = match manifest.gens.as_deref().map(str::parse::<MinVersion>) {
-            None => None,
-            Some(Err(why)) => return Err(WalkError::Minimum { key, why }),
-            Some(Ok(gens)) => match gens.admit(&walk.project.running) {
-                Ok(()) => Some(gens),
-                Err(why) => return Err(WalkError::TooOld { key, why }),
-            },
+        let gens = match manifest.gens.admit(&walk.project.running) {
+            Ok(gens) => gens,
+            Err(why) => return Err(WalkError::Unfit { key, why }),
         };
         let mut imports = BTreeMap::new();
         if key.as_str() != CORE {

@@ -27,7 +27,7 @@ pub use path::{Dir, Inside, LocalPath, NotAbsolute, Outside};
 pub use source::{
     Fields, Forges, GitUrl, NotARegistry, NotARevision, NotAUrl, Registry, Revision, Source,
 };
-pub use version::{MinVersion, NeedsNewer, NotAVersion};
+pub use version::{MinVersion, NeedsNewer, NotAVersion, Oldest, Unfit};
 pub use walk::{
     CheckingOut, LockChange, LookingUp, Project, Reading, Resolved, Resolving, Roots, Step,
     WalkError,
