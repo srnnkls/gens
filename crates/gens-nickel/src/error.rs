@@ -3,11 +3,11 @@
 use std::io;
 use std::path::PathBuf;
 
+use gens_editor::{Raised, Report};
 use gens_project::{MalformedPath, Unfillable};
 
 use crate::defaults::BadPackage;
 use crate::outputs::BadOutput;
-use crate::report::{Raised, Report};
 use crate::sources::BadManifest;
 
 pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;

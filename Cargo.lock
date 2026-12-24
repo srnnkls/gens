@@ -908,6 +908,7 @@ version = "0.4.4"
 dependencies = [
  "clap",
  "dirs",
+ "gens-editor",
  "gens-files",
  "gens-git",
  "gens-nickel",
@@ -915,11 +916,9 @@ dependencies = [
  "gens-project",
  "gens-registries",
  "inquire",
- "jsonc-parser",
  "lsp-server",
  "lsp-types",
  "meros",
- "saphyr-parser 0.4.1",
  "semver",
  "serde",
  "serde_json",
@@ -927,6 +926,18 @@ dependencies = [
  "tempfile",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "gens-editor"
+version = "0.4.4"
+dependencies = [
+ "gens-outputs",
+ "gens-project",
+ "jsonc-parser",
+ "meros",
+ "saphyr-parser 0.4.1",
+ "serde_json",
  "toml_edit",
 ]
 
@@ -954,6 +965,7 @@ name = "gens-nickel"
 version = "0.4.4"
 dependencies = [
  "codespan-reporting",
+ "gens-editor",
  "gens-outputs",
  "gens-project",
  "gens-registries",

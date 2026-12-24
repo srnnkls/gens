@@ -8,7 +8,7 @@
 )]
 #![expect(
     clippy::disallowed_types,
-    reason = "binary: walks directories, runs git, prompts, and serves a language client"
+    reason = "binary: runs git, prompts, and serves a language client"
 )]
 #![expect(clippy::print_stderr, reason = "binary: reports progress and errors")]
 #![expect(clippy::print_stdout, reason = "binary: prints what a command reports")]
@@ -23,7 +23,6 @@ mod graph;
 mod host;
 mod init;
 mod keep;
-mod locate;
 mod lsp;
 mod resolve;
 mod store;

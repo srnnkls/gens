@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 codespan-reporting = "0.13"
+gens-editor.workspace = true
 gens-outputs.workspace = true
 gens-project.workspace = true
 gens-registries.workspace = true

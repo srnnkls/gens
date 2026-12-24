@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/gens-files", "crates/gens-git", "crates/gens-nickel", "crates/gens-outputs", "crates/gens-project", "crates/gens-registries"]
+members = [".", "crates/gens-editor", "crates/gens-files", "crates/gens-git", "crates/gens-nickel", "crates/gens-outputs", "crates/gens-project", "crates/gens-registries"]
 resolver = "3"
 
 [workspace.package]
@@ -11,6 +11,7 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+gens-editor = { path = "crates/gens-editor" }
 gens-files = { path = "crates/gens-files" }
 gens-git = { path = "crates/gens-git" }
 gens-nickel = { path = "crates/gens-nickel" }
@@ -66,6 +67,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+gens-editor.workspace = true
 gens-files.workspace = true
 gens-git.workspace = true
 gens-nickel.workspace = true
@@ -81,11 +83,8 @@ sha2.workspace = true
 thiserror.workspace = true
 clap = { version = "4.6.10", features = ["derive"] }
 inquire = { version = "0.9.5", default-features = false, features = ["console"] }
-jsonc-parser = "0.33.2"
 lsp-server = "0.7.9"
 lsp-types = "0.95.1"
-saphyr-parser = "0.4.1"
-toml_edit.workspace = true
 semver.workspace = true
 
 [dev-dependencies]

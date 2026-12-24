@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use gens_editor::Refused;
 use gens_nickel::state;
 use gens_outputs::{
     Change, Decided, Declaration, Ended, Found, HeldFile, Offset, PlannedText, ProjectFile, Settle,
-    State, Stop, Sync, TextDecision, TextHash, TextStep, UnitPath, WholeFile, Writes,
+    State, Stop, Sync, TextDecision, TextHash, TextStep, WholeFile, Writes,
 };
 use gens_registries::{Dir, Pins, RegistryName};
 use meros::{Force, Plan, ReadError};
@@ -172,11 +173,11 @@ pub(crate) fn held_file(root: &Path, file: &ProjectFile) -> Result<Option<HeldFi
 }
 
 /// The units layouts refuse to write now, and why; a file that cannot be read crowds none.
-pub(crate) fn refusals<'a>(
+pub(crate) fn refusals(
     root: &Path,
-    declaration: &'a Declaration,
+    declaration: &Declaration,
     state: &State,
-) -> Result<Vec<(&'a ProjectFile, UnitPath, &'a str)>> {
+) -> Result<Vec<Refused>> {
     let mut refusals = Vec::new();
     for file in declaration.files() {
         if let Some(claimed) = declaration.values(file)
@@ -184,8 +185,11 @@ pub(crate) fn refusals<'a>(
         {
             let bytes = gens_files::read(&file.under(root)).ok().flatten();
             let refused = gens_outputs::refused(claimed, state.values(file), bytes.as_deref())?;
-            let refused = refused.into_iter();
-            refusals.extend(refused.map(|(unit, reason)| (file, unit, reason)));
+            refusals.extend(refused.into_iter().map(|(unit, reason)| Refused {
+                file: file.clone(),
+                unit,
+                reason: reason.to_owned(),
+            }));
         }
     }
     Ok(refusals)

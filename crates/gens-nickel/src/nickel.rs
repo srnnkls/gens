@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use codespan_reporting::diagnostic::{self, Diagnostic, LabelStyle};
 use codespan_reporting::term::termcolor::NoColor;
+use gens_editor::{Finding, Label as Labelled, Raised, Report, Role, Severity, SourceFile};
 use gens_outputs::Definition;
 use gens_project::FieldPath;
 use nickel_lang_core::ast::primop::PrimOp;
@@ -27,7 +28,6 @@ use nickel_lang_core::term::record::{Field, RecordData};
 use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
 use crate::error::{Error, Result};
-use crate::report::{Finding, Label as Labelled, Raised, Report, Role, Severity, SourceFile};
 
 /// The file `import <package>` loads.
 pub const INDEX: &str = "main.ncl";
