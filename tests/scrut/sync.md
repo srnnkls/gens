@@ -590,6 +590,33 @@ $ cat editor/settings.jsonc
 }
 ```
 
+What gens wrote beside such a value is no reason to refuse it, a table written as one value
+included:
+
+```scrut
+$ mkdir alone && cat > alone/gens.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   own.outputs."a.toml".lints = {
+>     workspace = gens.alone "it stands alone" true,
+>     clippy = gens.freeze { all = "deny" },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ gens -C alone sync && gens -C alone sync --check
+a.toml#lints.clippy: created { all = "deny" }, from no registry entry
+a.toml#lints.workspace: created true, from no registry entry
+```
+
+```scrut
+$ perl -pi -e 's/^\[lints\]\n/[lints]\nmine = 1\n/' alone/a.toml && gens -C alone sync --check
+a.toml#lints.workspace: conflict, it stands alone
+[1]
+```
+
 ## A project using `.rustfmt.toml` keeps that name
 
 ```scrut

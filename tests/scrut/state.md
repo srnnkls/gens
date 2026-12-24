@@ -218,6 +218,68 @@ $ edited "s/    origins = \{/    adopted = [\"a\"],\n    origins = {/; $(without
   as gens wrote it
 ```
 
+## A table that becomes a value
+
+What `--keep` records of a table that is one value now takes the place of the values recorded
+inside it, and of their comments, also while another conflict waits:
+
+```scrut
+$ mkdir table became && printf '# the first\nc: 1\nd: 2\n' > table/t.yml && cat > table/main.ncl <<'NCL'
+> let gens = import gens in
+> { table = { table = {
+>   t = gens.defaults (import "t.yml"),
+>   x | default = "u",
+>   outputs."m.yml" = { t = table.t },
+>   outputs."n.yml" = { x = std.string.uppercase table.x },
+> } } }
+> NCL
+```
+
+```scrut
+$ printf 'let table = import table in\n{ registries.table.path = "../table" } & table.table\n' > became/gens.ncl && gens -C became sync > /dev/null && sed -n '/"m.yml"/,/^    }/p' became/.gens/state.ncl
+  "m.yml" = {
+    record = {
+      scheme = 'meros-1,
+      entries = {
+        "t.c" = { owned = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
+        "t.d" = { owned = "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35" },
+      },
+      containers = [
+        "t",
+      ],
+      comments = {
+        "t.c" = [
+          {
+            within = [],
+            slot = "above",
+            text = "the first",
+          },
+        ],
+      },
+    },
+```
+
+```scrut
+$ perl -pi -e 's/t = gens.*/t | default = 1,/' table/main.ncl && echo 't: 3' > became/m.yml && echo 'x: mine' > became/n.yml && gens -C became sync --keep
+m.yml#t: kept in gens.ncl as table.t
+n.yml#x: conflict, edited to "mine" since gens wrote it; gens would write "U", table default; set table.x to keep it, --replace replaces it
+[1]
+```
+
+```scrut
+$ sed -n '/"m.yml"/,/^    }/p' became/.gens/state.ncl
+  "m.yml" = {
+    record = {
+      scheme = 'meros-1,
+      entries = {
+        t = { owned = "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce" },
+      },
+      containers = [
+        "t",
+      ],
+    },
+```
+
 ## What is refused
 
 A value has one spelling, and an origin a package:
