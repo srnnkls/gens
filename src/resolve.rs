@@ -12,17 +12,19 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use gens_nickel::{
+    INDEX, MANIFEST, generated,
+    lock::{self, LOCK},
+};
+use gens_project::DECLARATION;
 use gens_registries::{Pins, Registry};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::cache;
-use crate::defaults;
-use crate::graph::{self, INDEX};
+use crate::evaluation;
+use crate::graph;
 use crate::host::Access;
-use crate::lock::{self, LOCK};
-use crate::registry::{self, DECLARATION};
-use crate::sources::MANIFEST;
 
 /// What gens answers for a file: its project's resolution, or `"NotHandled"`, which leaves the
 /// file to the language server.
@@ -75,7 +77,7 @@ pub(crate) fn answer(file: &Path) -> Result<Answer> {
         root.join(LOCK),
         std::env::current_exe()?,
     ];
-    let last = registry::project_dir(&root)?.join(LAST);
+    let last = evaluation::project_dir(&root)?.join(LAST);
     let packages = match resolve(&root, &store) {
         Ok((packages, inputs)) => {
             watch.extend(inputs);
@@ -118,7 +120,7 @@ fn remaining(path: &Path) -> Packages {
 
 /// The directories of the path registries `gens.ncl` declares, as far as it parses.
 fn path_registries(root: &Path) -> Vec<PathBuf> {
-    let Ok(registries) = registry::registries(root) else {
+    let Ok(registries) = evaluation::registries(root) else {
         return Vec::new();
     };
     registries
@@ -136,18 +138,18 @@ fn path_registries(root: &Path) -> Vec<PathBuf> {
 /// The package map of the project at `root`, with what gens generates for it written, and the
 /// files besides `gens.ncl`, `gens.lock` and gens itself whose change makes it stale.
 fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
-    let imports = registry::imports(
+    let imports = evaluation::imports(
         root,
         &BTreeMap::new(),
         Pins::Offline,
         Access::Denied,
-        &registry::Drafts::new(),
+        &evaluation::Drafts::new(),
     )?;
-    let project = registry::project_dir(root)?;
+    let project = evaluation::project_dir(root)?;
     let (mut top_level, mut packages) = (imports.top_level, imports.packages);
     for (dir, entries) in graph::indexed(&imports.graph) {
         if dir.starts_with(store) {
-            write_index(&dir.join(INDEX), &graph::index(entries)?)?;
+            write_index(&dir.join(INDEX), &generated::index(entries)?)?;
             continue;
         }
         let stand_in = project
@@ -156,7 +158,7 @@ fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
         let absolute = entries
             .iter()
             .map(|(name, entry)| (name, format!("{}/{entry}", dir.display())));
-        write_index(&stand_in.join(INDEX), &graph::index(absolute)?)?;
+        write_index(&stand_in.join(INDEX), &generated::index(absolute)?)?;
         stand_in_for(dir, &stand_in, &mut top_level, &mut packages);
     }
     for package in &imports.generated {
@@ -167,7 +169,7 @@ fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
         let dir = graph::path(&found.dir);
         if !dir.starts_with(store) {
             watch.push(dir.join(MANIFEST));
-            watch.extend(defaults::sources(dir)?);
+            watch.extend(evaluation::sources(dir)?);
         }
     }
     watch.extend(imports.read.iter().map(|name| root.join(name)));

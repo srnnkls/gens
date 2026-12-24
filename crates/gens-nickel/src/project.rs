@@ -1,33 +1,38 @@
 //! Reads a project's `gens.ncl` with Nickel, before anything it imports: what it declares and
 //! merges at its top level, and where it sets a value.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::Path;
 
 use gens_project::{Entry, FieldPath, Term, TopLevel};
-use gens_registries::RegistryName;
+use gens_registries::{Forges, Registry, RegistryName};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::FieldPathElem;
 use nickel_lang_core::ast::{Ast, Import, Node};
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::position::TermPos;
 
-use crate::Result;
+use crate::error::{Error, Result};
 use crate::nickel::{self, Nickel};
 use crate::sources;
 
 /// What the text of the `gens.ncl` at `path` declares, binds and merges.
-pub(crate) fn top_level(path: &Path, text: &str) -> Result<TopLevel> {
-    Nickel::new([]).parse_text(path, text.to_owned(), |ast| {
+///
+/// # Errors
+///
+/// It is no Nickel, or declares a registry in no form gens reads.
+pub fn top_level(path: &Path, text: &str, forges: &Forges) -> Result<TopLevel> {
+    let read = Nickel::default().parse_text(path, text.to_owned(), |ast| {
         let mut imported = BTreeSet::new();
         imports(ast, &mut imported);
         Ok(TopLevel {
-            declared: sources::project(ast)?,
+            declared: sources::project(ast, forges)?,
             imported,
-            merged: merged(ast),
+            merged: merged_in(ast),
         })
-    })
+    })?;
+    read.map_err(Error::Manifest)
 }
 
 fn imports(ast: &Ast<'_>, into: &mut BTreeSet<RegistryName>) {
@@ -46,8 +51,39 @@ fn imports(ast: &Ast<'_>, into: &mut BTreeSet<RegistryName>) {
     }
 }
 
+/// The registries the `gens.ncl` at `path` declares and the oldest gens it allows, read without
+/// evaluating it, from its unsaved text where an editor holds it.
+///
+/// # Errors
+///
+/// It cannot be read, is no Nickel, or declares a registry in no form gens reads.
+pub fn declared(
+    path: &Path,
+    unsaved: Option<&String>,
+    forges: &Forges,
+) -> Result<(BTreeMap<RegistryName, Registry>, Option<String>)> {
+    let read = Nickel::default().parse_held(path, unsaved, |ast| {
+        let registries = sources::project(ast, forges)?;
+        Ok((registries, sources::manifest(ast, forges)?.gens))
+    });
+    read.map_err(Error::of_declaration)?
+        .map_err(Error::Manifest)
+}
+
+/// The registry entries the `gens.ncl` at `path` merges at its top level, read from its unsaved
+/// text where an editor holds it.
+///
+/// # Errors
+///
+/// It cannot be read or is no Nickel.
+pub fn merged(path: &Path, unsaved: Option<&String>) -> Result<BTreeSet<Entry>> {
+    Nickel::default()
+        .parse_held(path, unsaved, merged_in)
+        .map_err(Error::of_declaration)
+}
+
 /// The packages a file's top level merges by name, through `let` bodies and both sides of `&`.
-pub(crate) fn merged(ast: &Ast<'_>) -> BTreeSet<Entry> {
+fn merged_in(ast: &Ast<'_>) -> BTreeSet<Entry> {
     let mut merged = BTreeSet::new();
     operands(ast, &mut merged);
     merged
@@ -65,8 +101,12 @@ fn operands(ast: &Ast<'_>, into: &mut BTreeSet<Entry>) {
 }
 
 /// Where the text of the `gens.ncl` at `path` sets the values `gens init` is told to fill again.
-pub(crate) fn refilled(path: &Path, text: &str, paths: &[String]) -> Result<Vec<Range<usize>>> {
-    let mut nickel = Nickel::new([]);
+///
+/// # Errors
+///
+/// It is no Nickel, or sets no value at one of the paths.
+pub fn refilled(path: &Path, text: &str, paths: &[String]) -> Result<Vec<Range<usize>>> {
+    let mut nickel = Nickel::default();
     let mut spans = Vec::new();
     for refreshed in paths {
         let field: FieldPath = refreshed.parse()?;
@@ -74,10 +114,10 @@ pub(crate) fn refilled(path: &Path, text: &str, paths: &[String]) -> Result<Vec<
         let found = nickel.parse_text(path, text.to_owned(), |ast| {
             let mut found = Vec::new();
             setting(ast, &names, &mut found);
-            Ok(found)
+            found
         })?;
         if found.is_empty() {
-            return Err(format!("--refresh {refreshed}: gens.ncl sets no {refreshed}").into());
+            return Err(Error::NotSet(refreshed.clone()));
         }
         spans.extend(found);
     }
@@ -122,19 +162,29 @@ fn setting(ast: &Ast<'_>, path: &[&str], into: &mut Vec<Range<usize>>) {
 }
 
 /// The path an expression reads, as `rust.lints`; none for any other expression.
-pub(crate) fn field_path(expression: &str) -> Option<FieldPath> {
-    Nickel::new([])
-        .parse_text(Path::new("lineage"), expression.to_owned(), |ast| {
-            Ok(nickel::accessed(ast))
-        })
+#[must_use]
+pub fn field_path(expression: &str) -> Option<FieldPath> {
+    Nickel::default()
+        .parse_text(
+            Path::new("lineage"),
+            expression.to_owned(),
+            nickel::accessed,
+        )
         .ok()?
 }
 
 /// The expression `--set` gives the value at a path, once Nickel can read it.
-pub(crate) fn expression(path: &FieldPath, source: String) -> Result<Term> {
-    Nickel::new([])
-        .parse_text(Path::new("--set"), source.clone(), |_| Ok(()))
-        .map_err(|error| format!("--set {}: {error}", path.dotted()))?;
+///
+/// # Errors
+///
+/// It is no Nickel expression.
+pub fn expression(path: &FieldPath, source: String) -> Result<Term> {
+    Nickel::default()
+        .parse_text(Path::new("--set"), source.clone(), |_| ())
+        .map_err(|why| Error::Expression {
+            path: path.dotted(),
+            why: Box::new(why),
+        })?;
     Ok(Term::Source(source))
 }
 
@@ -194,7 +244,7 @@ mod tests {
             "own name" = [1, -2.5, 1e30, 18446744073709551615, true, null, []],
             tags = ['Mit { holder = "Ada" }, 'Port 80, 'None, 'default, '"two words" ('In {})],
         }"#;
-        let mut nickel = Nickel::new([]);
+        let mut nickel = Nickel::default();
         let mut read = |text: String| -> Result<Term> {
             let value = nickel.load_text(Path::new("term"), text)?;
             evaluated(&nickel.deep(value)?)

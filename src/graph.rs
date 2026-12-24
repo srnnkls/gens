@@ -3,30 +3,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::fmt::Display;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use gens_git::Store;
+use gens_nickel::{INDEX, MANIFEST, lock, manifest_in};
 use gens_registries::{
-    CORE, Contents, Dir, Entries, Graph, Inside, MinVersion, Moved, Pins, Project, Registry,
-    RegistryKey, RegistryName, Roots, Scope, Step,
+    CORE, Contents, Dir, Entries, Graph, Inside, Moved, Pins, Project, Registry, RegistryKey,
+    RegistryName, Roots, Scope, Step,
 };
-use nickel_lang_core::identifier::Ident;
-use nickel_lang_core::pretty::ident_quoted;
 use semver::Version;
 
 use crate::Result;
 use crate::cache;
 use crate::corelib;
-use crate::data;
-use crate::lock;
-use crate::nickel::Nickel;
-use crate::sources::{self, MANIFEST};
+use crate::store;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The file a registry is imported by.
-pub(crate) const INDEX: &str = "main.ncl";
 
 /// An absolute path as a registry's directory.
 pub(crate) fn dir(path: &Path) -> Result<Dir> {
@@ -87,22 +80,15 @@ pub(crate) fn resolve(
             Step::Done(resolved) => break resolved,
         };
     };
-    lock::change(root, &resolved.lock)?;
+    store::change_lock(root, &resolved.lock)?;
     Ok(resolved.graph)
 }
 
 /// What a registry's directory holds.
 fn contents(key: &RegistryKey, dir: &Path) -> Result<Contents> {
-    let manifest = dir.join(MANIFEST);
-    let manifest = if manifest.is_file() {
-        Nickel::new([])
-            .parse(&manifest, sources::manifest)
-            .map_err(|error| format!("registry {key}: {error}"))?
-    } else {
-        sources::Manifest::default()
-    };
     Ok(Contents {
-        manifest,
+        manifest: manifest_in(dir, &gens_git::forges())
+            .map_err(|error| format!("registry {key}: {error}"))?,
         has_index: dir.join(INDEX).is_file(),
     })
 }
@@ -137,13 +123,8 @@ pub(crate) fn name(root: &Path, registry: &Registry) -> Result<RegistryName> {
         }
         Registry::Path(path) => root.join(path.as_str()),
     };
-    let manifest = dir.join(MANIFEST);
-    let name = if manifest.is_file() {
-        Nickel::new([]).parse(&manifest, sources::manifest)?.name
-    } else {
-        None
-    };
-    Ok(name.ok_or_else(|| {
+    let manifest = manifest_in(&dir, &gens_git::forges())?;
+    Ok(manifest.name.ok_or_else(|| {
         format!(
             "{}: the registry names itself in {MANIFEST}, as `name = \"loqui\"`",
             dir.display()
@@ -171,7 +152,7 @@ pub(crate) fn package_map(graph: &Graph) -> (BTreeMap<String, PathBuf>, Packages
 }
 
 /// The registries whose manifest names their entries, by directory, with each entry's own; gens
-/// serves the [`index`] of each.
+/// writes the `main.ncl` importing them.
 pub(crate) fn indexed(graph: &Graph) -> BTreeMap<&Path, &BTreeMap<String, Inside>> {
     graph
         .iter()
@@ -180,35 +161,4 @@ pub(crate) fn indexed(graph: &Graph) -> BTreeMap<&Path, &BTreeMap<String, Inside
             Entries::Index => None,
         })
         .collect()
-}
-
-/// A registry's `main.ncl`: a record importing each entry's.
-pub(crate) fn index<'a, D: Display>(
-    entries: impl IntoIterator<Item = (&'a String, D)>,
-) -> Result<String> {
-    let entries: Vec<String> = entries
-        .into_iter()
-        .map(|(entry, dir)| {
-            let file = data::print(&format!("{dir}/{INDEX}"))?;
-            Ok(format!(
-                "  {} = import {file},\n",
-                ident_quoted(Ident::new(entry))
-            ))
-        })
-        .collect::<Result<_>>()?;
-    Ok(format!("{{\n{}}}\n", entries.concat()))
-}
-
-/// The text of `gens.min_version`: the newest of the minimums the project and its registries name,
-/// or a failure when none does.
-pub(crate) fn min_version(newest: Option<&MinVersion>) -> Result<String> {
-    Ok(match newest {
-        Some(newest) => data::print(&newest.to_string())?,
-        None => format!(
-            "std.fail_with {}",
-            data::print(
-                &"gens.min_version: neither gens.ncl nor a registry names the oldest gens it allows, as `gens = \"0.3.0\"`"
-            )?
-        ),
-    })
 }

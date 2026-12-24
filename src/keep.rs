@@ -4,14 +4,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use gens_nickel::project;
 use gens_outputs::{Address, Change, DataFormat, Extent, Settle, UnitPath};
-use gens_project::{Held, Kept, Term};
+use gens_project::{DECLARATION, Held, Kept, Term};
 use gens_registries::{Dir, RegistryName};
 
 use crate::Result;
 use crate::change;
-use crate::project;
-use crate::registry;
 use crate::sync::{self, Action, Synced};
 
 /// Syncs; to keep the values gens did not write, writes those `gens.ncl` can keep into it as
@@ -29,9 +28,9 @@ pub(crate) fn sync(
     if overrides.is_empty() {
         return Ok((synced, kept));
     }
-    let declaration = root.join(registry::DECLARATION);
-    let current = fs::read_to_string(&declaration)?;
-    change::replace(&declaration, &gens_project::merged(&current, &overrides))?;
+    let current = fs::read_to_string(root.join(DECLARATION))?;
+    let kept_in = gens_project::merged(&current, &overrides);
+    change::replace(root, DECLARATION, &kept_in)?;
     let taken = Settle::Keep(kept.iter().map(|kept| kept.address().clone()).collect());
     let again = sync::sync(root, registries, Action::Apply, &taken)?;
     Ok((again, kept))

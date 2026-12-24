@@ -9,11 +9,15 @@
 )]
 #![deny(clippy::wildcard_enum_match_arm)]
 
+/// The file a project declares its registries, its packages and its values in.
+pub const DECLARATION: &str = "gens.ncl";
+
 mod captured;
 mod declaration;
 mod ending;
 mod entry;
 mod kept;
+mod lookups;
 mod nickel;
 mod path;
 mod question;
@@ -27,6 +31,7 @@ pub use declaration::{
 pub use ending::{Ending, Recorded};
 pub use entry::{Entry, NoRegistry, Requested};
 pub use kept::{Held, Kept, keep};
+pub use lookups::{BadLookup, FILES, Found, GLOB, LookupNames, Lookups, PATHS};
 pub use nickel::{field_name, string, tag_name};
 pub use path::{FieldPath, MalformedPath};
 pub use question::{

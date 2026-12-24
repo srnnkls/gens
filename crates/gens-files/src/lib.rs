@@ -6,12 +6,20 @@
     clippy::disallowed_methods,
     reason = "adapter: reads and writes the project's files"
 )]
+#![expect(
+    clippy::disallowed_types,
+    reason = "adapter: walks the project's files"
+)]
+
+mod look_up;
 
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+
+pub use look_up::{LookUpError, look_up, nickel_files, nickel_names};
 
 /// The bytes a file holds, none when it is absent.
 ///

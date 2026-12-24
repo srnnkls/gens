@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use gens_nickel::state;
 use gens_outputs::{
     Change, Decided, Declaration, Ended, Found, HeldFile, Offset, PlannedText, ProjectFile, Settle,
     State, Stop, Sync, TextDecision, TextHash, TextStep, UnitPath, WholeFile, Writes,
@@ -12,8 +13,8 @@ use gens_registries::{Dir, Pins, RegistryName};
 use meros::{Force, Plan, ReadError};
 
 use crate::Result;
-use crate::registry::{self, Drafts};
-use crate::state;
+use crate::evaluation::{self, Drafts};
+use crate::store;
 use crate::trace;
 
 /// What a sync does with its plan: write it, or only report it.
@@ -59,14 +60,14 @@ pub(crate) fn sync(
         Action::Check => Pins::Locked,
         Action::Apply => Pins::Keep,
     };
-    let declaration = registry::declaration(root, registries, pins, &Drafts::new())?;
+    let declaration = evaluation::declaration(root, registries, pins, &Drafts::new())?;
     let state = state::load(root)?;
     let sync = Sync::new(root, &declaration, &state, settle)?;
     let found = find(root, sync)?;
     let (changes, verdict) = match sync.decide(found)? {
         Decided::Conflicted { changes, recorded } => {
             if let Some(state) = recorded {
-                state::save(root, &state)?;
+                store::save(root, &state)?;
             }
             (lined(changes), Verdict::Conflicted)
         }
@@ -208,12 +209,12 @@ fn carry_out(root: &Path, writes: Writes<'_>) -> Result<()> {
         }
     }
     match records.ended(carried)? {
-        Ended::Done(state) => state::save(root, &state),
+        Ended::Done(state) => store::save(root, &state),
         Ended::Stopped {
             stop,
             recorded: Some(state),
         } => {
-            state::save(root, &state)?;
+            store::save(root, &state)?;
             Err(Recorded(stop).into())
         }
         Ended::Stopped {

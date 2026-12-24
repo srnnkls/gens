@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use codespan_reporting::diagnostic::Diagnostic;
+use codespan_reporting::diagnostic::{self, Diagnostic, LabelStyle};
 use codespan_reporting::term::termcolor::NoColor;
 use gens_outputs::Definition;
 use gens_project::FieldPath;
@@ -26,96 +26,33 @@ use nickel_lang_core::position::{PosIdx, PosTable, RawSpan, TermPos};
 use nickel_lang_core::term::record::{Field, RecordData};
 use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
-use crate::Result;
+use crate::error::{Error, Result};
+use crate::report::{Finding, Label as Labelled, Raised, Report, Role, Severity, SourceFile};
 
 /// The file `import <package>` loads.
-const PACKAGE_INDEX: &str = "main.ncl";
-
-/// A Nickel error with the sources it points into: rendered, and as the diagnostics it renders
-/// from.
-pub(crate) struct Reported {
-    pub(crate) text: String,
-    pub(crate) diagnostics: Vec<Diagnostic<FileId>>,
-    pub(crate) files: Files,
-    pub(crate) raised: Raised,
-}
-
-/// What Nickel did when it raised an error.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Raised {
-    /// Parsed, typechecked or imported `gens.ncl` itself, whose errors Nickel's language server
-    /// reports.
-    LoadingDeclaration,
-    /// Parsed, typechecked or imported another file.
-    Loading,
-    Evaluating,
-}
-
-impl std::fmt::Debug for Reported {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Reported")
-            .field("text", &self.text)
-            .field("raised", &self.raised)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Marks an error as raised loading `gens.ncl` itself.
-pub(crate) fn of_declaration(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
-    match error.downcast::<Reported>() {
-        Ok(mut reported) => {
-            if reported.raised == Raised::Loading {
-                reported.raised = Raised::LoadingDeclaration;
-            }
-            reported
-        }
-        Err(error) => error,
-    }
-}
-
-/// An error with what it concerns written before it, keeping a Nickel error's diagnostics.
-pub(crate) fn within(
-    error: Box<dyn std::error::Error>,
-    concern: &str,
-) -> Box<dyn std::error::Error> {
-    match error.downcast::<Reported>() {
-        Ok(mut reported) => {
-            reported.text = format!("{concern}{}", reported.text);
-            reported
-        }
-        Err(error) => format!("{concern}{error}").into(),
-    }
-}
-
-impl std::fmt::Display for Reported {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.text)
-    }
-}
-
-impl std::error::Error for Reported {}
+pub const INDEX: &str = "main.ncl";
 
 /// The tag `gens.Keyed` puts on a record.
 const KEYED: &str = "Keyed";
 
-pub(crate) struct Nickel {
+/// Nickel, with the files it read and the packages it knows.
+pub struct Nickel {
     context: VmContext<CacheHub, CacheImpl>,
 }
 
-impl Nickel {
-    pub(crate) fn new(import_paths: impl IntoIterator<Item = PathBuf>) -> Self {
-        let mut context = VmContext::new(CacheHub::new(), std::io::sink(), NullReporter {});
-        context
-            .import_resolver
-            .sources
-            .add_import_paths(import_paths.into_iter());
-        Self { context }
+impl Default for Nickel {
+    fn default() -> Self {
+        Self {
+            context: VmContext::new(CacheHub::new(), std::io::sink(), NullReporter {}),
+        }
     }
+}
 
+impl Nickel {
     /// Makes `import <name>` load `<dir>/main.ncl`: from the files gens loads, the directory
     /// `top_level` gives the name; from a package's `main.ncl`, the one `packages` gives the
     /// package's directory and the name.
-    pub(crate) fn packages(
+    pub fn packages(
         &mut self,
         top_level: BTreeMap<String, PathBuf>,
         packages: BTreeMap<(PathBuf, String), PathBuf>,
@@ -136,11 +73,7 @@ impl Nickel {
     }
 
     /// Reads a Nickel file's syntax tree without resolving its imports.
-    pub(crate) fn parse<T>(
-        &mut self,
-        path: &Path,
-        read: impl FnOnce(&Ast<'_>) -> Result<T>,
-    ) -> Result<T> {
+    pub(crate) fn parse<T>(&mut self, path: &Path, read: impl FnOnce(&Ast<'_>) -> T) -> Result<T> {
         let file = self.add(path)?;
         let alloc = AstAlloc::new();
         let ast = self
@@ -149,7 +82,7 @@ impl Nickel {
             .sources
             .parse_nickel(&alloc, file)
             .map_err(|errors| self.report(errors.into()))?;
-        read(&ast)
+        Ok(read(&ast))
     }
 
     /// Reads the syntax tree of Nickel source text, reported as the file at `path`.
@@ -157,7 +90,7 @@ impl Nickel {
         &mut self,
         path: &Path,
         text: String,
-        read: impl FnOnce(&Ast<'_>) -> Result<T>,
+        read: impl FnOnce(&Ast<'_>) -> T,
     ) -> Result<T> {
         let sources = &mut self.context.import_resolver.sources;
         let file = sources.add_string(SourcePath::Path(path.to_owned(), InputFormat::Nickel), text);
@@ -165,7 +98,20 @@ impl Nickel {
         let ast = sources
             .parse_nickel(&alloc, file)
             .map_err(|errors| self.report(errors.into()))?;
-        read(&ast)
+        Ok(read(&ast))
+    }
+
+    /// Reads the syntax tree of the file at `path`, from its unsaved text where an editor holds it.
+    pub(crate) fn parse_held<T>(
+        &mut self,
+        path: &Path,
+        unsaved: Option<&String>,
+        read: impl FnOnce(&Ast<'_>) -> T,
+    ) -> Result<T> {
+        match unsaved {
+            Some(text) => self.parse_text(path, text.clone(), read),
+            None => self.parse(path, read),
+        }
     }
 
     /// What a field is defined as in its source: `read` gets the field definition's value from the
@@ -227,28 +173,10 @@ impl Nickel {
             .map_err(|error| self.report(error))
     }
 
-    /// The value at a path of keys in a data file, evaluated as plain data; nothing where a key
-    /// is missing.
-    pub(crate) fn data_at(
-        &mut self,
-        path: &Path,
-        keys: &[String],
-    ) -> Result<Option<serde_json::Value>> {
-        let mut value = self.load(path)?;
-        for key in keys {
-            let record = self.shallow(value)?;
-            let Some(inner) = field(&record, key) else {
-                return Ok(None);
-            };
-            value = inner;
-        }
-        Ok(Some(serde_json::to_value(self.deep(value)?)?))
-    }
-
     /// A package's `main.ncl`, which imports by name the packages the package map gives the
     /// package's directory.
     pub(crate) fn load_package(&mut self, dir: &Path) -> Result<NickelValue> {
-        let file = self.add(&dir.join(PACKAGE_INDEX))?;
+        let file = self.add(&dir.join(INDEX))?;
         self.context
             .import_resolver
             .sources
@@ -261,7 +189,7 @@ impl Nickel {
 
     /// Stands in source for a file, in the format its extension names, Nickel when it names none;
     /// read wherever the file is imported or loaded.
-    pub(crate) fn source(&mut self, path: &Path, text: String) {
+    pub fn source(&mut self, path: &Path, text: String) {
         let format = InputFormat::from_path(path).unwrap_or_default();
         self.context
             .import_resolver
@@ -276,7 +204,10 @@ impl Nickel {
             .import_resolver
             .sources
             .get_or_add_file(path, format)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+            .map_err(|why| Error::Unread {
+                file: path.to_owned(),
+                why,
+            })?;
         Ok(file.inner())
     }
 
@@ -380,7 +311,7 @@ impl Nickel {
     }
 
     /// An error gens raises about a value Nickel read, at where the value is written.
-    pub(crate) fn refusal(&self, message: String, at: RawSpan) -> Box<dyn std::error::Error> {
+    pub(crate) fn refusal(&self, message: String, at: RawSpan) -> Report {
         self.refusals(message.clone(), [(message, at)])
     }
 
@@ -389,30 +320,31 @@ impl Nickel {
         &self,
         text: String,
         refused: impl IntoIterator<Item = (String, RawSpan)>,
-    ) -> Box<dyn std::error::Error> {
-        let diagnostics = refused
+    ) -> Report {
+        let files = self.context.import_resolver.sources.files();
+        let findings = refused
             .into_iter()
             .map(|(message, at)| {
-                let label = codespan_reporting::diagnostic::Label::primary(
-                    at.src_id,
-                    at.start.to_usize()..at.end.to_usize(),
-                );
-                Diagnostic::error()
-                    .with_message(message)
-                    .with_labels(vec![label])
+                let label =
+                    diagnostic::Label::primary(at.src_id, at.start.to_usize()..at.end.to_usize());
+                Finding {
+                    severity: Severity::Error,
+                    message,
+                    notes: Vec::new(),
+                    labels: labelled(files, label).into_iter().collect(),
+                }
             })
             .collect();
-        Box::new(Reported {
-            diagnostics,
+        Report {
             text,
-            files: self.context.import_resolver.sources.files().clone(),
             raised: Raised::Evaluating,
-        })
+            findings,
+        }
     }
 
     /// Renders an error with the sources it points into, without the leading `error: ` gens
     /// prints before every error.
-    fn report(&self, error: NickelError) -> Box<dyn std::error::Error> {
+    fn report(&self, error: NickelError) -> Error {
         let raised = match error {
             NickelError::ParseErrors(_)
             | NickelError::TypecheckError(_)
@@ -427,20 +359,81 @@ impl Nickel {
             if let Err(error) = codespan_reporting::term::emit_to_write_style(
                 &mut text, &config, &files, diagnostic,
             ) {
-                return error.to_string().into();
+                return error.into();
             }
         }
         let text = String::from_utf8_lossy(&text.into_inner()).into_owned();
         let text = text
             .strip_prefix("error: ")
             .map_or_else(|| text.clone(), str::to_owned);
-        Box::new(Reported {
+        let findings = diagnostics
+            .into_iter()
+            .map(|diagnostic| finding(&files, diagnostic))
+            .collect();
+        Report {
             text,
-            diagnostics,
-            files,
             raised,
-        })
+            findings,
+        }
+        .into()
     }
+}
+
+/// The value at a path of keys in a data file whose text is `text`, evaluated as plain data;
+/// nothing where a key is missing.
+///
+/// # Errors
+///
+/// The text is no data in the format the file's name gives it.
+pub fn data_at(path: &Path, text: String, keys: &[String]) -> Result<Option<serde_json::Value>> {
+    let mut nickel = Nickel::default();
+    nickel.source(path, text);
+    let mut value = nickel.load(path)?;
+    for key in keys {
+        let record = nickel.shallow(value)?;
+        let Some(inner) = field(&record, key) else {
+            return Ok(None);
+        };
+        value = inner;
+    }
+    Ok(Some(serde_json::to_value(nickel.deep(value)?)?))
+}
+
+fn finding(files: &Files, diagnostic: Diagnostic<FileId>) -> Finding {
+    Finding {
+        severity: match diagnostic.severity {
+            diagnostic::Severity::Error => Severity::Error,
+            diagnostic::Severity::Bug | diagnostic::Severity::Warning => Severity::Warning,
+            diagnostic::Severity::Note => Severity::Information,
+            diagnostic::Severity::Help => Severity::Hint,
+        },
+        message: diagnostic.message,
+        notes: diagnostic.notes,
+        labels: diagnostic
+            .labels
+            .into_iter()
+            .filter_map(|label| labelled(files, label))
+            .collect(),
+    }
+}
+
+/// A label at its place; none for one in a text Nickel generated, or that points into no
+/// character of its file.
+fn labelled(files: &Files, label: diagnostic::Label<FileId>) -> Option<Labelled> {
+    let path = PathBuf::from(files.name(label.file_id));
+    let text = files.clone_source(label.file_id);
+    let span = label.range.start.min(text.len())..label.range.end.min(text.len());
+    let points =
+        path.is_absolute() && text.is_char_boundary(span.start) && text.is_char_boundary(span.end);
+    points.then_some(Labelled {
+        role: match label.style {
+            LabelStyle::Primary => Role::Primary,
+            LabelStyle::Secondary => Role::Secondary,
+        },
+        file: SourceFile { path, text },
+        span,
+        message: label.message,
+    })
 }
 
 /// The files Nickel read, for the comments written beside values in YAML and TOML data files.
@@ -706,6 +699,15 @@ pub(crate) fn is_hidden(field: &Field) -> bool {
         .is_some_and(|metadata| metadata.not_exported)
 }
 
+/// An expression as written, on one line.
+pub(crate) fn source_text(ast: &Ast<'_>, text: &str) -> Option<String> {
+    let (TermPos::Original(span) | TermPos::Inherited(span)) = ast.pos else {
+        return None;
+    };
+    let written = text.get(span.start.to_usize()..span.end.to_usize())?;
+    Some(written.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// The path a variable or a field of one reads, as `loqui.rust`.
 pub(crate) fn accessed(ast: &Ast<'_>) -> Option<FieldPath> {
     match &ast.node {
@@ -715,5 +717,71 @@ pub(crate) fn accessed(ast: &Ast<'_>) -> Option<FieldPath> {
             args: [record],
         } => Some(accessed(record)?.child(field.label())),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    /// The report of evaluating `main` completely, with `files` written into `dir`.
+    fn evaluating(dir: &Path, files: &[(&str, &str)], main: &str) -> Option<Report> {
+        for (name, text) in files {
+            fs::write(dir.join(name), text).ok()?;
+        }
+        let mut nickel = Nickel::default();
+        let value = nickel.load(&dir.join(main));
+        match value.and_then(|value| nickel.deep(value)) {
+            Err(Error::Reported(report)) => Some(*report),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_evaluation_error_points_into_the_file_raising_it() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let files = [
+            ("other.ncl", "{ a = 1 + \"x\" }"),
+            ("main.ncl", "import \"other.ncl\""),
+        ];
+        let report = evaluating(dir.path(), &files, "main.ncl").ok_or("evaluates")?;
+        assert_eq!(report.raised, Raised::Evaluating);
+        let labels = report.findings.iter().flat_map(|finding| &finding.labels);
+        let at: Vec<(&Path, &str)> = labels
+            .filter(|label| label.role == Role::Primary)
+            .map(|label| (&*label.file.path, &label.file.text[label.span.clone()]))
+            .collect();
+        assert_eq!(at, [(&*dir.path().join("other.ncl"), "\"x\"")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_report_points_into_files_and_not_into_nickels_own_library() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let files = [("main.ncl", "std.string.length 1")];
+        let report = evaluating(dir.path(), &files, "main.ncl").ok_or("evaluates")?;
+        let labels = report.findings.iter().flat_map(|finding| &finding.labels);
+        let files: BTreeSet<&Path> = labels.map(|label| &*label.file.path).collect();
+        assert_eq!(files, BTreeSet::from([&*dir.path().join("main.ncl")]));
+        Ok(())
+    }
+
+    #[test]
+    fn an_error_loading_a_file_is_told_from_one_evaluating_it() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        for (text, raised) in [
+            ("{ a = ", Raised::Loading),
+            ("import \"gone.ncl\"", Raised::Loading),
+            ("1 + \"x\" : Number", Raised::Loading),
+            ("1 + \"x\"", Raised::Evaluating),
+        ] {
+            let report = evaluating(dir.path(), &[("main.ncl", text)], "main.ncl");
+            assert_eq!(report.ok_or("evaluates")?.raised, raised, "{text}");
+        }
+        Ok(())
     }
 }

@@ -907,22 +907,18 @@ name = "gens"
 version = "0.4.4"
 dependencies = [
  "clap",
- "codespan-reporting",
  "dirs",
  "gens-files",
  "gens-git",
+ "gens-nickel",
  "gens-outputs",
  "gens-project",
  "gens-registries",
- "glob",
- "ignore",
  "inquire",
  "jsonc-parser",
  "lsp-server",
  "lsp-types",
  "meros",
- "nickel-lang-core",
- "nickel-lang-lsp-diagnostics",
  "saphyr-parser 0.4.1",
  "semver",
  "serde",
@@ -938,7 +934,10 @@ dependencies = [
 name = "gens-files"
 version = "0.4.4"
 dependencies = [
+ "gens-project",
+ "ignore",
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]
@@ -947,6 +946,22 @@ version = "0.4.4"
 dependencies = [
  "gens-registries",
  "phora",
+ "thiserror",
+]
+
+[[package]]
+name = "gens-nickel"
+version = "0.4.4"
+dependencies = [
+ "codespan-reporting",
+ "gens-outputs",
+ "gens-project",
+ "gens-registries",
+ "meros",
+ "nickel-lang-core",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror",
 ]
 
@@ -969,6 +984,7 @@ version = "0.4.4"
 dependencies = [
  "gens-outputs",
  "gens-registries",
+ "glob",
  "meros",
  "serde_json",
  "thiserror",
@@ -2815,17 +2831,6 @@ dependencies = [
  "toml_edit",
  "typed-arena",
  "unicode-segmentation",
-]
-
-[[package]]
-name = "nickel-lang-lsp-diagnostics"
-version = "1.18.0"
-source = "git+https://github.com/srnnkls/nickel?rev=5f7703a9fb5d4b68adbc50dcc2d3d1d321ae8197#5f7703a9fb5d4b68adbc50dcc2d3d1d321ae8197"
-dependencies = [
- "codespan-reporting",
- "lsp-types",
- "nickel-lang-core",
- "serde",
 ]
 
 [[package]]

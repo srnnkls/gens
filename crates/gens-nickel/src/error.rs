@@ -1,0 +1,94 @@
+//! Why reading a project with Nickel fails.
+
+use std::io;
+use std::path::PathBuf;
+
+use gens_project::{MalformedPath, Unfillable};
+
+use crate::defaults::BadPackage;
+use crate::outputs::BadOutput;
+use crate::report::{Raised, Report};
+use crate::sources::BadManifest;
+
+pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Why a project or a registry cannot be read with Nickel.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// Nickel's own error, or gens's about a value at a place Nickel knows.
+    #[error(transparent)]
+    Reported(Box<Report>),
+    /// A file cannot be read.
+    #[error("{}: {why}", .file.display())]
+    Unread {
+        /// The file.
+        file: PathBuf,
+        /// What the system says.
+        why: io::Error,
+    },
+    /// An error of Nickel's that points outside the files it read.
+    #[error(transparent)]
+    Unplaced(#[from] codespan_reporting::files::Error),
+    /// A value has no form as data.
+    #[error(transparent)]
+    NotData(#[from] serde_json::Error),
+    /// A `gens.ncl` declares its registries or itself in no form gens reads.
+    #[error(transparent)]
+    Manifest(#[from] BadManifest),
+    /// A registry's package declares a value a project cannot override.
+    #[error(transparent)]
+    Package(#[from] BadPackage),
+    /// A package's output has a form gens cannot write.
+    #[error(transparent)]
+    Output(#[from] BadOutput),
+    /// `gens.ncl` evaluates to something else than a record.
+    #[error("gens.ncl is a record of packages")]
+    NoPackages,
+    /// `gens.ncl` declares a package and gives it no value.
+    #[error("{0}: no package")]
+    NoPackage(String),
+    /// A field is declared and nothing gives it a value.
+    #[error("{0}: no value")]
+    NoValue(String),
+    /// The core library lacks a field gens reads.
+    #[error("core has no `{0}`")]
+    Core(&'static str),
+    /// `gens.ncl` leaves values out that it must set; each says how.
+    #[error("gens.ncl leaves values to set:\n  {}", .0.join("\n  "))]
+    Unset(Vec<String>),
+    /// A name is no path of fields.
+    #[error(transparent)]
+    Path(#[from] MalformedPath),
+    /// The host has nothing for a value the project needs.
+    #[error(transparent)]
+    Unfillable(#[from] Unfillable),
+    /// `gens.ncl` sets no value at the path to fill again.
+    #[error("--refresh {0}: gens.ncl sets no {0}")]
+    NotSet(String),
+    /// The expression to set a value to is no Nickel.
+    #[error("--set {path}: {why}")]
+    Expression {
+        /// The value's path.
+        path: String,
+        /// What Nickel says.
+        why: Box<Error>,
+    },
+}
+
+impl Error {
+    /// The error as one of loading `gens.ncl` itself.
+    pub(crate) fn of_declaration(mut self) -> Self {
+        if let Self::Reported(report) = &mut self
+            && report.raised == Raised::Loading
+        {
+            report.raised = Raised::LoadingDeclaration;
+        }
+        self
+    }
+}
+
+impl From<Report> for Error {
+    fn from(report: Report) -> Self {
+        Self::Reported(Box::new(report))
+    }
+}

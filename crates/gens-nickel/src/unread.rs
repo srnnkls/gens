@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::Path;
 
+use gens_project::DECLARATION;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::{FieldDef, FieldPathElem, Record};
 use nickel_lang_core::ast::{Ast, Node};
@@ -16,10 +17,10 @@ use nickel_lang_core::position::RawSpan;
 use nickel_lang_core::pretty::ident_quoted;
 use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
-use crate::Result;
-use crate::files;
+use crate::error::Result;
 use crate::nickel::{self, Nickel};
-use crate::registry::{DECLARATION, LAYOUTS_FIELD, OUTPUTS, REQUIRES};
+use crate::outputs::{LAYOUTS_FIELD, OUTPUTS, REQUIRES};
+use crate::report::Report;
 use crate::sources;
 
 /// Stands in for `gens.ncl` without its literal records, beside it so its imports resolve.
@@ -37,25 +38,25 @@ struct Written {
     names_read: BTreeSet<String>,
 }
 
-/// Fails naming each setting nothing reads. `served` names the project's files whose text the
-/// packages read.
-pub(crate) fn refuse(
+/// The error naming each setting nothing reads, unless another file gens loaded reads `gens.ncl`.
+/// `served` names the project's files whose text the packages read.
+pub(crate) fn refusal(
     nickel: &mut Nickel,
     root: &Path,
     declaration: &NickelValue,
     served: &BTreeSet<String>,
-) -> Result<()> {
+) -> Result<Option<Report>> {
     let written = nickel.parse(&root.join(DECLARATION), |ast| {
         let mut written = Written::default();
         top_level(ast, &mut written);
         names_read(ast, &mut written.names_read);
-        Ok(written)
+        written
     })?;
     let Some(declared) = declared_by_packages(nickel, root, &written.literals) else {
-        return Ok(());
+        return Ok(None);
     };
     let Ok(project) = nickel.shallow(declaration.clone()) else {
-        return Ok(());
+        return Ok(None);
     };
     let required = required(nickel, &project);
     let unread: BTreeSet<String> = written
@@ -71,8 +72,8 @@ pub(crate) fn refuse(
         })
         .cloned()
         .collect();
-    if unread.is_empty() || may_be_imported(nickel, root, served) {
-        return Ok(());
+    if unread.is_empty() || is_read(nickel, root, served) {
+        return Ok(None);
     }
     let refused: Vec<(String, RawSpan)> = written
         .settings
@@ -97,7 +98,7 @@ pub(crate) fn refuse(
         "{DECLARATION} sets values nothing reads:\n  {}",
         lines.join("\n  ")
     );
-    Err(nickel.refusals(text, refused))
+    Ok(Some(nickel.refusals(text, refused)))
 }
 
 fn is_gens_field(name: &str) -> bool {
@@ -250,15 +251,12 @@ fn is_package_or_hidden(nickel: &mut Nickel, project: &NickelValue, name: &str) 
         })
 }
 
-/// Whether another file may read `gens.ncl`: a package reads its text, a file gens loaded imports
-/// it, or a Nickel file of the project names it, as a package of a registry that merges none of
-/// its own.
-fn may_be_imported(nickel: &Nickel, root: &Path, served: &BTreeSet<String>) -> bool {
+/// Whether another file reads `gens.ncl`: a package its text, or a file gens loaded by import.
+fn is_read(nickel: &Nickel, root: &Path, served: &BTreeSet<String>) -> bool {
     served
         .iter()
         .any(|file| Path::new(file).ends_with(DECLARATION))
         || nickel.imports(&root.join(DECLARATION))
-        || files::nickel_names(root, DECLARATION).unwrap_or(true)
 }
 
 /// The path a setting likely means: the same one under the only other top-level field that holds
@@ -330,7 +328,7 @@ mod tests {
 
     use super::*;
 
-    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     const PACKAGES: &str = r#"{
       cargo = { lints.clippy.todo | default = "deny", outputs = {} },
@@ -343,27 +341,25 @@ mod tests {
         declaration: &str,
         more: &[(&str, &str)],
         served: &[&str],
-    ) -> Result<Vec<String>> {
+    ) -> TestResult<Vec<String>> {
         let dir = tempfile::tempdir()?;
         let files = [(DECLARATION, declaration), ("packages.ncl", PACKAGES)];
         for (name, text) in files.iter().chain(more) {
             fs::write(dir.path().join(name), text)?;
         }
         let served = served.iter().map(|file| (*file).to_owned()).collect();
-        let mut nickel = Nickel::new([]);
+        let mut nickel = Nickel::default();
         let project = nickel.load(&dir.path().join(DECLARATION))?;
-        Ok(match refuse(&mut nickel, dir.path(), &project, &served) {
-            Ok(()) => Vec::new(),
-            Err(error) => error
-                .to_string()
-                .lines()
-                .skip(1)
-                .map(|line| line.trim_start().to_owned())
-                .collect(),
-        })
+        let refusal = refusal(&mut nickel, dir.path(), &project, &served)?;
+        let text = refusal.map_or_else(String::new, |error| error.to_string());
+        Ok(text
+            .lines()
+            .skip(1)
+            .map(|line| line.trim_start().to_owned())
+            .collect())
     }
 
-    fn refused(declaration: &str) -> Result<Vec<String>> {
+    fn refused(declaration: &str) -> TestResult<Vec<String>> {
         refused_serving(declaration, &[], &[])
     }
 
@@ -383,6 +379,23 @@ mod tests {
                  did you mean go.module?"
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_setting_nothing_reads_is_refused_where_it_is_named() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let main = dir.path().join(DECLARATION);
+        fs::write(&main, "{ rust.lints.todo = \"warn\", go.x = 1 }")?;
+        let mut nickel = Nickel::default();
+        let project = nickel.load(&main)?;
+        let refusal = refusal(&mut nickel, dir.path(), &project, &BTreeSet::default())?;
+        let findings = refusal.ok_or("a setting nothing reads passed")?.findings;
+        let labels = findings.iter().flat_map(|finding| &finding.labels);
+        let named: Vec<&str> = labels
+            .map(|label| &label.file.text[label.span.clone()])
+            .collect();
+        assert_eq!(named, ["rust.lints.todo", "go.x"]);
         Ok(())
     }
 
@@ -424,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn a_field_another_file_may_read_passes() -> TestResult {
+    fn a_field_another_file_reads_passes() -> TestResult {
         let declaration = r#"{ versions.go = "1" } & (import "versions.ncl")"#;
         let importing = [(
             "versions.ncl",
@@ -433,7 +446,6 @@ mod tests {
         assert_eq!(refused_serving(declaration, &importing, &[])?, [""; 0]);
 
         let declaration = "{ versions.go = \"1\" }";
-        assert_eq!(refused_serving(declaration, &importing, &[])?, [""; 0]);
         assert_eq!(refused_serving(declaration, &[], &["gens.ncl"])?, [""; 0]);
         assert_eq!(refused(declaration)?.len(), 1);
         Ok(())

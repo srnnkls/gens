@@ -13,31 +13,22 @@
 #![expect(clippy::print_stderr, reason = "binary: reports progress and errors")]
 #![expect(clippy::print_stdout, reason = "binary: prints what a command reports")]
 
-mod answers;
 mod ask;
 mod cache;
 mod change;
 mod cli;
 mod corelib;
-mod data;
-mod defaults;
-mod files;
+mod evaluation;
 mod graph;
 mod host;
 mod init;
 mod keep;
 mod locate;
-mod lock;
 mod lsp;
-mod nickel;
-mod project;
-mod registry;
 mod resolve;
-mod sources;
-mod state;
+mod store;
 mod sync;
 mod trace;
-mod unread;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -48,6 +39,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use gens_outputs::{Basis, Settle, Terminal};
+use gens_project::DECLARATION;
 use gens_registries::{Dir, Pins, RegistryName};
 
 use crate::change::{Before, Change};
@@ -64,8 +56,8 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
         } => {
             let root = fs::canonicalize(project)?;
             let registries = replaced(registries)?;
-            let drafts = registry::Drafts::new();
-            let evaluated = registry::declaration(&root, &registries, Pins::Offline, &drafts);
+            let drafts = evaluation::Drafts::new();
+            let evaluated = evaluation::declaration(&root, &registries, Pins::Offline, &drafts);
             let basis = match &evaluated {
                 Ok(declaration) => Basis::Evaluated(declaration),
                 Err(error) => Basis::Recorded(error.to_string()),
@@ -83,7 +75,7 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
         Command::Update { registries } => {
             let root = fs::canonicalize(project)?;
             let names = registries.into_iter().map(RegistryName::from).collect();
-            for moved in graph::update(&root, registry::registries(&root)?, names)? {
+            for moved in graph::update(&root, evaluation::registries(&root)?, names)? {
                 println!("{moved}");
             }
             Ok(ExitCode::SUCCESS)
@@ -116,11 +108,11 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
                 let synced = sync::sync(&root, &registries, action, &settle.0)?;
                 return Ok(report(&synced));
             };
-            let declaration = root.join(registry::DECLARATION);
             let before = Change {
                 declaration: Before {
-                    text: Some(fs::read_to_string(&declaration)?),
-                    file: declaration,
+                    text: Some(fs::read_to_string(root.join(DECLARATION))?),
+                    root: &root,
+                    name: DECLARATION,
                 },
                 lock: None,
             };
@@ -158,8 +150,7 @@ fn project(given: Option<PathBuf>, command: &Command) -> Result<PathBuf> {
     match command {
         Command::Init(_) | Command::Lsp | Command::Resolve { .. } => Ok(here),
         _ => Err(format!(
-            "no {} here or above, up to the repository's root; `gens init` writes one",
-            registry::DECLARATION
+            "no {DECLARATION} here or above, up to the repository's root; `gens init` writes one"
         )
         .into()),
     }
@@ -168,7 +159,7 @@ fn project(given: Option<PathBuf>, command: &Command) -> Result<PathBuf> {
 /// The nearest directory holding `gens.ncl`, from `start` up to the repository's root.
 pub(crate) fn root_of(start: &Path) -> Option<PathBuf> {
     for dir in start.ancestors() {
-        if dir.join(registry::DECLARATION).is_file() {
+        if dir.join(DECLARATION).is_file() {
             return Some(dir.to_owned());
         }
         if dir.join(".git").exists() {
