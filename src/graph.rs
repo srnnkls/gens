@@ -59,29 +59,30 @@ pub(crate) fn resolve(
         written: lock::read(root)?,
         pins,
     })?;
-    let resolved = loop {
+    loop {
         step = match step {
-            Step::Resolve(resolving) => {
-                let commit = store.current(resolving.key(), resolving.source())?;
-                Step::CheckOut(resolving.resolved(commit))
+            Step::Resolve { key, source, next } => next.resolved(store.current(&key, &source)?),
+            Step::CheckOut {
+                key,
+                url,
+                commit,
+                next,
+            } => next.checked_out(dir(&store.check_out(&key, &url, &commit)?)?)?,
+            Step::LookUp { commit, next } => {
+                let found = store.held(&commit);
+                next.looked_up(found.as_deref().map(dir).transpose()?)?
             }
-            Step::CheckOut(checkout) => {
-                let found = store.check_out(checkout.key(), checkout.url(), checkout.commit())?;
-                checkout.checked_out(dir(&found)?)?
+            Step::Read {
+                key,
+                dir: read,
+                next,
+            } => next.read(contents(&key, path(&read))?)?,
+            Step::Done { graph, lock } => {
+                store::change_lock(root, &lock)?;
+                return Ok(graph);
             }
-            Step::LookUp(lookup) => {
-                let found = store.held(lookup.commit());
-                lookup.looked_up(found.as_deref().map(dir).transpose()?)?
-            }
-            Step::Read(reading) => {
-                let contents = contents(reading.key(), path(reading.dir()))?;
-                reading.read(contents)?
-            }
-            Step::Done(resolved) => break resolved,
         };
-    };
-    store::change_lock(root, &resolved.lock)?;
-    Ok(resolved.graph)
+    }
 }
 
 /// What a registry's directory holds.

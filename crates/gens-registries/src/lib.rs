@@ -29,6 +29,5 @@ pub use source::{
 };
 pub use version::{MinVersion, NeedsNewer, NotAVersion, Oldest, Unfit};
 pub use walk::{
-    CheckingOut, LockChange, LookingUp, Project, Reading, Resolved, Resolving, Roots, Step,
-    WalkError,
+    CheckingOut, LockChange, LookingUp, Project, Reading, Resolving, Roots, Step, WalkError,
 };

@@ -47,28 +47,53 @@ pub struct Project {
     pub pins: Pins,
 }
 
-/// What a walk waits for next.
+/// What a walk needs next, and the walk that goes on with it.
 #[derive(Debug)]
+#[must_use]
 pub enum Step {
-    /// The commit a revision names now.
-    Resolve(Resolving),
+    /// The commit the source's revision names now.
+    Resolve {
+        /// The registry.
+        key: RegistryKey,
+        /// Where it comes from.
+        source: Source,
+        /// Takes the commit.
+        next: Resolving,
+    },
     /// The checkout of a commit, fetched if need be.
-    CheckOut(CheckingOut),
+    CheckOut {
+        /// The registry.
+        key: RegistryKey,
+        /// The repository.
+        url: GitUrl,
+        /// The commit.
+        commit: Commit,
+        /// Takes the checkout's directory.
+        next: CheckingOut,
+    },
     /// The checkout of a commit, if there is one already.
-    LookUp(LookingUp),
+    LookUp {
+        /// The commit.
+        commit: Commit,
+        /// Takes the checkout's directory, if there is one.
+        next: LookingUp,
+    },
     /// What a registry's directory holds.
-    Read(Reading),
-    /// Nothing: every registry is found.
-    Done(Resolved),
-}
-
-/// The registries a project uses, and what becomes of its `gens.lock`.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Resolved {
-    /// The registries.
-    pub graph: Graph,
-    /// The change to `gens.lock`.
-    pub lock: LockChange,
+    Read {
+        /// The registry.
+        key: RegistryKey,
+        /// The directory.
+        dir: Dir,
+        /// Takes what it holds.
+        next: Reading,
+    },
+    /// Nothing more than the change to `gens.lock`: every registry is found.
+    Done {
+        /// The registries the project uses.
+        graph: Graph,
+        /// What becomes of its `gens.lock`.
+        lock: LockChange,
+    },
 }
 
 /// What becomes of a project's `gens.lock`.
@@ -339,7 +364,7 @@ impl Walk {
             let dir = match root {
                 Root::BuiltIn => self.project.core.clone(),
                 Root::Replaced { dir, declared } => {
-                    self.keep_pin(&key);
+                    self = self.keep_pin(&key);
                     if let Some(place) = declared {
                         self.served.declared.insert(place, dir.clone());
                     }
@@ -351,33 +376,39 @@ impl Walk {
                     return self.fetch(Wanted { key, source, by });
                 }
             };
-            self.root(key, dir.into());
+            self = self.root(key, dir.into());
         }
         Ok(self.visit_next())
     }
 
-    fn root(&mut self, key: RegistryKey, located: Located) {
+    fn root(mut self, key: RegistryKey, located: Located) -> Self {
         if key.as_str() == CORE {
             self.graph.core = located.dir.clone();
         }
         self.queue.push_back((key, located));
+        self
     }
 
-    fn keep_pin(&mut self, key: &RegistryKey) {
+    fn keep_pin(mut self, key: &RegistryKey) -> Self {
         let written = self.project.written.as_ref();
         if let Some(pin) = written.and_then(|lock| lock.get(key)) {
             self.lock.insert(key.clone(), pin.clone());
         }
+        self
     }
 
     fn visit_next(mut self) -> Step {
         match self.queue.pop_front() {
-            Some((key, located)) => Step::Read(Reading {
-                walk: self,
-                key,
-                located,
-            }),
-            None => Step::Done(self.finish()),
+            Some((key, located)) => Step::Read {
+                key: key.clone(),
+                dir: located.dir.clone(),
+                next: Reading {
+                    walk: self,
+                    key,
+                    located,
+                },
+            },
+            None => self.finish(),
         }
     }
 
@@ -387,25 +418,41 @@ impl Walk {
             .and_then(|lock| lock.commit(&wanted.key, &wanted.source))
             .cloned();
         match (&self.project.pins, pinned) {
-            (Pins::Move(scope), Some(_)) if scope.covers(&wanted.key) => {
-                Ok(Step::Resolve(Resolving { walk: self, wanted }))
-            }
+            (Pins::Move(scope), Some(_)) if scope.covers(&wanted.key) => Ok(self.resolve(wanted)),
             (Pins::Keep | Pins::Locked | Pins::Move(_), Some(commit)) => {
-                Ok(Step::CheckOut(CheckingOut {
+                Ok(self.check_out(wanted, commit))
+            }
+            (Pins::Offline, Some(commit)) => Ok(Step::LookUp {
+                commit: commit.clone(),
+                next: LookingUp {
                     walk: self,
                     wanted,
                     commit,
-                }))
-            }
-            (Pins::Offline, Some(commit)) => Ok(Step::LookUp(LookingUp {
+                },
+            }),
+            (Pins::Keep | Pins::Move(_), None) => Ok(self.resolve(wanted)),
+            (Pins::Locked | Pins::Offline, None) => Err(WalkError::NotPinned(wanted.key)),
+        }
+    }
+
+    fn resolve(self, wanted: Wanted) -> Step {
+        Step::Resolve {
+            key: wanted.key.clone(),
+            source: wanted.source.clone(),
+            next: Resolving { walk: self, wanted },
+        }
+    }
+
+    fn check_out(self, wanted: Wanted, commit: Commit) -> Step {
+        Step::CheckOut {
+            key: wanted.key.clone(),
+            url: wanted.source.url.clone(),
+            commit: commit.clone(),
+            next: CheckingOut {
                 walk: self,
                 wanted,
                 commit,
-            })),
-            (Pins::Keep | Pins::Move(_), None) => {
-                Ok(Step::Resolve(Resolving { walk: self, wanted }))
-            }
-            (Pins::Locked | Pins::Offline, None) => Err(WalkError::NotPinned(wanted.key)),
+            },
         }
     }
 
@@ -428,8 +475,7 @@ impl Walk {
         match by {
             Importer::Project(rest) => {
                 self.served.declared.insert(place, dir);
-                self.root(key, located);
-                self.locate_roots(rest)
+                self.root(key, located).locate_roots(rest)
             }
             Importer::Registry { mut visit, name } => {
                 let first = Imported {
@@ -438,9 +484,9 @@ impl Walk {
                     dir: dir.clone(),
                 };
                 self.served.imported.insert(place, first);
-                self.queue(&visit, key, located);
+                let walk = self.queue(&visit, key, located);
                 visit.found.imports.insert(name, dir);
-                self.locate_imports(visit)
+                walk.locate_imports(visit)
             }
         }
     }
@@ -460,7 +506,7 @@ impl Walk {
                 Registry::Path(path) => {
                     let located = visit.locate(&key, &path)?;
                     let dir = located.dir.clone();
-                    self.queue(&visit, key, located);
+                    self = self.queue(&visit, key, located);
                     dir
                 }
                 Registry::Git(source) => {
@@ -478,21 +524,22 @@ impl Walk {
     }
 
     /// Queues the registry in a directory, unless that is read already.
-    fn queue(&mut self, visit: &Visit, key: RegistryKey, located: Located) {
-        let mut read = self.graph.registries.values().chain([&visit.found]);
-        if !read.any(|found| found.dir == located.dir) {
+    fn queue(mut self, visit: &Visit, key: RegistryKey, located: Located) -> Self {
+        let read = |found: &Found| found.dir == located.dir;
+        if !read(&visit.found) && !self.graph.registries.values().any(read) {
             self.queue.push_back((key, located));
         }
+        self
     }
 
-    fn finish(self) -> Resolved {
+    fn finish(self) -> Step {
         let lock = match (self.project.pins, self.project.written) {
             (Pins::Locked | Pins::Offline, _) => LockChange::Keep,
             (Pins::Keep | Pins::Move(_), None) if self.lock.is_empty() => LockChange::Keep,
             (Pins::Keep | Pins::Move(_), Some(_)) if self.lock.is_empty() => LockChange::Remove,
             (Pins::Keep | Pins::Move(_), _) => LockChange::Replace(self.lock),
         };
-        Resolved {
+        Step::Done {
             graph: self.graph,
             lock,
         }
@@ -508,25 +555,9 @@ pub struct Resolving {
 }
 
 impl Resolving {
-    /// The registry.
-    #[must_use]
-    pub fn key(&self) -> &RegistryKey {
-        &self.wanted.key
-    }
-
-    /// Where it comes from.
-    #[must_use]
-    pub fn source(&self) -> &Source {
-        &self.wanted.source
-    }
-
     /// Goes on with the commit.
-    pub fn resolved(self, commit: Commit) -> CheckingOut {
-        CheckingOut {
-            walk: self.walk,
-            wanted: self.wanted,
-            commit,
-        }
+    pub fn resolved(self, commit: Commit) -> Step {
+        self.walk.check_out(self.wanted, commit)
     }
 }
 
@@ -540,24 +571,6 @@ pub struct CheckingOut {
 }
 
 impl CheckingOut {
-    /// The registry.
-    #[must_use]
-    pub fn key(&self) -> &RegistryKey {
-        &self.wanted.key
-    }
-
-    /// The repository.
-    #[must_use]
-    pub fn url(&self) -> &GitUrl {
-        &self.wanted.source.url
-    }
-
-    /// The commit.
-    #[must_use]
-    pub fn commit(&self) -> &Commit {
-        &self.commit
-    }
-
     /// Goes on with the checkout's directory.
     ///
     /// # Errors
@@ -577,12 +590,6 @@ pub struct LookingUp {
 }
 
 impl LookingUp {
-    /// The commit.
-    #[must_use]
-    pub fn commit(&self) -> &Commit {
-        &self.commit
-    }
-
     /// Goes on with the checkout's directory.
     ///
     /// # Errors
@@ -608,18 +615,6 @@ pub struct Reading {
 }
 
 impl Reading {
-    /// The registry.
-    #[must_use]
-    pub fn key(&self) -> &RegistryKey {
-        &self.key
-    }
-
-    /// Its directory.
-    #[must_use]
-    pub fn dir(&self) -> &Dir {
-        &self.located.dir
-    }
-
     /// Goes on with the directory's contents.
     ///
     /// # Errors
