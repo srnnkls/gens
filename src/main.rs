@@ -32,6 +32,7 @@ mod lsp;
 mod nickel;
 mod project;
 mod registry;
+mod report;
 mod resolve;
 mod sources;
 mod state;

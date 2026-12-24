@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use codespan_reporting::diagnostic::Diagnostic;
+use codespan_reporting::diagnostic::{self, Diagnostic, LabelStyle};
 use codespan_reporting::term::termcolor::NoColor;
 use gens_outputs::Definition;
 use gens_project::FieldPath;
@@ -27,47 +27,19 @@ use nickel_lang_core::term::record::{Field, RecordData};
 use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
 use crate::Result;
+use crate::report::{Finding, Label as Labelled, Raised, Report, Role, Severity, SourceFile};
 
 /// The file `import <package>` loads.
 const PACKAGE_INDEX: &str = "main.ncl";
 
-/// A Nickel error with the sources it points into: rendered, and as the diagnostics it renders
-/// from.
-pub(crate) struct Reported {
-    pub(crate) text: String,
-    pub(crate) diagnostics: Vec<Diagnostic<FileId>>,
-    pub(crate) files: Files,
-    pub(crate) raised: Raised,
-}
-
-/// What Nickel did when it raised an error.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Raised {
-    /// Parsed, typechecked or imported `gens.ncl` itself, whose errors Nickel's language server
-    /// reports.
-    LoadingDeclaration,
-    /// Parsed, typechecked or imported another file.
-    Loading,
-    Evaluating,
-}
-
-impl std::fmt::Debug for Reported {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Reported")
-            .field("text", &self.text)
-            .field("raised", &self.raised)
-            .finish_non_exhaustive()
-    }
-}
-
 /// Marks an error as raised loading `gens.ncl` itself.
 pub(crate) fn of_declaration(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
-    match error.downcast::<Reported>() {
-        Ok(mut reported) => {
-            if reported.raised == Raised::Loading {
-                reported.raised = Raised::LoadingDeclaration;
+    match error.downcast::<Report>() {
+        Ok(mut report) => {
+            if report.raised == Raised::Loading {
+                report.raised = Raised::LoadingDeclaration;
             }
-            reported
+            report
         }
         Err(error) => error,
     }
@@ -78,22 +50,14 @@ pub(crate) fn within(
     error: Box<dyn std::error::Error>,
     concern: &str,
 ) -> Box<dyn std::error::Error> {
-    match error.downcast::<Reported>() {
-        Ok(mut reported) => {
-            reported.text = format!("{concern}{}", reported.text);
-            reported
+    match error.downcast::<Report>() {
+        Ok(mut report) => {
+            report.text = format!("{concern}{}", report.text);
+            report
         }
         Err(error) => format!("{concern}{error}").into(),
     }
 }
-
-impl std::fmt::Display for Reported {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.text)
-    }
-}
-
-impl std::error::Error for Reported {}
 
 /// The tag `gens.Keyed` puts on a record.
 const KEYED: &str = "Keyed";
@@ -390,23 +354,24 @@ impl Nickel {
         text: String,
         refused: impl IntoIterator<Item = (String, RawSpan)>,
     ) -> Box<dyn std::error::Error> {
-        let diagnostics = refused
+        let files = self.context.import_resolver.sources.files();
+        let findings = refused
             .into_iter()
             .map(|(message, at)| {
-                let label = codespan_reporting::diagnostic::Label::primary(
-                    at.src_id,
-                    at.start.to_usize()..at.end.to_usize(),
-                );
-                Diagnostic::error()
-                    .with_message(message)
-                    .with_labels(vec![label])
+                let label =
+                    diagnostic::Label::primary(at.src_id, at.start.to_usize()..at.end.to_usize());
+                Finding {
+                    severity: Severity::Error,
+                    message,
+                    notes: Vec::new(),
+                    labels: labelled(files, label).into_iter().collect(),
+                }
             })
             .collect();
-        Box::new(Reported {
-            diagnostics,
+        Box::new(Report {
             text,
-            files: self.context.import_resolver.sources.files().clone(),
             raised: Raised::Evaluating,
+            findings,
         })
     }
 
@@ -434,13 +399,53 @@ impl Nickel {
         let text = text
             .strip_prefix("error: ")
             .map_or_else(|| text.clone(), str::to_owned);
-        Box::new(Reported {
+        let findings = diagnostics
+            .into_iter()
+            .map(|diagnostic| finding(&files, diagnostic))
+            .collect();
+        Box::new(Report {
             text,
-            diagnostics,
-            files,
             raised,
+            findings,
         })
     }
+}
+
+fn finding(files: &Files, diagnostic: Diagnostic<FileId>) -> Finding {
+    Finding {
+        severity: match diagnostic.severity {
+            diagnostic::Severity::Error => Severity::Error,
+            diagnostic::Severity::Bug | diagnostic::Severity::Warning => Severity::Warning,
+            diagnostic::Severity::Note => Severity::Information,
+            diagnostic::Severity::Help => Severity::Hint,
+        },
+        message: diagnostic.message,
+        notes: diagnostic.notes,
+        labels: diagnostic
+            .labels
+            .into_iter()
+            .filter_map(|label| labelled(files, label))
+            .collect(),
+    }
+}
+
+/// A label at its place; none for one in a text Nickel generated, or that points into no
+/// character of its file.
+fn labelled(files: &Files, label: diagnostic::Label<FileId>) -> Option<Labelled> {
+    let path = PathBuf::from(files.name(label.file_id));
+    let text = files.clone_source(label.file_id);
+    let span = label.range.start.min(text.len())..label.range.end.min(text.len());
+    let points =
+        path.is_absolute() && text.is_char_boundary(span.start) && text.is_char_boundary(span.end);
+    points.then_some(Labelled {
+        role: match label.style {
+            LabelStyle::Primary => Role::Primary,
+            LabelStyle::Secondary => Role::Secondary,
+        },
+        file: SourceFile { path, text },
+        span,
+        message: label.message,
+    })
 }
 
 /// The files Nickel read, for the comments written beside values in YAML and TOML data files.

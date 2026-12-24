@@ -75,8 +75,6 @@ dirs = "6.0.0"
 toml = "1.1.2"
 codespan-reporting = "0.13"
 nickel-lang-core = { version = "0.19.0", default-features = false }
-# nls's diagnostic conversion exists as a crate only in srnnkls/nickel, not upstream.
-nickel-lang-lsp-diagnostics = { version = "1.18.0", git = "https://github.com/srnnkls/nickel", rev = "5f7703a9fb5d4b68adbc50dcc2d3d1d321ae8197" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -920,7 +920,6 @@ dependencies = [
  "lsp-types",
  "meros",
  "nickel-lang-core",
- "nickel-lang-lsp-diagnostics",
  "saphyr-parser 0.4.1",
  "semver",
  "serde",
@@ -2817,17 +2816,6 @@ dependencies = [
  "toml_edit",
  "typed-arena",
  "unicode-segmentation",
-]
-
-[[package]]
-name = "nickel-lang-lsp-diagnostics"
-version = "1.18.0"
-source = "git+https://github.com/srnnkls/nickel?rev=5f7703a9fb5d4b68adbc50dcc2d3d1d321ae8197#5f7703a9fb5d4b68adbc50dcc2d3d1d321ae8197"
-dependencies = [
- "codespan-reporting",
- "lsp-types",
- "nickel-lang-core",
- "serde",
 ]
 
 [[package]]
