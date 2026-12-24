@@ -21,5 +21,9 @@ name = "gens-outputs"
 release = false
 
 [[package]]
+name = "gens-project"
+release = false
+
+[[package]]
 name = "gens-registries"
 release = false

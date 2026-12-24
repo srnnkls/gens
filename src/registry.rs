@@ -8,6 +8,9 @@ use gens_outputs::{
     OutputFile, OutputUnit, OutputValues, PackageName, Places, ProjectFile, Provenance, Provider,
     Reach, Refusal, Text, UnitSite,
 };
+use gens_project::{
+    Asking, Captured, Entry, Failure, FieldPath, Filled, FromHost, Giver, Step, settable,
+};
 use gens_registries::{CORE, Dir, Graph, MIN_VERSION, MinVersion, Pins, Registry, RegistryName};
 use meros::{Comment, Declared, Policy, Slot, Value, Within};
 use nickel_lang_core::ast::primop::PrimOp;
@@ -21,14 +24,14 @@ use nickel_lang_core::term::record::Field;
 use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
 use crate::Result;
-use crate::ask::{Interview, Prompts};
+use crate::answers::{self, Known};
 use crate::cache;
 use crate::defaults;
 use crate::files;
 use crate::graph;
 use crate::host::{self, Access};
-use crate::init::{self, Entry, Term};
 use crate::nickel::{self, Line, Nickel, Sources};
+use crate::project;
 use crate::sources;
 use crate::unread;
 
@@ -90,7 +93,7 @@ pub(crate) fn declaration(
     let provided: Vec<&Unset> = absent
         .iter()
         .copied()
-        .filter(|unset| providers.contains_key(unset.keys[0].as_str()))
+        .filter(|unset| providers.contains_key(unset.path.first()))
         .collect();
     let proposed = without(&mut nickel, root, "proposed.ncl", proposed, &provided)?;
     let proposed: Vec<Output> = packages(&mut nickel, proposed, &place, Evaluation::Partial)?
@@ -274,15 +277,14 @@ fn load(
 
 /// A value a package leaves to the project that `gens.ncl` does not set: its path, its field, and,
 /// for one marked `gens.Init`, its default and the default's source.
-pub(crate) struct Unset {
-    pub(crate) path: String,
-    keys: Vec<String>,
+struct Unset {
+    path: FieldPath,
     field: Field,
     init: Option<(String, NickelValue)>,
 }
 
 impl Unset {
-    pub(crate) fn from(&self) -> Option<&str> {
+    fn from(&self) -> Option<&str> {
         self.init.as_ref().map(|(from, _)| from.as_str())
     }
 
@@ -307,21 +309,17 @@ fn without(
     }
     let mut fields = Vec::new();
     for unset in absent {
-        let keys: Vec<String> = unset
-            .keys
-            .iter()
-            .map(crate::data::print)
-            .collect::<std::result::Result<_, _>>()?;
+        let keys: Vec<String> = unset.path.names().map(gens_project::string).collect();
         let reason = format!(
             "{} is absent: gens.ncl leaves it out, and only gens init reads {}; {}",
-            unset.path,
+            unset.path.dotted(),
             unset.from().unwrap_or("the host"),
             settable(&unset.path)
         );
         fields.push(format!(
             "{} | not_exported | priority -1 = std.fail_with {}",
             keys.join("."),
-            crate::data::print(&reason)?
+            gens_project::string(&reason)
         ));
     }
     let path = project_dir(root)?.join("absent").join(name);
@@ -332,7 +330,7 @@ fn without(
 
 impl std::fmt::Display for Unset {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: ", self.path)?;
+        write!(f, "{}: ", self.path.dotted())?;
         if let Some(doc) = nickel::doc(&self.field) {
             write!(f, "{}; ", doc.trim_end_matches('.'))?;
         }
@@ -343,20 +341,14 @@ impl std::fmt::Display for Unset {
     }
 }
 
-/// How the project sets a value at `path` itself.
-fn settable(path: &str) -> String {
-    format!("set it in gens.ncl, or with `gens init --set {path}=…`")
+/// The values `gens.ncl` leaves out, with the Nickel that evaluated it.
+pub(crate) struct Unfilled {
+    nickel: Nickel,
+    unset: Vec<Unset>,
 }
 
-/// What `gens init` fills: the values, and, for each optional one the host cannot
-/// fill, why, which leaves it out.
-pub(crate) struct Captures {
-    pub(crate) filled: Vec<(Unset, Term)>,
-    pub(crate) left: Vec<String>,
-}
-
-/// What `gens init` fills: every value left out as `prompts` answers, else the marked from the host.
-pub(crate) fn captured(root: &Path, prompts: Option<&mut dyn Prompts>) -> Result<Captures> {
+/// What `gens init` has to fill.
+pub(crate) fn unfilled(root: &Path) -> Result<Unfilled> {
     let Loaded {
         mut nickel,
         declaration,
@@ -368,52 +360,63 @@ pub(crate) fn captured(root: &Path, prompts: Option<&mut dyn Prompts>) -> Result
         Access::Init,
         &Drafts::new(),
     )?;
-    let mut filled = Vec::new();
-    let mut left = Vec::new();
     let unset = unset(&mut nickel, declaration)?;
-    if let Some(prompts) = prompts {
-        let mut interview = Interview {
-            nickel: &mut nickel,
-            prompts,
-        };
-        for unset in unset {
-            let suggested = unset.init.as_ref().map(|(_, default)| default.clone());
-            if let Some(answer) = interview.ask(&unset.path, &unset.field, suggested)? {
-                filled.push((unset, answer));
+    Ok(Unfilled { nickel, unset })
+}
+
+impl Unfilled {
+    /// What the host gives each value marked `gens.Init`.
+    pub(crate) fn filled(mut self) -> Result<Vec<Filled>> {
+        let mut filled = Vec::new();
+        for unset in self.unset {
+            let optional = unset.may_stay_absent();
+            let Some((default, value)) = unset.init else {
+                continue;
+            };
+            let given = match self.nickel.deep(value) {
+                Ok(value) => Ok(project::evaluated(&value)?),
+                Err(error) => {
+                    let report = error.to_string();
+                    let headline = nickel::headline(&report).to_owned();
+                    Err(Failure { headline, report })
+                }
+            };
+            let value = FromHost {
+                path: unset.path,
+                default,
+                optional,
+            };
+            filled.push(value.filled(given)?);
+        }
+        Ok(filled)
+    }
+
+    /// What `ask` answers for each value.
+    pub(crate) fn answered(
+        mut self,
+        mut ask: impl FnMut(Asking<Known>) -> Result<Step<Known>>,
+    ) -> Result<Vec<Captured>> {
+        let mut captured = Vec::new();
+        for Unset { path, field, init } in self.unset {
+            let suggested = init.map(|(_, default)| default);
+            let wanted = answers::wanted(&mut self.nickel, path.clone(), field, suggested);
+            if let Some(value) = answers::answered(&mut self.nickel, wanted, &mut ask)? {
+                captured.push(Captured {
+                    path,
+                    value,
+                    from: Giver::Answer,
+                });
             }
         }
-        return Ok(Captures { filled, left });
+        Ok(captured)
     }
-    for unset in unset {
-        let Some((_, default)) = unset.init.clone() else {
-            continue;
-        };
-        match nickel.deep(default) {
-            Ok(value) => filled.push((unset, Term::evaluated(&value)?)),
-            Err(error) if unset.may_stay_absent() => left.push(format!(
-                "{}: gens init leaves it out: {}; {}",
-                unset.path,
-                nickel::headline(&error.to_string()),
-                settable(&unset.path)
-            )),
-            Err(error) => {
-                return Err(format!(
-                    "{}: gens init cannot fill it; {}\n{error}",
-                    unset.path,
-                    settable(&unset.path)
-                )
-                .into());
-            }
-        }
-    }
-    Ok(Captures { filled, left })
 }
 
 fn unset(nickel: &mut Nickel, declaration: NickelValue) -> Result<Vec<Unset>> {
     let declaration = nickel.shallow(declaration)?;
     let mut found = Vec::new();
     for (name, package) in package_fields(&declaration)? {
-        unset_in(nickel, package, &mut vec![name], &mut found)?;
+        unset_in(nickel, package, &FieldPath::top(&name), &mut found)?;
     }
     Ok(found)
 }
@@ -421,14 +424,14 @@ fn unset(nickel: &mut Nickel, declaration: NickelValue) -> Result<Vec<Unset>> {
 fn unset_in(
     nickel: &mut Nickel,
     value: NickelValue,
-    path: &mut Vec<String>,
+    path: &FieldPath,
     found: &mut Vec<Unset>,
 ) -> Result<()> {
     let Ok((_, record)) = nickel.opened(value) else {
         return Ok(());
     };
     let fields: Vec<(String, Field)> = nickel::fields(&record)
-        .filter(|(name, _)| path.len() > 1 || *name != OUTPUTS)
+        .filter(|(name, _)| !path.is_top_level() || *name != OUTPUTS)
         .map(|(name, field)| (name.to_owned(), field.clone()))
         .collect();
     for (name, field) in fields {
@@ -438,12 +441,11 @@ fn unset_in(
             continue;
         }
         let at = nickel::name_position(&record, &name);
-        path.push(name);
+        let path = path.child(&name);
         match field.value_with_pending_contracts() {
             None if optional => {}
             None => found.push(Unset {
-                path: path.join("."),
-                keys: path.clone(),
+                path,
                 field,
                 init: None,
             }),
@@ -453,15 +455,13 @@ fn unset_in(
                     .flatten()
                     .unwrap_or_else(|| "its default".to_owned());
                 found.push(Unset {
-                    path: path.join("."),
-                    keys: path.clone(),
+                    path,
                     field,
                     init: Some((from, value)),
                 });
             }
-            Some(value) => unset_in(nickel, value, path, found)?,
+            Some(value) => unset_in(nickel, value, &path, found)?,
         }
-        path.pop();
     }
     Ok(())
 }
@@ -511,7 +511,7 @@ fn declared(
 fn merged(root: &Path, drafts: &Drafts) -> Result<BTreeSet<Entry>> {
     let path = root.join(DECLARATION);
     let mut nickel = Nickel::new([]);
-    let read = |ast: &Ast<'_>| Ok(init::merged(ast));
+    let read = |ast: &Ast<'_>| Ok(project::merged(ast));
     match drafts.get(&path) {
         Some(text) => nickel.parse_text(&path, text.clone(), read),
         None => nickel.parse(&path, read),
@@ -809,11 +809,7 @@ impl Walk<'_> {
                 let binding = match read.iter().next() {
                     Some(path) if read.len() == 1 => Binding {
                         keys: keys.clone(),
-                        origin: path
-                            .iter()
-                            .map(|name| ident_quoted(Ident::new(name)))
-                            .collect::<Vec<_>>()
-                            .join("."),
+                        origin: path.to_string(),
                         reach: Reach::Computed,
                     },
                     _ => Binding {
@@ -829,18 +825,13 @@ impl Walk<'_> {
 
     /// The package paths an expression reads, as `github.rulesets`: each field access rooted at
     /// a declared package's name, whole.
-    fn reads(&self, ast: &Ast<'_>) -> BTreeSet<Vec<String>> {
+    fn reads(&self, ast: &Ast<'_>) -> BTreeSet<FieldPath> {
         let mut read = BTreeSet::new();
         ast.traverse_ref(
             &mut |node: &Ast<'_>, (): &()| -> TraverseControl<(), ()> {
                 match nickel::accessed(node) {
-                    Some(names)
-                        if names.len() > 1
-                            && names
-                                .first()
-                                .is_some_and(|root| self.packages.contains(root)) =>
-                    {
-                        read.insert(names);
+                    Some(path) if !path.is_top_level() && self.packages.contains(path.first()) => {
+                        read.insert(path);
                         TraverseControl::SkipBranch
                     }
                     Some(_) => TraverseControl::SkipBranch,
@@ -1019,7 +1010,7 @@ fn proposals(
         let index = nickel.load_package(dir)?;
         let index = nickel.shallow(index)?;
         for (key, entry) in nickel::fields(&index) {
-            if !merged.contains(&Entry::of(name.as_str(), key)) {
+            if !merged.contains(&Entry::of(name.clone(), key)) {
                 continue;
             }
             let Some(entry) = entry.value_with_pending_contracts() else {

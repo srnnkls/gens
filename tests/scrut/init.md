@@ -277,6 +277,95 @@ $ tail -n 8 existing/gens.ncl
 }
 ```
 
+A `.jsonc` file's comments and trailing commas do not keep its values from being kept.
+
+```scrut
+$ mkdir -p tidy/editor noted && echo '{ name = "tidy", packages.editor = "editor" }' > tidy/gens.ncl
+```
+
+```scrut
+$ echo '{ editor = { ruler | default = 80, outputs = { "settings.jsonc" = { ruler = editor.ruler } } } }' > tidy/editor/main.ncl
+```
+
+```scrut
+$ printf '{\n  // as the team agreed\n  "ruler": 100,\n}\n' > noted/settings.jsonc
+```
+
+```scrut
+$ gens -C noted init --path ../tidy editor --keep
+gens.ncl: created
+settings.jsonc#ruler: kept in gens.ncl as editor.ruler
+```
+
+```scrut
+$ tail -n 5 noted/gens.ncl && cat noted/settings.jsonc
+& {
+  editor = {
+    ruler = 100,
+  },
+}
+{
+  // as the team agreed
+  "ruler": 100,
+}
+```
+
+A `gens.ncl` that is a link stays one, and keeps the permissions of the file it names.
+
+```scrut
+$ mkdir linked shared && cp noted/gens.ncl shared && chmod 600 shared/gens.ncl && ln -s ../shared/gens.ncl linked
+```
+
+```scrut
+$ gens -C linked init --set editor.ruler:=90 --refresh editor.ruler
+gens.ncl: replaced
+settings.jsonc#ruler: created 90, set in gens.ncl:17
+```
+
+```scrut
+$ readlink linked/gens.ncl && ls -l shared/gens.ncl | cut -c 1-10 && tail -n 5 shared/gens.ncl
+../shared/gens.ncl
+-rw-------
+& {
+  editor = {
+    ruler = 90,
+  },
+}
+```
+
+One that leads to no file yet still leads there when the sync fails, and the file is gone again.
+
+```scrut
+$ mkdir leading && ln -s ../led.ncl leading/gens.ncl
+```
+
+```scrut
+$ gens -C leading init --path ../tidy missing 2>&1 | tail -n 1
+gens.ncl is left as it was
+```
+
+```scrut
+$ readlink leading/gens.ncl && test ! -e led.ncl && echo gone
+../led.ncl
+gone
+```
+
+A `gens.ncl` that cannot be written is named.
+
+```scrut
+$ mkdir closed && cp noted/* closed && chmod 555 closed
+```
+
+```scrut
+$ gens -C closed init --set editor.ruler:=90 --refresh editor.ruler 2>&1; chmod 755 closed
+error: gens.ncl: Permission denied (os error 13)
+```
+
+```scrut
+$ cmp noted/gens.ncl closed/gens.ncl && echo unchanged
+unchanged
+```
+
 ## A registry that is a project too
 
 A `gens.ncl` naming its registry and entries is a registry's manifest and, evaluated, a project's
@@ -772,6 +861,42 @@ $ tail -n 9 dual/gens.ncl
 ```scrut
 $ cat dual/LICENSE && gens -C dual sync --check
 MIT OR Apache-2.0, 2026 Kim Oyelaran
+```
+
+A field whose name has a dot in it is filled as the one field it is.
+
+```scrut
+$ mkdir -p dotted/hosts && echo '{ name = "dotted", packages.hosts = "hosts" }' > dotted/gens.ncl
+```
+
+```scrut
+$ cat > dotted/hosts/main.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   hosts = {
+>     "example.com" | String | gens.Init | default = gens.host.date.year,
+>     outputs = { "hosts.json" = { since = hosts."example.com" } },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ mkdir hosting && SOURCE_DATE_EPOCH=1767225600 gens -C hosting init --path ../dotted hosts | head -n 2
+gens.ncl: created
+hosts.example.com = "2026": set in gens.ncl from gens.host.date.year
+```
+
+```scrut
+$ tail -n 5 hosting/gens.ncl && cat hosting/hosts.json
+& {
+  hosts = {
+    "example.com" = "2026",
+  },
+}
+{
+  "since": "2026"
+}
 ```
 
 `PATH:=TERM` sets a value as Nickel, where `PATH=VALUE` sets a string.

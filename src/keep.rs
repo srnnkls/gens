@@ -1,0 +1,66 @@
+//! Keeps the values gens did not write: as overrides in `gens.ncl`, recorded as gens's.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use gens_outputs::{Address, Change, DataFormat, Extent, Settle, UnitPath};
+use gens_project::{Held, Kept, Term};
+use gens_registries::{Dir, RegistryName};
+
+use crate::Result;
+use crate::change;
+use crate::project;
+use crate::registry;
+use crate::sync::{self, Action, Synced};
+
+/// Syncs; to keep the values gens did not write, writes those `gens.ncl` can keep into it as
+/// overrides and syncs again, recording them as gens's; the first sync, in conflict, wrote nothing.
+pub(crate) fn sync(
+    root: &Path,
+    registries: &BTreeMap<RegistryName, Dir>,
+    settle: &Settle,
+) -> Result<(Synced, Vec<Kept>)> {
+    let synced = sync::sync(root, registries, Action::Apply, settle)?;
+    let Settle::Keep(_) = settle else {
+        return Ok((synced, Vec::new()));
+    };
+    let (kept, overrides) = gens_project::keep(held(root, &synced.changes)?);
+    if overrides.is_empty() {
+        return Ok((synced, kept));
+    }
+    let declaration = root.join(registry::DECLARATION);
+    let current = fs::read_to_string(&declaration)?;
+    change::replace(&declaration, &gens_project::merged(&current, &overrides))?;
+    let taken = Settle::Keep(kept.iter().map(|kept| kept.address().clone()).collect());
+    let again = sync::sync(root, registries, Action::Apply, &taken)?;
+    Ok((again, kept))
+}
+
+/// The values gens did not write that the project's files hold where `gens.ncl` can override
+/// their packages.
+fn held(root: &Path, changes: &[Change]) -> Result<Vec<Held>> {
+    let mut held = Vec::new();
+    for (address, lineage) in changes.iter().filter_map(Change::keepable) {
+        if let Some(at) = project::field_path(lineage.origin.path())
+            && let Some(value) = value(root, &address)?
+        {
+            held.push(Held { address, at, value });
+        }
+    }
+    Ok(held)
+}
+
+/// The value a project's file holds at an address; none at an element of a list, which no
+/// override names, and none for a value Nickel cannot write.
+fn value(root: &Path, address: &Address) -> Result<Option<Term>> {
+    let file = address.file.under(root);
+    let site = match &address.extent {
+        Extent::Whole => return Ok(Some(Term::Text(fs::read_to_string(file)?))),
+        Extent::Unit(UnitPath::Element { .. }) => return Ok(None),
+        Extent::Unit(UnitPath::Declared(site)) => site,
+    };
+    let bytes = fs::read(file)?;
+    let held = gens_outputs::held_value(DataFormat::of(&address.file)?, &bytes, site)?;
+    Ok(held.and_then(|value| value.try_into().ok()))
+}

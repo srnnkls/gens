@@ -5,6 +5,7 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 use core::fmt;
 
 use crate::{Commit, Inside, LocalPath, NotACommit};
@@ -16,6 +17,76 @@ pub enum Registry {
     Git(Source),
     /// A directory of this machine, or of the repository its declaration lies in.
     Path(LocalPath),
+}
+
+/// The fields a declaration gives a registry, as written.
+#[derive(Debug, Clone, Default)]
+pub struct Fields {
+    /// The repository, by its URL or a forge's short form.
+    pub git: Option<String>,
+    /// The directory.
+    pub path: Option<String>,
+    /// The branch to follow.
+    pub branch: Option<String>,
+    /// The tag to take.
+    pub tag: Option<String>,
+    /// The commit to take.
+    pub rev: Option<String>,
+    /// The registry's directory in the repository.
+    pub dir: Option<String>,
+}
+
+/// Why the fields of a declaration name no registry.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NotARegistry {
+    /// `git` is no repository.
+    #[error(transparent)]
+    Url(#[from] NotAUrl),
+    /// `branch`, `tag` and `rev` name no revision.
+    #[error(transparent)]
+    Revision(#[from] NotARevision),
+    /// `dir` leaves the repository.
+    #[error("`dir` is a directory inside the repository")]
+    Dir,
+    /// A directory has a `dir` too.
+    #[error("a `path` has no `dir`")]
+    DirOfPath,
+    /// A directory has a revision.
+    #[error("a `path` has no revision")]
+    RevisionOfPath,
+    /// Neither a repository nor a directory is given, or both are.
+    #[error("set one of `git` and `path`")]
+    Origin,
+}
+
+impl Registry {
+    /// Reads the registry the fields declare.
+    ///
+    /// # Errors
+    /// They name none, or more than one.
+    pub fn declared(fields: Fields, forges: &Forges) -> Result<Self, NotARegistry> {
+        let Fields {
+            git,
+            path,
+            branch,
+            tag,
+            rev,
+            dir,
+        } = fields;
+        let url = git.map(|url| GitUrl::expand(&url, forges)).transpose()?;
+        let revision = Revision::named(branch, tag, rev)?;
+        let dir = dir
+            .map(Inside::try_from)
+            .transpose()
+            .map_err(|_| NotARegistry::Dir)?;
+        match (url, path) {
+            (Some(url), None) => Ok(Self::Git(Source { url, revision, dir })),
+            (None, Some(_)) if dir.is_some() => Err(NotARegistry::DirOfPath),
+            (None, Some(_)) if revision != Revision::Default => Err(NotARegistry::RevisionOfPath),
+            (None, Some(path)) => Ok(Self::Path(path.into())),
+            (None, None) | (Some(_), Some(_)) => Err(NotARegistry::Origin),
+        }
+    }
 }
 
 /// A registry in a git repository.
@@ -84,9 +155,12 @@ impl fmt::Display for Revision {
     }
 }
 
-/// A repository's URL, written out.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct GitUrl(String);
+/// A repository's URL. A forge's short form is the same as the URL it stands for.
+#[derive(Debug, Clone)]
+pub struct GitUrl {
+    written: String,
+    url: String,
+}
 
 /// The URL of a repository on each forge by the forge's name, with `{path}` where its path goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,20 +184,21 @@ impl FromIterator<(String, String)> for Forges {
 }
 
 impl GitUrl {
-    /// Reads a URL, writing out a forge's short form, as `github:srnnkls/loqui`.
+    /// Reads a URL, or a forge's short form of one, as `github:srnnkls/loqui`.
     ///
     /// # Errors
     /// The text is no URL and starts with no forge's name.
     pub fn expand(text: &str, forges: &Forges) -> Result<Self, NotAUrl> {
         let Some((forge, path)) = text.split_once(':') else {
-            return Ok(Self(text.to_owned()));
+            return Ok(text.to_owned().into());
         };
         match forges.0.get(forge) {
-            Some(template) if !path.is_empty() && !path.starts_with('/') => {
-                Ok(Self(template.replace("{path}", path)))
-            }
+            Some(template) if !path.is_empty() && !path.starts_with('/') => Ok(Self {
+                written: text.to_owned(),
+                url: template.replace("{path}", path),
+            }),
             _ if path.starts_with("//") || forge.contains(['.', '@', '/']) => {
-                Ok(Self(text.to_owned()))
+                Ok(text.to_owned().into())
             }
             _ => Err(NotAUrl {
                 text: text.to_owned(),
@@ -132,16 +207,22 @@ impl GitUrl {
         }
     }
 
-    /// The URL as written.
+    /// The URL, written out.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.url
+    }
+
+    /// The URL as written, a forge's short form where that names it.
+    #[must_use]
+    pub fn as_written(&self) -> &str {
+        &self.written
     }
 
     /// The repository's own name: the last part of the URL's path.
     #[must_use]
     pub fn repository(&self) -> &str {
-        let path = self.0.trim_end_matches('/');
+        let path = self.url.trim_end_matches('/');
         path.rsplit_once(['/', ':'])
             .map_or(path, |(_, name)| name)
             .trim_end_matches(".git")
@@ -149,14 +230,37 @@ impl GitUrl {
 }
 
 impl From<String> for GitUrl {
-    fn from(written_out: String) -> Self {
-        Self(written_out)
+    fn from(url: String) -> Self {
+        Self {
+            written: url.clone(),
+            url,
+        }
+    }
+}
+
+impl PartialEq for GitUrl {
+    fn eq(&self, other: &Self) -> bool {
+        self.url == other.url
+    }
+}
+
+impl Eq for GitUrl {}
+
+impl PartialOrd for GitUrl {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for GitUrl {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.url.cmp(&other.url)
     }
 }
 
 impl fmt::Display for GitUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.url)
     }
 }
 
@@ -175,7 +279,9 @@ mod tests {
     fn a_forges_short_form_is_written_out() {
         let url = GitUrl::expand("hub:srnnkls/loqui", &forges()).unwrap();
         assert_eq!(url.as_str(), "https://hub.example/srnnkls/loqui.git");
+        assert_eq!(url.as_written(), "hub:srnnkls/loqui");
         assert_eq!(url.repository(), "loqui");
+        assert_eq!(url, url.as_str().to_owned().into());
     }
 
     #[test]
@@ -194,6 +300,49 @@ mod tests {
             format!("{refused}"),
             "`b` is not a commit id, 40 or 64 hex digits"
         );
+    }
+
+    #[test]
+    fn a_registry_is_a_repository_or_a_directory() {
+        let declared = |fields: &[(&str, &str)]| {
+            let field = |name| {
+                let given = fields.iter().find(|(given, _)| *given == name)?;
+                Some(given.1.to_owned())
+            };
+            let fields = Fields {
+                git: field("git"),
+                path: field("path"),
+                branch: field("branch"),
+                tag: field("tag"),
+                rev: field("rev"),
+                dir: field("dir"),
+            };
+            Registry::declared(fields, &forges())
+        };
+        assert_eq!(
+            declared(&[("git", "hub:a/b"), ("tag", "v1"), ("dir", "core")]),
+            Ok(Registry::Git(Source {
+                url: "https://hub.example/a/b.git".to_owned().into(),
+                revision: Revision::Tag("v1".to_owned()),
+                dir: Some("core".to_owned().try_into().unwrap()),
+            }))
+        );
+        assert_eq!(
+            declared(&[("path", "../b/")]),
+            Ok(Registry::Path("../b".into()))
+        );
+        for (fields, why) in [
+            (&[][..], NotARegistry::Origin),
+            (&[("git", "/b"), ("path", "b")], NotARegistry::Origin),
+            (&[("git", "/b"), ("dir", "../c")], NotARegistry::Dir),
+            (&[("path", "b"), ("dir", "c")], NotARegistry::DirOfPath),
+            (
+                &[("path", "b"), ("tag", "v1")],
+                NotARegistry::RevisionOfPath,
+            ),
+        ] {
+            assert_eq!(declared(fields), Err(why), "{fields:?}");
+        }
     }
 
     #[test]

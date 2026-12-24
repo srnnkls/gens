@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use codespan_reporting::diagnostic::Diagnostic;
 use codespan_reporting::term::termcolor::NoColor;
 use gens_outputs::Definition;
+use gens_project::FieldPath;
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::{FieldDef, FieldPathElem, Record};
 use nickel_lang_core::ast::{Ast, AstAlloc, Node};
@@ -705,18 +706,14 @@ pub(crate) fn is_hidden(field: &Field) -> bool {
         .is_some_and(|metadata| metadata.not_exported)
 }
 
-/// `loqui.rust` as its names.
-pub(crate) fn accessed(ast: &Ast<'_>) -> Option<Vec<String>> {
+/// The path a variable or a field of one reads, as `loqui.rust`.
+pub(crate) fn accessed(ast: &Ast<'_>) -> Option<FieldPath> {
     match &ast.node {
-        Node::Var(name) => Some(vec![name.label().to_owned()]),
+        Node::Var(name) => Some(FieldPath::top(name.label())),
         Node::PrimOpApp {
             op: PrimOp::RecordStatAccess(field),
             args: [record],
-        } => {
-            let mut names = accessed(record)?;
-            names.push(field.label().to_owned());
-            Some(names)
-        }
+        } => Some(accessed(record)?.child(field.label())),
         _ => None,
     }
 }

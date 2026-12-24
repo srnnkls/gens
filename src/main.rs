@@ -13,8 +13,10 @@
 #![expect(clippy::print_stderr, reason = "binary: reports progress and errors")]
 #![expect(clippy::print_stdout, reason = "binary: prints what a command reports")]
 
+mod answers;
 mod ask;
 mod cache;
+mod change;
 mod cli;
 mod corelib;
 mod data;
@@ -23,10 +25,12 @@ mod files;
 mod graph;
 mod host;
 mod init;
+mod keep;
 mod locate;
 mod lock;
 mod lsp;
 mod nickel;
+mod project;
 mod registry;
 mod resolve;
 mod sources;
@@ -39,21 +43,20 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::io::IsTerminal as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
 use gens_outputs::{Basis, Settle, Terminal};
 use gens_registries::{Dir, Pins, RegistryName};
 
-use crate::ask::Prompts;
-use crate::cli::{Cli, Command, InitArgs, SyncArgs};
-use crate::init::Declared;
+use crate::change::{Before, Change};
+use crate::cli::{Cli, Command, SyncArgs};
 use crate::sync::{Action, Verdict};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
+fn run(project: &Path, command: Command) -> Result<ExitCode> {
     match command {
         Command::Trace {
             address,
@@ -87,7 +90,7 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
         }
         Command::Init(arguments) => {
             resolve::register();
-            init(project, arguments)
+            init::init(project, arguments)
         }
         Command::Lsp => {
             resolve::register();
@@ -114,18 +117,21 @@ fn run(project: &std::path::Path, command: Command) -> Result<ExitCode> {
                 return Ok(report(&synced));
             };
             let declaration = root.join(registry::DECLARATION);
-            let held = fs::read_to_string(&declaration)?;
-            match sync_keeping(&root, &declaration, &registries, &settle.0) {
+            let before = Change {
+                declaration: Before {
+                    text: Some(fs::read_to_string(&declaration)?),
+                    file: declaration,
+                },
+                lock: None,
+            };
+            match keep::sync(&root, &registries, &settle.0) {
                 Ok((synced, kept)) => {
                     for kept in &kept {
                         println!("{kept}");
                     }
                     Ok(report(&synced))
                 }
-                Err(error) => {
-                    let before = (declaration.as_path(), Some(held));
-                    Err(undo(&*error, before, None, settle.command())?.into())
-                }
+                Err(error) => Err(before.failed(&*error, settle.command())?.into()),
             }
         }
     }
@@ -160,7 +166,7 @@ fn project(given: Option<PathBuf>, command: &Command) -> Result<PathBuf> {
 }
 
 /// The nearest directory holding `gens.ncl`, from `start` up to the repository's root.
-pub(crate) fn root_of(start: &std::path::Path) -> Option<PathBuf> {
+pub(crate) fn root_of(start: &Path) -> Option<PathBuf> {
     for dir in start.ancestors() {
         if dir.join(registry::DECLARATION).is_file() {
             return Some(dir.to_owned());
@@ -179,11 +185,6 @@ fn colored() -> bool {
         && !dumb()
 }
 
-/// Whether someone can be asked: standard input and error are a terminal, not `TERM=dumb`.
-fn asking() -> bool {
-    std::io::stdin().is_terminal() && std::io::stderr().is_terminal() && !dumb()
-}
-
 fn dumb() -> bool {
     std::env::var_os("TERM").is_some_and(|term| term == "dumb")
 }
@@ -195,190 +196,6 @@ fn report(synced: &sync::Synced) -> ExitCode {
     match synced.verdict {
         Verdict::Aligned => ExitCode::SUCCESS,
         Verdict::Pending | Verdict::Conflicted | Verdict::Marked => ExitCode::FAILURE,
-    }
-}
-
-/// Syncs; to keep the values gens did not write, writes those `gens.ncl` can keep into it as
-/// overrides and syncs again, recording them as gens's; the first sync, in conflict, wrote nothing.
-fn sync_keeping(
-    root: &std::path::Path,
-    declaration: &std::path::Path,
-    registries: &BTreeMap<RegistryName, Dir>,
-    settle: &Settle,
-) -> Result<(sync::Synced, Vec<init::Kept>)> {
-    let synced = sync::sync(root, registries, Action::Apply, settle)?;
-    let Settle::Keep(_) = settle else {
-        return Ok((synced, Vec::new()));
-    };
-    let (kept, overrides) = init::keep(root, &synced.changes)?;
-    let Some(overrides) = overrides else {
-        return Ok((synced, kept));
-    };
-    let current = fs::read_to_string(declaration)?;
-    fs::write(
-        declaration,
-        format!("{}\n& {overrides}\n", current.trim_end()),
-    )?;
-    let taken = Settle::Keep(kept.iter().map(init::Kept::address).collect());
-    let again = sync::sync(root, registries, Action::Apply, &taken)?;
-    Ok((again, kept))
-}
-
-/// Fills the values `gens.ncl` leaves out, in one record after `base` with the ones `--set` gives.
-fn capture(
-    root: &std::path::Path,
-    declaration: &std::path::Path,
-    base: &str,
-    mut sets: Vec<(String, init::Term)>,
-    prompts: Option<&mut dyn Prompts>,
-) -> Result<Vec<init::Captured>> {
-    let captured = init::capture(root, prompts)?;
-    if !captured.is_empty() {
-        sets.extend(
-            captured
-                .iter()
-                .map(|captured| (captured.path.clone(), captured.value.clone())),
-        );
-        fs::write(declaration, init::with_sets(base, &sets)?)?;
-    }
-    Ok(captured)
-}
-
-/// A file's text, or nothing when the project holds no such file.
-fn held(file: &std::path::Path) -> Result<Option<String>> {
-    match fs::read_to_string(file) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{}: {error}", file.display()).into()),
-    }
-}
-
-/// Puts a file back as `held` read it.
-fn restore(file: &std::path::Path, held: Option<String>) -> std::io::Result<()> {
-    match held {
-        Some(text) => fs::write(file, text),
-        None if file.exists() => fs::remove_file(file),
-        None => Ok(()),
-    }
-}
-
-/// A file and the text it held before gens changed it, none where there was no file.
-type Before<'a> = (&'a std::path::Path, Option<String>);
-
-/// Ends a failed change of `gens.ncl`: puts it and `lock` back, unless the sync recorded values
-/// as gens's that only the changed `gens.ncl` sets. Says which, and what finishes the change.
-fn undo(
-    error: &(dyn Error + 'static),
-    declaration: Before<'_>,
-    lock: Option<Before<'_>>,
-    finish: &str,
-) -> Result<String> {
-    let (file, text) = declaration;
-    if !error.is::<sync::Recorded>() {
-        restore(file, text)?;
-        if let Some((file, text)) = lock {
-            restore(file, text)?;
-        }
-    } else if held(file)? != text {
-        return Ok(format!(
-            "{error}\ngens.ncl keeps the change; `{finish}` finishes it"
-        ));
-    }
-    Ok(format!("{error}\ngens.ncl is left as it was"))
-}
-
-fn init(project: &std::path::Path, arguments: InitArgs) -> Result<ExitCode> {
-    let InitArgs {
-        entries,
-        git,
-        path,
-        dir,
-        branch,
-        tag,
-        rev,
-        settle,
-        sets,
-        refresh,
-        yes,
-    } = arguments;
-    let declared = (git.is_some() || path.is_some()).then_some(Declared {
-        git,
-        path,
-        branch,
-        tag,
-        rev,
-        dir,
-    });
-    let root = fs::canonicalize(project)?;
-    let declaration = root.join(registry::DECLARATION);
-    let lock = root.join(lock::LOCK);
-    let held = [held(&declaration)?, held(&lock)?];
-    let name = match &declared {
-        Some(declared) => {
-            let name = graph::name(&root, &declared.registry()?)?;
-            init::identifier(&name)?;
-            Some(name)
-        }
-        None => None,
-    };
-    let entries = entries
-        .into_iter()
-        .map(|entry| entry.within(name.as_deref()))
-        .collect::<Result<Vec<_>>>()?;
-    let registry = name.as_deref().zip(declared.as_ref());
-    let source = match &held[0] {
-        Some(held) if !refresh.is_empty() => Some(init::without(&declaration, held, &refresh)?),
-        held => held.clone(),
-    };
-    let mut text = init::declaration(&declaration, source.as_deref(), registry, &entries)?;
-    if text.is_none() && !refresh.is_empty() {
-        text.clone_from(&source);
-    }
-    let base = text.clone().or_else(|| source.clone()).unwrap_or_default();
-    let sets = sets
-        .into_iter()
-        .map(|(path, value)| init::set_value(path, value))
-        .collect::<Result<Vec<_>>>()?;
-    if !sets.is_empty() {
-        text = Some(init::with_sets(&base, &sets)?);
-    }
-    if let Some(text) = &text {
-        fs::write(&declaration, text)?;
-    }
-    let mut terminal = (!yes && asking()).then_some(ask::Terminal);
-    let prompts = terminal
-        .as_mut()
-        .map(|terminal| terminal as &mut dyn Prompts);
-    let synced = capture(&root, &declaration, &base, sets, prompts).and_then(|captured| {
-        Ok((
-            captured,
-            sync_keeping(&root, &declaration, &BTreeMap::new(), &settle.0)?,
-        ))
-    });
-    match synced {
-        Ok((captured, (synced, kept))) => {
-            let written = if held[0].is_some() {
-                "replaced"
-            } else {
-                "created"
-            };
-            if text.is_some() || !kept.is_empty() || !captured.is_empty() {
-                println!("{}: {written}", registry::DECLARATION);
-            }
-            for captured in &captured {
-                println!("{captured}");
-            }
-            for kept in &kept {
-                println!("{kept}");
-            }
-            Ok(report(&synced))
-        }
-        Err(error) => {
-            let [declared, pinned] = held;
-            let before = (declaration.as_path(), declared);
-            let lock = Some((lock.as_path(), pinned));
-            Err(undo(&*error, before, lock, settle.command())?.into())
-        }
     }
 }
 

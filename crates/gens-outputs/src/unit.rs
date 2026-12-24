@@ -235,15 +235,9 @@ impl Listed {
         })
     }
 
-    /// The table as a list holds it, without the field telling it apart.
-    #[must_use]
-    pub fn among(&self, list: serde_json::Value) -> Option<serde_json::Value> {
-        let serde_json::Value::Array(tables) = list else {
-            return None;
-        };
-        let mut table = tables.into_iter().find(|table| self.names(table))?;
-        table.as_object_mut()?.remove(&self.by);
-        Some(table)
+    /// The field telling the table from the others.
+    pub(crate) fn key(&self) -> &str {
+        &self.by
     }
 }
 

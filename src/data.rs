@@ -38,7 +38,7 @@ pub(crate) fn write<T: Serialize>(root: &Path, name: &str, header: &str, data: &
 }
 
 /// Data as Nickel source.
-pub(crate) fn print<T: Serialize>(data: &T) -> Printed<String> {
+pub(crate) fn print<T: Serialize + ?Sized>(data: &T) -> Printed<String> {
     let mut printer = Printer::default();
     data.serialize(&mut printer)?;
     Ok(printer.out)
@@ -73,22 +73,6 @@ struct Printer {
 }
 
 impl Printer {
-    fn text(&mut self, text: &str) {
-        self.out.push('"');
-        for character in text.chars() {
-            match character {
-                '\\' => self.out.push_str("\\\\"),
-                '"' => self.out.push_str("\\\""),
-                '\n' => self.out.push_str("\\n"),
-                '\r' => self.out.push_str("\\r"),
-                '\t' => self.out.push_str("\\t"),
-                '%' => self.out.push_str("\\%"),
-                character => self.out.push(character),
-            }
-        }
-        self.out.push('"');
-    }
-
     fn line(&mut self) {
         self.out.push('\n');
         self.out.push_str(&"  ".repeat(self.depth));
@@ -217,12 +201,11 @@ impl<'a> Serializer for &'a mut Printer {
     }
 
     fn serialize_char(self, value: char) -> Printed {
-        self.text(value.encode_utf8(&mut [0; 4]));
-        Ok(())
+        self.serialize_str(value.encode_utf8(&mut [0; 4]))
     }
 
     fn serialize_str(self, value: &str) -> Printed {
-        self.text(value);
+        self.out.push_str(&gens_project::string(value));
         Ok(())
     }
 

@@ -12,8 +12,8 @@ use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Parser, Subcommand};
 use gens_outputs::{Address, Settle};
-
-use crate::init::Entry;
+use gens_project::Requested;
+use gens_registries::{Fields, Forges, NotARegistry, Registry};
 
 /// Keeps a project's files aligned with the packages its `gens.ncl` declares.
 #[derive(Debug, Parser)]
@@ -78,27 +78,9 @@ pub(crate) struct InitArgs {
     /// The packages to merge, as `loqui.rust`, or `rust` from the registry --git or --path
     /// declares.
     #[arg(value_name = "PACKAGE")]
-    pub(crate) entries: Vec<Entry>,
-    /// Declares a git registry, by URL or a forge's short form, as `github:srnnkls/loqui`; its
-    /// manifest names it.
-    #[arg(long, value_name = "URL", conflicts_with = "path")]
-    pub(crate) git: Option<String>,
-    /// Declares a registry in a directory, absolute or relative to the project; its manifest
-    /// names it.
-    #[arg(long, value_name = "DIR")]
-    pub(crate) path: Option<String>,
-    /// The directory inside the git repository holding the registry.
-    #[arg(long, requires = "git")]
-    pub(crate) dir: Option<String>,
-    /// The branch to follow; the repository's default branch when no revision is given.
-    #[arg(long, requires = "git", conflicts_with_all = ["tag", "rev"])]
-    pub(crate) branch: Option<String>,
-    /// The tag to pin.
-    #[arg(long, requires = "git", conflicts_with = "rev")]
-    pub(crate) tag: Option<String>,
-    /// The commit to pin.
-    #[arg(long, requires = "git")]
-    pub(crate) rev: Option<String>,
+    pub(crate) entries: Vec<Requested>,
+    #[command(flatten)]
+    pub(crate) registry: RegistryFlags,
     #[command(flatten)]
     pub(crate) settle: Settling,
     /// Sets a package value in `gens.ncl`, as `go.module=example.com/demo`; the value is a string,
@@ -113,6 +95,57 @@ pub(crate) struct InitArgs {
     /// Asks nothing in a terminal: fills the values marked `gens.Init` with their defaults.
     #[arg(short, long)]
     pub(crate) yes: bool,
+}
+
+/// The flags declaring a registry.
+#[derive(Debug, Args)]
+pub(crate) struct RegistryFlags {
+    /// Declares a git registry, by URL or a forge's short form, as `github:srnnkls/loqui`; its
+    /// manifest names it.
+    #[arg(long, value_name = "URL", conflicts_with = "path")]
+    git: Option<String>,
+    /// Declares a registry in a directory, absolute or relative to the project; its manifest
+    /// names it.
+    #[arg(long, value_name = "DIR")]
+    path: Option<String>,
+    /// The directory inside the git repository holding the registry.
+    #[arg(long, requires = "git")]
+    dir: Option<String>,
+    /// The branch to follow; the repository's default branch when no revision is given.
+    #[arg(long, requires = "git", conflicts_with_all = ["tag", "rev"])]
+    branch: Option<String>,
+    /// The tag to pin.
+    #[arg(long, requires = "git", conflicts_with = "rev")]
+    tag: Option<String>,
+    /// The commit to pin.
+    #[arg(long, requires = "git")]
+    rev: Option<String>,
+}
+
+impl RegistryFlags {
+    /// The registry the flags declare, if they do.
+    pub(crate) fn declared(self, forges: &Forges) -> Result<Option<Registry>, NotARegistry> {
+        let Self {
+            git,
+            path,
+            dir,
+            branch,
+            tag,
+            rev,
+        } = self;
+        if git.is_none() && path.is_none() {
+            return Ok(None);
+        }
+        let fields = Fields {
+            git,
+            path,
+            branch,
+            tag,
+            rev,
+            dir,
+        };
+        Registry::declared(fields, forges).map(Some)
+    }
 }
 
 /// The flag saying how a sync settles the values the files hold that gens did not write, or lack
