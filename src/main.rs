@@ -38,12 +38,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
-use gens_outputs::{Basis, Settle, Terminal};
+use gens_outputs::{Basis, Terminal};
 use gens_project::DECLARATION;
 use gens_registries::{Dir, Pins, RegistryName};
 
 use crate::change::{Before, Change};
-use crate::cli::{Cli, Command, ResolveArgs, SyncArgs, TraceArgs, UpdateArgs};
+use crate::cli::{Cli, Command, ResolveArgs, Settling, SyncArgs, TraceArgs, UpdateArgs};
 use crate::sync::{Action, Verdict};
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
@@ -104,10 +104,10 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
             }
             let registries = replaced(registries)?;
             let root = fs::canonicalize(project)?;
-            let Settle::Keep(_) = settle.0 else {
-                let synced = sync::sync(&root, &registries, action, &settle.0)?;
+            if settle != Settling::Keep {
+                let synced = sync::sync(&root, &registries, action, &settle.first())?;
                 return Ok(report(&synced));
-            };
+            }
             let before = Change {
                 declaration: Before {
                     text: Some(fs::read_to_string(root.join(DECLARATION))?),
@@ -116,7 +116,7 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
                 },
                 lock: None,
             };
-            match keep::sync(&root, &registries, &settle.0) {
+            match keep::sync(&root, &registries, settle) {
                 Ok((synced, kept)) => {
                     for kept in &kept {
                         println!("{kept}");

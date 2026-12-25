@@ -256,17 +256,16 @@ fn what_keep_set_is_recorded_though_another_value_conflicts() -> TestResult {
         "edition = \"2024\"\nlicense = \"MIT\"\nname = \"mine\"\n",
     )];
     let state = State::default();
-    for (kept, records) in [
-        (BTreeSet::new(), None),
+    for (settle, records) in [
+        (Settle::Adopt, None),
         (
-            BTreeSet::from(["a.toml#edition".parse()?]),
+            Settle::Keep(BTreeSet::from(["a.toml#edition".parse()?])),
             Some(vec![
                 ("edition".to_owned(), Acquired::Adopted),
                 ("license".to_owned(), Acquired::Adopted),
             ]),
         ),
     ] {
-        let settle = Settle::Keep(kept);
         let Decided::Conflicted {
             changes,
             recorded: state,

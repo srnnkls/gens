@@ -7,7 +7,6 @@
     clippy::print_stderr
 )]
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Args, FromArgMatches, Parser, Subcommand};
@@ -159,34 +158,40 @@ impl RegistryFlags {
 
 /// The flag saying how a sync settles the values the files hold that gens did not write, or lack
 /// though it did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Settling(pub(crate) Settle);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Settling {
+    Leave,
+    Keep,
+    Replace,
+    Adopt,
+    Merge,
+}
 
 impl Settling {
     const GROUP: &str = "settle";
 
-    const FLAGS: [(Settle, &str, &str); 4] = [
+    const FLAGS: [(Self, &str, &str); 4] = [
         (
-            Settle::Keep(BTreeSet::new()),
+            Self::Keep,
             "keep",
             "Settles each conflict toward the file: writes the file's value into `gens.ncl` as an \
              override, and records it as gens's; records values that already agree too",
         ),
         (
-            Settle::Replace,
+            Self::Replace,
             "replace",
             "Settles each conflict toward the package: records the value as gens's and writes the \
              package's over the file's, or where the file lacks it; records values that already \
              agree too",
         ),
         (
-            Settle::Adopt,
+            Self::Adopt,
             "adopt",
             "Records as gens's the values the files already hold where packages declare the same, \
              writing nothing; leaves conflicts as they are",
         ),
         (
-            Settle::Merge,
+            Self::Merge,
             "merge",
             "Keeps the edits of each file gens writes whole and merges what its package changes \
              into it, now and from then on; leaves conflicts over values as they are",
@@ -196,13 +201,23 @@ impl Settling {
 
 impl Settling {
     /// The `gens sync` settling values the same way.
-    pub(crate) fn command(&self) -> &'static str {
-        match self.0 {
-            Settle::Leave => "gens sync",
-            Settle::Keep(_) => "gens sync --keep",
-            Settle::Replace => "gens sync --replace",
-            Settle::Adopt => "gens sync --adopt",
-            Settle::Merge => "gens sync --merge",
+    pub(crate) fn command(self) -> &'static str {
+        match self {
+            Self::Leave => "gens sync",
+            Self::Keep => "gens sync --keep",
+            Self::Replace => "gens sync --replace",
+            Self::Adopt => "gens sync --adopt",
+            Self::Merge => "gens sync --merge",
+        }
+    }
+
+    /// How the first sync settles them: `gens.ncl` keeps no value before it.
+    pub(crate) fn first(self) -> Settle {
+        match self {
+            Self::Leave => Settle::Leave,
+            Self::Keep | Self::Adopt => Settle::Adopt,
+            Self::Replace => Settle::Replace,
+            Self::Merge => Settle::Merge,
         }
     }
 }
@@ -230,7 +245,7 @@ impl FromArgMatches for Settling {
         let given = Self::FLAGS
             .into_iter()
             .find_map(|(settle, name, _)| matches.get_flag(name).then_some(settle));
-        Ok(Self(given.unwrap_or(Settle::Leave)))
+        Ok(given.unwrap_or(Self::Leave))
     }
 
     fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
@@ -252,9 +267,7 @@ fn named<T: From<String>>(argument: &str) -> Result<(String, T), String> {
 mod tests {
     use clap::{CommandFactory, Parser as _};
 
-    use std::collections::BTreeSet;
-
-    use super::{Cli, Command, Settle};
+    use super::{Cli, Command, Settling};
 
     #[test]
     fn cli_is_well_formed() {
@@ -266,16 +279,16 @@ mod tests {
         let settle = |flags: &[&str]| {
             let arguments = ["gens", "sync"].iter().chain(flags);
             match Cli::try_parse_from(arguments).ok()?.command {
-                Command::Sync(sync) => Some(sync.settle.0),
+                Command::Sync(sync) => Some(sync.settle),
                 _ => None,
             }
         };
-        assert_eq!(settle(&[]), Some(Settle::Leave));
+        assert_eq!(settle(&[]), Some(Settling::Leave));
         for (way, flag) in [
-            (Settle::Keep(BTreeSet::new()), "--keep"),
-            (Settle::Replace, "--replace"),
-            (Settle::Adopt, "--adopt"),
-            (Settle::Merge, "--merge"),
+            (Settling::Keep, "--keep"),
+            (Settling::Replace, "--replace"),
+            (Settling::Adopt, "--adopt"),
+            (Settling::Merge, "--merge"),
         ] {
             assert_eq!(settle(&[flag]), Some(way));
         }
