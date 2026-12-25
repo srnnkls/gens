@@ -72,6 +72,14 @@ m.toml#t.c: created 3, kit default
 }
 ```
 
+A first sync leaves the file though it writes nothing else; an editor knows the project by it:
+
+```scrut
+$ mkdir nothing && echo '{}' > nothing/gens.ncl && gens -C nothing sync && cat nothing/.gens/state.ncl
+# Written by gens sync: what it wrote into each file, and where each value came from.
+{}
+```
+
 Each file below is that one with an edit. `without` takes a line out of a table, `with` puts one
 in, and `check` asks what a sync would do.
 
