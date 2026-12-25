@@ -443,7 +443,7 @@ mod tests {
             cut(vec![at("format.keep = 1")])
         );
         let around = cut(vec![record.clone()]);
-        for inside in ["format.width = 80", "format.tabs = true", "80"] {
+        for inside in ["{\n", "format.width = 80", "format.tabs = true", "80"] {
             assert_eq!(cut(vec![at(inside), record.clone()]), around, "{inside}");
         }
     }

@@ -327,6 +327,23 @@ mod tests {
     }
 
     #[test]
+    fn the_project_is_walked_only_for_a_pattern() {
+        let dir = tempfile::tempdir().unwrap();
+        let unwalkable = dir.path().join("gone");
+        let by_name = LookupNames {
+            files: named(["go.mod"]),
+            ..LookupNames::default()
+        };
+        let found = look_up(&unwalkable, by_name).unwrap();
+        assert_eq!(found.files["go.mod"], None);
+        let by_pattern = LookupNames {
+            paths: named(["*.mod"]),
+            ..LookupNames::default()
+        };
+        assert!(look_up(&unwalkable, by_pattern).is_err());
+    }
+
+    #[test]
     fn a_star_stays_within_a_directory() {
         let texts = ["*/a.md", "**/a.md"].map(|text| Pattern::new(text).unwrap());
         let at = |path: &str| matching(&texts, Path::new(path)).collect::<Vec<_>>();

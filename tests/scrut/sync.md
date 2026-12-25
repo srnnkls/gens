@@ -1287,6 +1287,35 @@ NOTES.md
 gens.ncl
 ```
 
+A file of values gens created goes with them, unless it holds something of the project's by then.
+
+```scrut
+$ mkdir outgrown && echo '{ own.outputs = { "gone.toml".x = 1, "noted.toml".x = 1, "ours.json".x = 1, "ours.toml".x = 1 } }' > outgrown/gens.ncl && gens -C outgrown sync
+gone.toml#x: created 1, from no registry entry
+noted.toml#x: created 1, from no registry entry
+ours.json#x: created 1, from no registry entry
+ours.toml#x: created 1, from no registry entry
+```
+
+```scrut
+$ echo '# By hand.' >> outgrown/noted.toml && echo 'y = 2' >> outgrown/ours.toml && echo '{ "x": 1, "y": 2 }' > outgrown/ours.json && echo '{}' > outgrown/gens.ncl && gens -C outgrown sync
+gone.toml#x: removed 1, from no registry entry
+noted.toml#x: removed 1, from no registry entry
+ours.json#x: removed 1, from no registry entry
+ours.toml#x: removed 1, from no registry entry
+```
+
+```scrut
+$ ls outgrown && cat outgrown/noted.toml outgrown/ours.json outgrown/ours.toml
+gens.ncl
+noted.toml
+ours.json
+ours.toml
+# By hand.
+{ "y": 2 }
+y = 2
+```
+
 A seed no output writes any more goes while it holds what gens wrote, as when a project's license
 terms change.
 

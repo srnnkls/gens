@@ -108,6 +108,55 @@ $ echo '# mine' >> "$project/rustfmt.toml" && asks hover "$rustfmt" '[2, 3]' | l
 null
 ```
 
+Nor of what lies past the end of a line:
+
+```scrut
+$ asks hover "$rustfmt" '[0, 99]' | lsp | jq -c '.result'
+null
+```
+
+A hover tells of the text the editor holds, not of the one on the disk:
+
+```scrut
+$ { opens "$rustfmt" <(sed 's/90/80/' "$project/rustfmt.toml"); asks hover "$rustfmt" '[1, 0]'; } | lsp | jq -r 'select(.id).result.contents.value' | head -1
+`80`, set in [gens.ncl:4](/project/gens.ncl#L4), edited to 80 since gens wrote it; gens would write 90
+```
+
+One element of a list is a value of its own:
+
+```scrut
+$ mkdir listing && echo '{ own.outputs."tool.toml".names = ["x", "y"] }' > listing/gens.ncl && gens -C listing sync && perl -pi -e 's/"y"/"mine", "y"/' listing/tool.toml && cat listing/tool.toml
+tool.toml#names[="x"]: created "x", from no registry entry
+tool.toml#names[="y"]: created "y", from no registry entry
+names = ["x", "mine", "y"]
+```
+
+```scrut
+$ for at in 10 16 24; do asks hover "$here/listing/tool.toml" "[0, $at]"; done | lsp | jq -r '.result.contents.value | tostring | split("\n")[0]'
+`"x"`, from no registry entry, as gens wrote it
+null
+`"y"`, from no registry entry, as gens wrote it
+```
+
+So is one table of a keyed list, told from the project's by what it holds:
+
+```scrut
+$ mkdir keyed && echo 'let gens = import gens in { own.outputs."tool.toml".rules | gens.Keyed "id" = { one.level = "warn" } }' > keyed/gens.ncl && gens -C keyed sync && printf '[[rules]]\nid = "mine"\n\n' | cat - keyed/tool.toml > tool.toml && mv tool.toml keyed/ && cat keyed/tool.toml
+tool.toml#rules[id="one"]: created { id = "one", level = "warn" }, from no registry entry
+[[rules]]
+id = "mine"
+
+[[rules]]
+id = "one"
+level = "warn"
+```
+
+```scrut
+$ for line in 1 5; do asks hover "$here/keyed/tool.toml" "[$line, 0]"; done | lsp | jq -r '.result.contents.value | tostring | split("\n")[0]'
+null
+`{ id = "one", level = "warn" }`, from no registry entry, as gens wrote it
+```
+
 A hover on a table tells how many values gens wrote into it, and each of them:
 
 ```scrut
@@ -224,6 +273,23 @@ A document opened again without the error clears it:
 
 ```scrut
 $ { opens "$gens" broken.ncl; closes "$gens"; opens "$gens" "$project/gens.ncl"; } | lsp | jq -c '.params.diagnostics | length'
+2
+0
+```
+
+Typing is no reason to evaluate; the pause after it is. The errors come and go without a file saved
+or asked about:
+
+```scrut
+$ changes() { jq -nc --arg uri "$1" --rawfile text "$2" '{method: "textDocument/didChange", params: {textDocument: {uri: $uri, version: 2}, contentChanges: [{text: $text}]}}'; }
+```
+
+```scrut
+$ published() { for _ in $(seq 200); do [ "$(grep -c publishDiagnostics heard)" -ge "$1" ] && return; sleep 0.1; done; echo "published nothing more"; }
+```
+
+```scrut
+$ mkfifo typed && { gens lsp < typed > heard & } && exec 3> typed && { echo '{"id":0,"method":"initialize","params":{"capabilities":{}}}'; echo '{"method":"initialized","params":{}}'; opens "$gens" broken.ncl; } | frame >&3; published 1; changes "$gens" "$project/gens.ncl" | frame >&3; published 2; { echo '{"id":1,"method":"shutdown"}'; echo '{"method":"exit"}'; } | frame >&3; exec 3>&-; wait; perl -0777 -pe 's/Content-Length: \d+\r\n\r\n/\n/g' heard | jq -c 'select(.method).params.diagnostics | length'
 2
 0
 ```
