@@ -970,6 +970,56 @@ $ grep -c 'values = {' limited/gens.ncl && gens -C limited sync --check
 1
 ```
 
+A number beyond the range of a float is refused, also inside a list or a record, and `gens.ncl`
+stays as it is. An optional value is left out.
+
+```scrut
+$ mkdir -p beyond/most beyond/rates beyond/spare && echo '{ name = "beyond", packages = { most = "most", rates = "rates", spare = "spare" } }' > beyond/gens.ncl
+```
+
+```scrut
+$ cat > beyond/most/main.ncl <<'NCL'
+> let gens = import gens in
+> { most = { value | Number | gens.Init | default = 1e400, outputs."most.json" = { value = most.value } } }
+> NCL
+```
+
+```scrut
+$ cat > beyond/rates/main.ncl <<'NCL'
+> let gens = import gens in
+> { rates = { values | gens.Init | default = { least = 1, each = [2, -1e400] }, outputs."rates.json" = rates.values } }
+> NCL
+```
+
+```scrut
+$ cat > beyond/spare/main.ncl <<'NCL'
+> let gens = import gens in
+> { spare = { value | Number | optional | gens.Init | default = 1e400, name | default = "spare", outputs."spare.json" = { name = spare.name } } }
+> NCL
+```
+
+```scrut
+$ mkdir over && gens -C over init --path ../beyond most 2>&1; ls over
+error: most.value: gens init cannot fill it; set it in gens.ncl, or with `gens init --set most.value=…`
+most.value: the number lies beyond the range of a float
+gens.ncl is left as it was
+```
+
+```scrut
+$ printf 'let beyond = import beyond in\n{ registries.beyond.path = "../beyond" }\n& beyond.rates\n' > over/gens.ncl && cp over/gens.ncl over.ncl && gens -C over init 2>&1; cmp over/gens.ncl over.ncl && ls over
+error: rates.values: gens init cannot fill it; set it in gens.ncl, or with `gens init --set rates.values=…`
+rates.values.each: the number lies beyond the range of a float
+gens.ncl is left as it was
+gens.ncl
+```
+
+```scrut
+$ mkdir spared && gens -C spared init --path ../beyond spare 2>&1
+warning: spare.value: gens init leaves it out: spare.value: the number lies beyond the range of a float; set it in gens.ncl, or with `gens init --set spare.value=…`
+gens.ncl: created
+spare.json#name: created "spare", beyond default
+```
+
 `PATH:=TERM` sets a value as Nickel, where `PATH=VALUE` sets a string.
 
 ```scrut

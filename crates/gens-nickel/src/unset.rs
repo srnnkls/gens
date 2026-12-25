@@ -98,14 +98,13 @@ impl Unfilled {
             let Some((default, value)) = unset.init else {
                 continue;
             };
-            let given = match self.nickel.deep(value) {
-                Ok(value) => Ok(project::evaluated(&value)?),
-                Err(error) => {
-                    let report = error.to_string();
-                    let headline = nickel::headline(&report).to_owned();
-                    Err(Failure { headline, report })
-                }
-            };
+            let given = self.nickel.deep(value);
+            let given = given.and_then(|value| project::evaluated(&unset.path, &value));
+            let given = given.map_err(|error| {
+                let report = error.to_string();
+                let headline = nickel::headline(&report).to_owned();
+                Failure { headline, report }
+            });
             let value = FromHost {
                 path: unset.path,
                 default,

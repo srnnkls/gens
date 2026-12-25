@@ -188,10 +188,11 @@ pub fn expression(path: &FieldPath, source: String) -> Result<Term> {
     Ok(Term::Source(source))
 }
 
-/// A completely evaluated value.
-pub(crate) fn evaluated(value: &NickelValue) -> Result<Term> {
+/// The completely evaluated value at a path.
+pub(crate) fn evaluated(path: &FieldPath, value: &NickelValue) -> Result<Term> {
     if let Some(variant) = value.as_enum_variant() {
-        let data = variant.arg.as_ref().map(evaluated).transpose()?;
+        let data = variant.arg.as_ref();
+        let data = data.map(|data| evaluated(path, data)).transpose()?;
         return Ok(Term::Variant(
             variant.tag.label().to_owned(),
             data.map(Box::new),
@@ -200,7 +201,7 @@ pub(crate) fn evaluated(value: &NickelValue) -> Result<Term> {
     if value.as_record().is_some() {
         return nickel::fields(value)
             .filter_map(|(name, field)| Some((name, field.value.as_ref()?)))
-            .map(|(name, value)| Ok((name.to_owned(), evaluated(value)?)))
+            .map(|(name, value)| Ok((name.to_owned(), evaluated(&path.child(name), value)?)))
             .collect::<Result<_>>()
             .map(Term::Record);
     }
@@ -209,9 +210,13 @@ pub(crate) fn evaluated(value: &NickelValue) -> Result<Term> {
             .into_opt()
             .into_iter()
             .flat_map(|array| array.array.iter())
-            .map(evaluated)
+            .map(|element| evaluated(path, element))
             .collect::<Result<_>>()
             .map(Term::Array);
+    }
+    let number = value.as_number();
+    if number.is_some_and(|number| !number.to_f64().is_finite()) {
+        return Err(Error::TooLarge(path.clone()));
     }
     Ok(exported(serde_json::to_value(value)?))
 }
@@ -271,7 +276,7 @@ mod tests {
         let mut nickel = Nickel::default();
         let mut read = |text: String| -> Result<Term> {
             let value = nickel.load_text(Path::new("term"), text)?;
-            evaluated(&nickel.deep(value)?)
+            evaluated(&FieldPath::top("term"), &nickel.deep(value)?)
         };
         let term = read(source.to_owned())?;
         assert_eq!(read(term.to_string())?, term);
