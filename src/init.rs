@@ -51,7 +51,7 @@ pub(crate) fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {
     let mut draft = match before.declaration.text.clone() {
         Some(text) => {
             let spans = project::refilled(&declaration, &text, &refresh)?;
-            let cleared = Cleared::new(text, spans);
+            let cleared = Cleared::new(text, spans)?;
             let top = project::top_level(&declaration, cleared.text(), &forges)?;
             Draft::of(cleared, &top, named.as_ref(), &entries)?
         }

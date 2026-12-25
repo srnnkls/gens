@@ -27,7 +27,8 @@ mod term;
 
 pub use captured::{Captured, Failure, Filled, FromHost, Giver, LeftOut, Unfillable, settable};
 pub use declaration::{
-    Cleared, Draft, ImportName, InitError, Named, NotImportable, SetTwice, TopLevel, merged,
+    Cleared, Draft, ImportName, InitError, Misplaced, Named, NotImportable, SetTwice, TopLevel,
+    merged,
 };
 pub use ending::{Ending, Recorded};
 pub use entry::{Entry, NoRegistry, Requested};
