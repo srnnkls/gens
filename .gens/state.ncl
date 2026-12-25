@@ -697,7 +697,7 @@
         "bans.deny[crate=\"gens-nickel\"]" = { owned = "d302ae98274c527e21c5b566bc4b5182f34b054848cd7459c69dfb0c8f03dfc0" },
         "bans.deny[crate=\"gens-outputs\"]" = { owned = "c160b07386a034ec9c6996e5b2fb4d9d32749a673acc2c39a629d491b65936ce" },
         "bans.deny[crate=\"gens-project\"]" = { owned = "0ef7b2c68bd569a437a0c8062280685e2614d94a4e2c8f8f14290d84f9e1a936" },
-        "bans.deny[crate=\"gens-registries\"]" = { owned = "491e5fd60af3e544493e262351769c98d62539394adce4847cb5f0e7eda09ddb" },
+        "bans.deny[crate=\"gens-registries\"]" = { owned = "2dcb575b6d9520dbd5fd6381148ea366876773a5aa12d49486a2e39b13a8f535" },
         "bans.multiple-versions" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
         "bans.wildcards" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
         "graph.all-features" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },

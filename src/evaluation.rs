@@ -12,7 +12,7 @@ use gens_nickel::{
     lookup_names, manifest_in, project,
 };
 use gens_outputs::{Declaration, NotMerged, Overlap, Packages, Places, Proposals, Provenance};
-use gens_project::{BadLookup, DECLARATION, FILES, GLOB, Lookups, PATHS};
+use gens_project::{DECLARATION, FILES, GLOB, PATHS};
 use gens_registries::{
     Dir, FilePath, Graph, MIN_VERSION, MinVersion, NeedsNewer, NotAVersion, Pins, Registry,
     RegistryName, Unfit,
@@ -34,8 +34,6 @@ pub(crate) enum Unevaluated {
     Unreadable(NotAVersion),
     #[error("this project {0}")]
     Older(NeedsNewer),
-    #[error(transparent)]
-    Lookup(#[from] BadLookup),
     #[error(transparent)]
     Files(#[from] LookUpError),
     #[error(transparent)]
@@ -67,7 +65,6 @@ impl Unevaluated {
             Self::Nickel(error) => error.report(),
             Self::Unreadable(_)
             | Self::Older(_)
-            | Self::Lookup(_)
             | Self::Files(_)
             | Self::Unlisted(_)
             | Self::Unprintable(_)
@@ -181,8 +178,7 @@ pub(crate) fn imports(
     for (_, found) in &graph {
         sources.extend(self::sources(paths::of_dir(&found.dir))?);
     }
-    let lookups = Lookups::try_from(lookup_names(&mut nickel, &sources)?)?;
-    let found = gens_files::look_up(root, &lookups)?;
+    let found = gens_files::look_up(root, lookup_names(&mut nickel, &sources)?)?;
     let host = host::serve(root, access)?;
     let dir = project_dir(root)?;
     let generated: Vec<Generated> = generated::lookups(&found)?
@@ -214,7 +210,7 @@ pub(crate) fn imports(
         top_level,
         packages,
         generated,
-        read: lookups.read(&found),
+        read: found.read(),
     })
 }
 

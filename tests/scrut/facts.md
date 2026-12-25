@@ -137,6 +137,19 @@ $ grep version tool/release.json
   "version": "1.4.2"
 ```
 
+A name that leads out of the project, or a pattern gens cannot read, fails. gens tells of one at a
+time: files first, then `gens.glob`, then `gens.paths`.
+
+```scrut
+$ mkdir leading && for read in 'gens.files."../VERSION"' 'gens.glob."/etc/*.md"' 'gens.paths."docs/***"' '[gens.paths."../*", gens.glob."docs/***"]' '[gens.paths."docs/***", gens.glob."../*"]'; do echo "let gens = import gens in { own.outputs.\"a.json\".a = $read }" > leading/gens.ncl && gens -C leading sync 2>&1; done
+error: `files."../VERSION"`: gens reads files inside the project only
+error: `glob."/etc/*.md"`: gens reads files inside the project only
+error: `paths."docs/***"`: Pattern syntax error near position 7: wildcards are either regular `*` or recursive `**`
+error: `glob."docs/***"`: Pattern syntax error near position 7: wildcards are either regular `*` or recursive `**`
+error: `glob."../*"`: gens reads files inside the project only
+[1]
+```
+
 ## Cargo's members
 
 `gens.facts.cargo` reads a workspace's members as Cargo does, from `gens.glob."**/Cargo.toml"`

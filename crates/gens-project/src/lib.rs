@@ -33,7 +33,7 @@ pub use declaration::{
 pub use ending::{Ending, Recorded};
 pub use entry::{Entry, NoRegistry, Requested};
 pub use kept::{Held, Kept, keep};
-pub use lookups::{BadLookup, FILES, Found, GLOB, LookupNames, Lookups, PATHS};
+pub use lookups::{FILES, Found, GLOB, LeadsOut, LookupNames, PATHS, Pattern, file_inside};
 pub use nickel::{field_name, string, tag_name};
 pub use path::{FieldPath, MalformedPath};
 pub use question::{
