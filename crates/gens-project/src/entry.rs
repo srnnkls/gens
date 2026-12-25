@@ -1,7 +1,7 @@
 //! The packages a project's `gens.ncl` merges.
 
-use std::fmt;
-use std::str::FromStr;
+use core::fmt;
+use core::str::FromStr;
 
 use gens_registries::RegistryName;
 
@@ -87,6 +87,8 @@ impl FromStr for Requested {
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::ToString as _;
+
     use super::*;
 
     #[test]

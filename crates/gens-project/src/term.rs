@@ -1,8 +1,12 @@
 //! The values gens writes into a project's `gens.ncl`.
 
-use std::collections::BTreeMap;
-use std::collections::btree_map::Entry as Slot;
-use std::fmt;
+use alloc::borrow::ToOwned as _;
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::collections::btree_map::Entry as Slot;
+use alloc::string::{String, ToString as _};
+use alloc::vec::Vec;
+use core::fmt;
 
 use gens_outputs::{Finite, Value};
 
@@ -62,7 +66,7 @@ impl Layout {
     fn inner(self) -> Self {
         match self {
             Self::Line => Self::Line,
-            Self::Lines(depth) => Self::Lines(depth + 1),
+            Self::Lines(depth) => Self::Lines(depth.saturating_add(1)),
         }
     }
 }
@@ -139,16 +143,17 @@ fn enclose<'a>(
         out.push(close);
         return;
     }
+    let inner = layout.inner();
     for (index, (name, value)) in items.enumerate() {
-        match layout {
+        match inner {
             Layout::Line => out.push_str(if index == 0 { " " } else { ", " }),
-            Layout::Lines(depth) => start_line(out, depth + 1),
+            Layout::Lines(depth) => start_line(out, depth),
         }
         if let Some(name) = name {
             out.push_str(&field_name(name));
             out.push_str(" = ");
         }
-        value.write(out, layout.inner());
+        value.write(out, inner);
         match layout {
             Layout::Line => {}
             Layout::Lines(_) => out.push(','),
@@ -242,6 +247,8 @@ impl fmt::Display for Settings {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec;
+
     use gens_outputs::HeldValue;
 
     use super::*;

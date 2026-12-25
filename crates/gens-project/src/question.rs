@@ -3,9 +3,14 @@
 //! again, with the reason. Each [`Step`] waits for one thing: a person's answer, whether the
 //! contracts take it, or what data a tag holds.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::vec;
+use alloc::borrow::ToOwned as _;
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::fmt;
 
 use crate::path::FieldPath;
 use crate::term::Term;
@@ -82,7 +87,7 @@ impl Variants {
     }
 
     fn iter(&self) -> impl Iterator<Item = &Variant> {
-        std::iter::once(&self.first).chain(&self.rest)
+        core::iter::once(&self.first).chain(&self.rest)
     }
 }
 
@@ -620,6 +625,9 @@ impl<F: Clone> Opening<F> {
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::{String, ToString as _};
+    use alloc::vec;
+
     use super::*;
 
     enum Reply {

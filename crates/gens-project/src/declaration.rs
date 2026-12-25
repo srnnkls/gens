@@ -2,9 +2,12 @@
 //! registry is found only through `let` bodies and `&`, so a package appended as `& loqui.python`
 //! is merged at the top level.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Range;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cmp::Reverse;
+use core::ops::Range;
 
 use gens_registries::{Registry, RegistryName, Revision};
 
@@ -110,10 +113,13 @@ impl Cleared {
         spans.dedup_by(|span, around| span.start < around.end);
         let mut text = held.clone();
         for span in spans.into_iter().rev() {
-            let rest = text[span.end..].trim_start_matches([',', ' ']);
-            let rest = rest.strip_prefix('\n').unwrap_or(rest);
-            let end = text.len() - rest.len();
-            text.replace_range(span.start..end, "");
+            let around = (text.get(..span.start), text.get(span.end..));
+            let (Some(before), Some(after)) = around else {
+                continue;
+            };
+            let after = after.trim_start_matches([',', ' ']);
+            let after = after.strip_prefix('\n').unwrap_or(after);
+            text = format!("{before}{after}");
         }
         Self { held, text }
     }
@@ -272,6 +278,10 @@ fn merges(entries: &[Entry]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use alloc::borrow::ToOwned as _;
+    use alloc::string::ToString as _;
+    use alloc::vec;
+
     use crate::term::Term;
     use gens_registries::Source;
 

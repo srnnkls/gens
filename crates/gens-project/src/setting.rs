@@ -1,6 +1,8 @@
 //! A value `gens init --set` gives.
 
 use crate::path::{FieldPath, MalformedPath};
+use alloc::borrow::ToOwned as _;
+use alloc::string::String;
 
 /// A value `--set` gives, and where `gens.ncl` sets it.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,7 +1,10 @@
 //! Where a value lies in a project's `gens.ncl`.
 
-use std::fmt;
-use std::str::FromStr;
+use alloc::borrow::ToOwned as _;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt;
+use core::str::FromStr;
 
 use crate::nickel::field_name;
 
@@ -43,7 +46,7 @@ impl FieldPath {
 
     /// The names, outermost first.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        std::iter::once(&self.first)
+        core::iter::once(&self.first)
             .chain(&self.rest)
             .map(String::as_str)
     }
@@ -99,6 +102,8 @@ impl fmt::Display for FieldPath {
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::ToString as _;
+
     use super::*;
 
     #[test]
