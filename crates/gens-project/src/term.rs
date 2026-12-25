@@ -262,6 +262,7 @@ impl fmt::Display for Settings {
 
 #[cfg(test)]
 mod tests {
+    use gens_outputs::HeldValue;
     use serde_json::json;
 
     use super::*;
@@ -312,6 +313,26 @@ mod tests {
         ] {
             assert_eq!(Term::from(number).to_string(), written);
         }
+    }
+
+    #[test]
+    fn a_declared_value_is_written_as_nickel_reads_it() {
+        let written = |held| Term::from(Value::try_from(held).unwrap()).to_string();
+        let number = HeldValue::List(vec![
+            HeldValue::Null,
+            HeldValue::Float(2.0),
+            HeldValue::Float(0.1),
+            HeldValue::Integer(-3),
+        ]);
+        let fields = [
+            ("on".to_owned(), HeldValue::Boolean(true)),
+            ("rates".to_owned(), number),
+            ("own url".to_owned(), HeldValue::Text("a\"b".to_owned())),
+        ];
+        assert_eq!(
+            written(HeldValue::Table(fields.into())),
+            r#"{ on = true, "own url" = "a\"b", rates = [ null, 2, 0.1, -3 ] }"#
+        );
     }
 
     #[test]
