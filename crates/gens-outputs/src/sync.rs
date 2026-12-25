@@ -6,8 +6,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use meros::{
-    AppliedTarget, ApplyError, Cause, Force, Outcome, Plan, Policy, Record, Target, TargetPlan,
-    UnitKey, Value, ValueCause,
+    AppliedTarget, ApplyError, Cause, Entry, Force, Outcome, Plan, Policy, Record, Target,
+    TargetPlan, UnitKey, Value, ValueCause,
 };
 
 use crate::address::{Address, Extent};
@@ -16,7 +16,7 @@ use crate::file::{FileError, ProjectFile};
 use crate::held::HeldValues;
 use crate::origin::Lineage;
 use crate::output::Holds;
-use crate::state::{Acquired, State, Written, WrittenUnit, WrittenValues};
+use crate::state::{Acquired, State, Whence, Written, WrittenUnit, WrittenValues};
 use crate::target;
 use crate::text::{PlannedText, TextChange, TextConflict, WholeFile, Wrote};
 use crate::trace::{Line, Offset, Reader, TextPart, UnitPart};
@@ -66,6 +66,9 @@ pub enum SyncError {
     /// meros takes no value at a declared unit's keys.
     #[error(transparent)]
     Path(#[from] meros::PathError),
+    /// meros has no key for a unit gens wrote.
+    #[error(transparent)]
+    Key(#[from] meros::UnitKeyError),
     /// A file cannot be read as its format, or its declaration is none.
     #[error(transparent)]
     Read(#[from] meros::ReadError),
@@ -322,7 +325,7 @@ impl<'a> Sync<'a> {
     ) -> Result<Self, SyncError> {
         for (file, written) in state {
             let holds_values = match written {
-                Written::Values(values) => !values.record.entries.is_empty(),
+                Written::Values(values) => !values.is_empty(),
                 Written::Whole(_) => false,
             };
             if holds_values && declaration.whole(file).is_some() {
@@ -601,35 +604,39 @@ impl<'a> Sync<'a> {
         let adopted: Vec<&UnitPath> = last
             .into_iter()
             .flat_map(|last| &last.units)
-            .filter(|(_, written)| written.acquired == Acquired::Adopted)
+            .filter(|(_, written)| written.acquired() == Acquired::Adopted)
             .map(|(unit, _)| unit)
             .collect();
         let mut units = BTreeMap::new();
         let mut registries = BTreeMap::new();
-        for (key, entry) in &record.entries {
-            let unit = UnitPath::try_from(key)?;
-            let Some(lineage) = lineage(&unit, declared, last) else {
-                continue;
+        for (key, entry) in record.entries {
+            let unit = UnitPath::try_from(&key)?;
+            let from = match lineage(&unit, declared, last) {
+                Some(lineage) => {
+                    if let Some(registry) = lineage.registry {
+                        registries.insert(lineage.origin.package().clone(), registry);
+                    }
+                    let owned = matches!(entry, Entry::Owned { .. });
+                    Whence::Recorded {
+                        origin: lineage.origin,
+                        source: lineage.source,
+                        acquired: if owned && untouched.adopts(file, &key, &unit, &adopted) {
+                            Acquired::Adopted
+                        } else {
+                            Acquired::Wrote
+                        },
+                    }
+                }
+                None => Whence::Unrecorded,
             };
-            let owned = matches!(entry, meros::Entry::Owned { .. });
-            let written = WrittenUnit {
-                source: lineage.source,
-                acquired: if owned && untouched.adopts(file, key, &unit, &adopted) {
-                    Acquired::Adopted
-                } else {
-                    Acquired::Wrote
-                },
-                origin: lineage.origin,
-            };
-            if let Some(registry) = lineage.registry {
-                registries.insert(written.origin.package().clone(), registry);
-            }
-            units.insert(unit, written);
+            units.insert(unit, WrittenUnit { entry, from });
         }
         Ok(Some(WrittenValues {
             format,
-            record,
             units,
+            unaddressed: BTreeMap::new(),
+            comments: record.comments,
+            made: record.containers,
             registries,
             containers: target::containers(declared, last),
             created,
@@ -648,7 +655,7 @@ pub(crate) fn unit_changes(
     outcomes
         .map(|(key, outcome)| {
             let unit = UnitPath::try_from(key)?;
-            let recorded = last.is_some_and(|last| last.record.entries.contains_key(key));
+            let recorded = last.is_some_and(|last| last.units.contains_key(&unit));
             let change = match refused.get(&unit) {
                 Some(reason) => Some(UnitChange::refused(reason)),
                 None => UnitChange::of(outcome, recorded),
@@ -714,17 +721,19 @@ fn crowded(
     let Some(table) = held.at(&parent.clone().into())? else {
         return Ok(false);
     };
-    let recorded: Vec<UnitPath> = last
-        .into_iter()
-        .flat_map(|last| last.record.entries.keys().map(UnitPath::try_from))
-        .collect::<Result<_, _>>()?;
+    for key in last.into_iter().flat_map(|last| last.unaddressed.keys()) {
+        UnitPath::try_from(key)?;
+    }
+    let written = |leaf: &UnitPath| {
+        last.is_some_and(|last| last.units.keys().any(|written| written.covers(leaf)))
+    };
     let mut leaves = Vec::new();
     leaves_of(parent, &table, &mut leaves);
     Ok(leaves
         .into_iter()
         .filter(|leaf| leaf != unit)
         .map(UnitPath::from)
-        .any(|leaf| !recorded.iter().any(|written| written.covers(&leaf))))
+        .any(|leaf| !written(&leaf)))
 }
 
 /// The paths of a value's leaves: what is not a table.
@@ -1114,7 +1123,7 @@ mod tests {
         let units = state.values(&file(path)).map(|written| &written.units);
         let units = units.into_iter().flatten();
         units
-            .map(|(unit, written)| (unit.to_string(), written.acquired))
+            .map(|(unit, written)| (unit.to_string(), written.acquired()))
             .collect()
     }
 

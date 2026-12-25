@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 
 use gens_outputs::{
     Acquired, Container, DataFormat, FileError, Kept, MalformedOrigin, MalformedUnit, NoFormat,
-    NotAHash, Origin, ProjectFile, Provenance, Source, State, UnitPath, Written, WrittenText,
-    WrittenUnit, WrittenValues,
+    NotAHash, Origin, ProjectFile, Provenance, Source, State, UnitPath, Whence, Written,
+    WrittenText, WrittenUnit, WrittenValues,
 };
 use gens_registries::{NotACommit, RegistryName};
-use meros::Record;
-use serde::{Deserialize, Serialize};
+use meros::{Entry, Record, UnitKey, UnitKeyError};
+use serde::{Deserialize, Serialize, ser};
 
 use crate::data::{self, Printed, Unreadable};
 
@@ -165,33 +165,42 @@ impl FileRecord {
                 adopted,
                 text: None,
                 created,
-            } => Ok(Written::Values(WrittenValues {
-                format: DataFormat::of(file)?,
-                record,
-                units: units(origins, &sources, &adopted)?,
-                registries: registries
-                    .into_iter()
-                    .map(|(package, registry)| Ok((package.into(), registry.parse()?)))
-                    .collect::<Result<_>>()?,
-                containers: containers
-                    .into_iter()
-                    .map(|(list, container)| Ok((list.try_into()?, container.into())))
-                    .collect::<Result<_>>()?,
-                created,
-            })),
+            } => {
+                let format = DataFormat::of(file)?;
+                let (units, unaddressed) = units(record.entries, origins, &sources, &adopted)?;
+                Ok(Written::Values(WrittenValues {
+                    format,
+                    units,
+                    unaddressed,
+                    comments: record.comments,
+                    made: record.containers,
+                    registries: registries
+                        .into_iter()
+                        .map(|(package, registry)| Ok((package.into(), registry.parse()?)))
+                        .collect::<Result<_>>()?,
+                    containers: containers
+                        .into_iter()
+                        .map(|(list, container)| Ok((list.try_into()?, container.into())))
+                        .collect::<Result<_>>()?,
+                    created,
+                }))
+            }
         }
     }
 }
 
+/// The units meros recorded, each with its own origin or that of a value around it, and what it
+/// recorded at keys gens writes no unit at. An origin of anything else says nothing of the file.
 fn units(
+    entries: BTreeMap<UnitKey, Entry>,
     origins: BTreeMap<String, String>,
     sources: &BTreeMap<String, SourceRecord>,
     adopted: &BTreeSet<String>,
-) -> Result<BTreeMap<UnitPath, WrittenUnit>> {
-    origins
+) -> Result<(BTreeMap<UnitPath, WrittenUnit>, BTreeMap<UnitKey, Entry>)> {
+    let origins: BTreeMap<UnitPath, Whence> = origins
         .into_iter()
         .map(|(unit, origin)| {
-            let written = WrittenUnit {
+            let from = Whence::Recorded {
                 origin: origin.parse()?,
                 source: sources.get(&unit).copied().unwrap_or_default().into(),
                 acquired: if adopted.contains(&unit) {
@@ -200,14 +209,32 @@ fn units(
                     Acquired::Wrote
                 },
             };
-            Ok((unit.parse()?, written))
+            Ok((unit.parse()?, from))
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    let from = |unit: &UnitPath| {
+        let around = || origins.iter().find(|(whole, _)| whole.covers(unit));
+        let from = origins.get(unit).or_else(|| Some(around()?.1));
+        from.cloned().unwrap_or(Whence::Unrecorded)
+    };
+    let mut units = BTreeMap::new();
+    let mut unaddressed = BTreeMap::new();
+    for (key, entry) in entries {
+        if let Ok(unit) = UnitPath::try_from(&key) {
+            let from = from(&unit);
+            units.insert(unit, WrittenUnit { entry, from });
+        } else {
+            unaddressed.insert(key, entry);
+        }
+    }
+    Ok((units, unaddressed))
 }
 
-impl From<&Written> for FileRecord {
-    fn from(written: &Written) -> Self {
-        match written {
+impl TryFrom<&Written> for FileRecord {
+    type Error = UnitKeyError;
+
+    fn try_from(written: &Written) -> Result<Self, UnitKeyError> {
+        Ok(match written {
             Written::Whole(text) => Self {
                 registries: text
                     .registry
@@ -220,41 +247,54 @@ impl From<&Written> for FileRecord {
             Written::Values(values) => {
                 let WrittenValues {
                     format: _,
-                    record,
                     units,
+                    unaddressed: _,
+                    comments: _,
+                    made: _,
                     registries,
                     containers,
                     created,
                 } = values;
+                let mut origins = BTreeMap::new();
+                let mut sources = BTreeMap::new();
+                let mut adopted = BTreeSet::new();
+                for (unit, written) in units {
+                    let unit = unit.to_string();
+                    match &written.from {
+                        Whence::Recorded {
+                            origin,
+                            source,
+                            acquired,
+                        } => {
+                            origins.insert(unit.clone(), stored(origin));
+                            if *source != Source::Registry {
+                                sources.insert(unit.clone(), (*source).into());
+                            }
+                            if *acquired == Acquired::Adopted {
+                                adopted.insert(unit);
+                            }
+                        }
+                        Whence::Unrecorded => {}
+                    }
+                }
                 Self {
-                    record: record.clone(),
-                    origins: units
-                        .iter()
-                        .map(|(unit, written)| (unit.to_string(), stored(&written.origin)))
-                        .collect(),
+                    record: values.record()?,
+                    origins,
                     registries: registries
                         .iter()
                         .map(|(package, registry)| (package.to_string(), registry.into()))
                         .collect(),
-                    sources: units
-                        .iter()
-                        .filter(|(_, written)| written.source != Source::Registry)
-                        .map(|(unit, written)| (unit.to_string(), written.source.into()))
-                        .collect(),
+                    sources,
                     containers: containers
                         .iter()
                         .map(|(list, container)| (list.to_string(), container.into()))
                         .collect(),
-                    adopted: units
-                        .iter()
-                        .filter(|(_, written)| written.acquired == Acquired::Adopted)
-                        .map(|(unit, _)| unit.to_string())
-                        .collect(),
+                    adopted,
                     text: None,
                     created: *created,
                 }
             }
-        }
+        })
     }
 }
 
@@ -278,14 +318,18 @@ impl TextRecord {
 
 impl From<&WrittenText> for TextRecord {
     fn from(text: &WrittenText) -> Self {
+        let lines = |base: &str| base.split('\n').map(str::to_owned).collect();
+        let (seeded, adopted, merged) = match &text.kept {
+            Kept::Written(_) => (false, false, None),
+            Kept::Adopted(_) => (false, true, None),
+            Kept::Seeded(_) => (true, false, None),
+            Kept::Merged(base) => (false, false, Some(lines(base))),
+        };
         Self {
             hash: text.kept.hash().to_string(),
-            seeded: matches!(text.kept, Kept::Seeded(_)),
-            adopted: matches!(text.kept, Kept::Adopted(_)),
-            merged: match &text.kept {
-                Kept::Merged(base) => Some(base.split('\n').map(str::to_owned).collect()),
-                Kept::Written(_) | Kept::Adopted(_) | Kept::Seeded(_) => None,
-            },
+            seeded,
+            adopted,
+            merged,
             origin: stored(&text.origin),
             source: text.source.into(),
         }
@@ -373,12 +417,13 @@ pub fn load(root: &Path) -> Result<State, StateError> {
 ///
 /// # Errors
 ///
-/// A file's path or a value has no Nickel form.
+/// A file's path or a value has no Nickel form, or meros no key for a unit.
 pub fn text(state: &State) -> Printed<String> {
     let files: BTreeMap<&Path, FileRecord> = state
         .iter()
-        .map(|(file, written)| (file.as_path(), written.into()))
-        .collect();
+        .map(|(file, written)| Ok((file.as_path(), written.try_into()?)))
+        .collect::<Result<_, UnitKeyError>>()
+        .map_err(ser::Error::custom)?;
     data::file(HEADER, &files)
 }
 

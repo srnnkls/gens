@@ -123,6 +123,13 @@ $ asks hover "$here/nested/tool.toml" '[0, 1]' | lsp | jq -r '.result.contents.v
 
 ```
 
+Nor does gens know a value whose origin an older gens lost:
+
+```scrut
+$ cp -R nested lost && perl -0pi -e 's/    origins = \{.*?\n    \},\n//s' lost/.gens/state.ncl && asks hover "$here/lost/tool.toml" '[1, 0]' | lsp | jq -c '.result'
+null
+```
+
 A hover on a value in a Nickel file shows what gens writes from it, by the text the editor holds:
 
 ```scrut

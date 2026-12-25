@@ -1,9 +1,10 @@
 //! What gens wrote at a position of a file, by its record of the last sync.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::vec::IntoIter;
 
-use gens_outputs::{Address, Keys, ProjectFile, UnitPath, UnitSite, Written, WrittenValues};
+use gens_outputs::{Address, Keys, ProjectFile, UnitPath, UnitSite, Whence, Written};
 
 use crate::locate::{Key, Step, keys_at};
 
@@ -36,7 +37,8 @@ pub(crate) struct InList {
 #[derive(Debug)]
 struct Values {
     file: ProjectFile,
-    written: WrittenValues,
+    /// The units gens wrote and recorded the origin of.
+    written: BTreeSet<UnitPath>,
     /// The steps left to the position, outermost first.
     keys: IntoIter<Key>,
     /// The units the steps taken lead to.
@@ -65,9 +67,15 @@ pub(crate) fn here(
         return Search::Found(None);
     };
     let keys = keys_at(written.format.meros(), text, offset).into_iter();
+    let units = written.units.into_iter();
     let search = Values {
         file,
-        written,
+        written: units
+            .filter_map(|(unit, written)| match written.from {
+                Whence::Recorded { .. } => Some(unit),
+                Whence::Unrecorded => None,
+            })
+            .collect(),
         keys,
         units: Vec::new(),
     };
@@ -89,7 +97,7 @@ impl InList {
             mut search,
         } = self;
         let table = held.and_then(|held| held.get(index)).and_then(|table| {
-            let mut tables = search.written.units.keys();
+            let mut tables = search.written.iter();
             tables.find(|unit| match unit {
                 UnitPath::Declared(UnitSite::Listed(listed)) => {
                     *unit.keys() == list && listed.names(table)
@@ -139,7 +147,7 @@ impl Values {
 
     /// Whether gens wrote tables into the list.
     fn keyed(&self, list: &Keys) -> bool {
-        self.written.units.keys().any(|unit| match unit {
+        self.written.iter().any(|unit| match unit {
             UnitPath::Declared(UnitSite::Listed(_)) => unit.keys() == list,
             UnitPath::Declared(UnitSite::Value(_)) | UnitPath::Element { .. } => false,
         })
@@ -154,11 +162,9 @@ impl Values {
             units,
             ..
         } = self;
-        let innermost = units
-            .iter()
-            .rfind(|(unit, _)| written.units.contains_key(unit));
+        let innermost = units.iter().rfind(|(unit, _)| written.contains(unit));
         let (unit, key) = innermost.or(units.last())?;
-        let inside = written.units.keys().filter(|inside| unit.covers(inside));
+        let inside = written.iter().filter(|inside| unit.covers(inside));
         let written: Vec<Address> = inside
             .map(|unit| Address::unit(file.clone(), unit.clone()))
             .collect();
@@ -174,8 +180,8 @@ impl Values {
 mod tests {
     use std::collections::BTreeMap;
 
-    use gens_outputs::{Acquired, DataFormat, Extent, Origin, Source, WrittenUnit};
-    use meros::Record;
+    use gens_outputs::{Acquired, DataFormat, Extent, Origin, Source, WrittenUnit, WrittenValues};
+    use meros::Entry;
 
     use super::*;
 
@@ -184,16 +190,21 @@ mod tests {
     fn found(units: &[&str], text: &str, marker: &str, held: &str) -> Option<Here> {
         let unit = |unit: &&str| {
             let written = WrittenUnit {
-                origin: Origin::new("p".into(), "p.outputs".to_owned()),
-                source: Source::Registry,
-                acquired: Acquired::Wrote,
+                entry: Entry::Owned { hash: [0; 32] },
+                from: Whence::Recorded {
+                    origin: Origin::new("p".into(), "p.outputs".to_owned()),
+                    source: Source::Registry,
+                    acquired: Acquired::Wrote,
+                },
             };
             (unit.parse().unwrap(), written)
         };
         let written = Written::Values(WrittenValues {
             format: DataFormat::Toml,
-            record: Record::default(),
             units: units.iter().map(unit).collect(),
+            unaddressed: BTreeMap::new(),
+            comments: BTreeMap::new(),
+            made: BTreeSet::new(),
             registries: BTreeMap::new(),
             containers: BTreeMap::new(),
             created: false,
