@@ -103,7 +103,6 @@ impl Plan {
         });
         Ok(Carried {
             values: values.collect::<Result<_, Error>>()?,
-            texts: Vec::new(),
             stopped,
         })
     }

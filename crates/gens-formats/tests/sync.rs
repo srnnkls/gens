@@ -11,7 +11,7 @@ use gens_outputs::{
     Acquired, Carried, Change, DataFormat, Declaration, Ended, Found, HeldFile, Holds, Kept, Keys,
     Origin, Output, OutputFile, OutputUnit, OutputValues, Places, Planned, Policy, ProjectFile,
     Reach, Refusal, Settle, Source, State, Stop, Sync, SyncStep, TakeStep, TextHash, TextStep,
-    UnitSite, Value, Writes, Written, WrittenText, WrittenValues,
+    UnitSite, Value, WriteStep, Written, WrittenText, WrittenValues,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -141,30 +141,30 @@ fn sync<'a, const N: usize>(
     Ok(Synced { planned, step })
 }
 
-/// How a sync ends that writes the values of the `carried` files alone, and every file written
-/// whole that is one of them, or needs no write.
+/// How a sync ends that writes the values of the `carried` files alone.
 fn ended<const N: usize>(
     synced: Synced<'_>,
     carried: [&str; N],
     stopped: Option<Stop>,
 ) -> Result<Ended, Box<dyn Error>> {
-    let SyncStep::Ready { writes, .. } = synced.step else {
+    let SyncStep::Ready { next, .. } = synced.step else {
         return Err("conflicts".into());
     };
-    let Writes { texts, records } = *writes;
     let carried = carried.map(file);
     let planned = synced.planned.into_iter();
     let values = planned.filter(|planned| carried.contains(&planned.file));
-    let texts = texts.into_iter();
-    Ok(records.ended(Carried {
+    let step = next.carried(Carried {
         values: values
             .map(|planned| (planned.file, planned.record))
             .collect(),
-        texts: texts
-            .filter(|planned| planned.decision.write().is_none() || carried.contains(&planned.file))
-            .collect(),
         stopped,
-    })?)
+    })?;
+    match step {
+        WriteStep::Done { ended } => Ok(ended),
+        WriteStep::Write { file, .. } | WriteStep::Clear { file, .. } => {
+            Err(format!("goes on with {file}").into())
+        }
+    }
 }
 
 fn recorded(state: &State, path: &str) -> Vec<(String, Acquired)> {

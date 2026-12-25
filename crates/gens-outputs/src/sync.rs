@@ -5,7 +5,7 @@ use alloc::borrow::ToOwned as _;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -26,6 +26,7 @@ use crate::text::{PlannedText, TextChange, TextConflict, WholeFile, Wrote};
 use crate::trace::{Line, Offset, Reader, TextPart, UnitPart};
 use crate::unit::{Keys, MalformedUnit, UnitPath};
 use crate::value::HeldValue;
+use crate::writing::Writes;
 
 /// How a sync settles the values the files hold that gens did not write, or lack though it did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,76 +132,8 @@ pub enum SyncStep<'a> {
         /// The changes, none where the files hold what the packages declare.
         changes: Vec<Change<Offset>>,
         /// What makes them.
-        writes: Box<Writes<'a>>,
+        next: Box<Writes<'a>>,
     },
-}
-
-/// What a sync writes, and what records it.
-#[derive(Debug)]
-pub struct Writes<'a> {
-    /// The files written whole.
-    pub texts: Vec<PlannedText>,
-    /// What records them and the values.
-    pub records: Records<'a>,
-}
-
-/// What records a sync's writes.
-#[derive(Debug)]
-pub struct Records<'a> {
-    sync: Sync<'a>,
-    untouched: Untouched,
-    absent: BTreeSet<ProjectFile>,
-    values: BTreeSet<ProjectFile>,
-    texts: BTreeSet<ProjectFile>,
-}
-
-/// What a sync wrote: the files that hold what was planned, those that needed no write among
-/// them, and why it stopped before the others.
-#[derive(Debug, Default)]
-pub struct Carried {
-    /// The records of the files holding values.
-    pub values: BTreeMap<ProjectFile, Record>,
-    /// The files written whole.
-    pub texts: Vec<PlannedText>,
-    /// Why it stopped.
-    pub stopped: Option<Stop>,
-}
-
-/// How a sync ended.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Ended {
-    /// Everything is written, and this is the state to record.
-    Done(State),
-    /// Some files are not written; those that are leave a state to record, unless it is the one
-    /// before.
-    Stopped {
-        /// Why.
-        stop: Stop,
-        /// The state.
-        recorded: Option<State>,
-    },
-}
-
-/// Why a sync stopped before it wrote every file: the one it could not write, and the reason.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{file}: {why}")]
-pub struct Stop {
-    file: ProjectFile,
-    why: String,
-}
-
-impl Stop {
-    /// Stops at a file for a reason.
-    pub fn at(file: ProjectFile, why: &impl ToString) -> Self {
-        let why = why.to_string();
-        Self { file, why }
-    }
-
-    /// Stops at a file that holds something else than the plan read.
-    #[must_use]
-    pub fn changed(file: ProjectFile) -> Self {
-        Self::at(file, &"changed while gens was syncing")
-    }
 }
 
 /// A unit, or a file written whole, that the sync changes or cannot change, with its values and
@@ -335,6 +268,11 @@ impl<'a> Sync<'a> {
         self.settle
     }
 
+    /// What gens wrote last.
+    pub(crate) fn state(&self) -> &'a State {
+        self.state
+    }
+
     /// The values to plan, per file, up to the first file that cannot hold what is declared for it,
     /// and that file.
     #[must_use]
@@ -434,15 +372,14 @@ impl<'a> Sync<'a> {
             };
             return Ok(SyncStep::Conflicted { changes, recorded });
         }
-        let records = Records {
+        let next = Box::new(Writes {
             sync: self,
             untouched,
             absent,
             values: planned.into_iter().map(|planned| planned.file).collect(),
-            texts: texts.iter().map(|planned| planned.file.clone()).collect(),
-        };
-        let writes = Box::new(Writes { texts, records });
-        Ok(SyncStep::Ready { changes, writes })
+            texts,
+        });
+        Ok(SyncStep::Ready { changes, next })
     }
 
     /// Every unit and whole file the plans do not leave unchanged, and every unit a layout
@@ -518,7 +455,7 @@ impl<'a> Sync<'a> {
 
     /// What gens has written into a file once it records `record`, none where no unit is
     /// left; the units adopted as the file held them and left so since stay marked.
-    fn written(
+    pub(crate) fn written(
         &self,
         file: &ProjectFile,
         record: Record,
@@ -705,7 +642,7 @@ fn leaves_of(path: Keys, value: &HeldValue, into: &mut Vec<Keys>) {
 
 /// The units a sync leaves as the file holds them, and those it records for the project's flags.
 #[derive(Debug)]
-struct Untouched {
+pub(crate) struct Untouched {
     unchanged: BTreeSet<(ProjectFile, UnitKey)>,
     taken: Vec<Taken>,
 }
@@ -737,75 +674,6 @@ impl Untouched {
         let before = |other: &&UnitPath| other.covers(unit) || unit.covers(other);
         self.leaves(file, key) && (self.taken(file, key) || adopted.iter().any(before))
     }
-}
-
-impl Records<'_> {
-    /// The files gens created and no longer writes into, which go when nothing is left in them.
-    #[must_use]
-    pub fn emptied(&self, carried: &Carried) -> Vec<ProjectFile> {
-        let values = carried.values.iter();
-        values
-            .filter(|(file, record)| record.entries.is_empty() && self.created(file))
-            .map(|(file, _)| file.clone())
-            .collect()
-    }
-
-    fn created(&self, file: &ProjectFile) -> bool {
-        let last = self.sync.state.values(file);
-        self.absent.contains(file) || last.is_some_and(|last| last.created)
-    }
-
-    /// How the sync ended. The files it wrote are recorded; each other file keeps its last
-    /// record.
-    ///
-    /// # Errors
-    ///
-    /// Fails for a unit gens does not declare.
-    pub fn ended(self, carried: Carried) -> Result<Ended, SyncError> {
-        let Carried {
-            values,
-            texts,
-            stopped,
-        } = carried;
-        let before = self.sync.state;
-        let settled: BTreeSet<&ProjectFile> = texts.iter().map(|planned| &planned.file).collect();
-        let unsettled: Vec<ProjectFile> = self
-            .values
-            .iter()
-            .filter(|file| !values.contains_key(*file))
-            .chain(self.texts.iter().filter(|file| !settled.contains(file)))
-            .cloned()
-            .collect();
-        let mut state = State::default();
-        for (file, record) in values {
-            let created = self.created(&file);
-            let written = self.sync.written(&file, record, created, &self.untouched)?;
-            if let Some(written) = written {
-                state.insert(file, Written::Values(written));
-            }
-        }
-        for planned in texts {
-            if let Some(text) = planned.decision.written() {
-                state.insert(planned.file, Written::Whole(text));
-            }
-        }
-        for file in &unsettled {
-            state.revert(file, before);
-        }
-        Ok(match stopped {
-            Some(stop) => Ended::Stopped {
-                stop,
-                recorded: (state != *before).then_some(state),
-            },
-            None => Ended::Done(state),
-        })
-    }
-}
-
-/// Whether a file holds nothing: no value, no comment.
-#[must_use]
-pub fn holds_nothing(bytes: &[u8]) -> bool {
-    matches!(bytes.trim_ascii(), b"" | b"{}")
 }
 
 impl<L> Change<L> {

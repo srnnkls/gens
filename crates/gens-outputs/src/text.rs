@@ -112,12 +112,12 @@ pub enum TextDecision {
 }
 
 /// What there is to do to a file written whole.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextWrite<'a> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextWrite {
     /// Give it a text.
     Text {
         /// The text.
-        text: &'a str,
+        text: String,
         /// Whether the file gets the execute bits after it.
         executable: bool,
     },
@@ -203,29 +203,26 @@ impl TextDecision {
         })
     }
 
-    /// What there is to do to the file, none where the sync leaves it as it is.
-    #[must_use]
-    pub fn write(&self) -> Option<TextWrite<'_>> {
+    /// What there is to do to the file, none where the sync leaves it as it is, and the record it
+    /// leaves.
+    pub(crate) fn split(self) -> (Option<TextWrite>, Option<WrittenText>) {
         match self {
+            Self::Leave(written) => (None, written),
             Self::Write {
-                text, executable, ..
-            } => Some(TextWrite::Text {
+                wrote: _,
                 text,
-                executable: *executable,
-            }),
-            Self::Execute(_) => Some(TextWrite::Execute),
-            Self::Remove => Some(TextWrite::Remove),
-            Self::Leave(_) | Self::Release | Self::Conflict(_) => None,
+                executable,
+                written,
+            } => (Some(TextWrite::Text { text, executable }), Some(written)),
+            Self::Execute(written) => (Some(TextWrite::Execute), Some(written)),
+            Self::Remove => (Some(TextWrite::Remove), None),
+            Self::Release | Self::Conflict(_) => (None, None),
         }
     }
 
     /// The record the sync leaves of the file.
     pub(crate) fn written(self) -> Option<WrittenText> {
-        match self {
-            Self::Leave(written) => written,
-            Self::Write { written, .. } | Self::Execute(written) => Some(written),
-            Self::Remove | Self::Release | Self::Conflict(_) => None,
-        }
+        self.split().1
     }
 
     fn writing(claimed: &ClaimedText, wrote: Wrote, text: String, kept: Kept) -> Self {
