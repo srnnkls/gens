@@ -184,6 +184,15 @@ m.toml: 4 values
 {}
 ```
 
+A package can write such a file whole, which it cannot while values are recorded in it:
+
+```scrut
+$ for project in kept emptied; do cp -R base "$project" && echo '{ own.outputs."m.toml" = "a = 2\n" }' > "$project/gens.ncl"; done; perl -0pi -e 's/entries = \{.*?\n      \},/entries = {},/s' emptied/.gens/state.ncl; for project in kept emptied; do gens -C "$project" sync --replace 2>&1; done; cat emptied/m.toml
+error: m.toml: switches from values to a whole file; sync once without it first
+m.toml: replaced, from no registry entry
+a = 2
+```
+
 A comment gens wrote beside such a value is still gens's to replace:
 
 ```scrut
