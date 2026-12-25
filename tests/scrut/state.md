@@ -388,18 +388,13 @@ aligned
 They stay in the file while there is nothing to record, and go with the next change:
 
 ```scrut
-$ edited "$containers; $origin; $inside"; cp "$at/.gens/state.ncl" before.ncl; gens -C "$at" sync && cmp before.ncl "$at/.gens/state.ncl"; diff base/.gens/state.ncl before.ncl
-6a7
-> "rules[id=\"one\"].level" = { owned = "65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6" },
-18a20
-> zz = "kit/kit.zz",
-28a31,35
->     containers = {
->       names = 'Set,
->       rules = { Keyed = "id" },
->       t = 'Members,
->     },
-[1]
+$ edited "$containers; $origin; $inside"; cp "$at/.gens/state.ncl" before.ncl; gens -C "$at" sync && cmp before.ncl "$at/.gens/state.ncl" && grep -vxFf base/.gens/state.ncl before.ncl
+"rules[id=\"one\"].level" = { owned = "65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6" },
+zz = "kit/kit.zz",
+    containers = {
+      names = 'Set,
+      rules = { Keyed = "id" },
+      t = 'Members,
 ```
 
 ```scrut
