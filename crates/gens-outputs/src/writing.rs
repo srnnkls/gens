@@ -244,7 +244,6 @@ impl<'a> Clearing<'a> {
     pub fn cleared(self, cleared: Result<(), String>) -> Result<WriteStep<'a>, SyncError> {
         let Self { file, mut progress } = self;
         if let Err(why) = cleared {
-            progress.values.remove(&file);
             progress.unwritten.insert(file.clone());
             progress.stopped.get_or_insert_with(|| Stop::at(file, &why));
         }
@@ -338,8 +337,10 @@ mod tests {
     use crate::declaration::Declaration;
     use crate::file::DataFormat;
     use crate::fixture::{declaration, file, text};
+    use crate::hash::ValueHash;
     use crate::output::Policy;
     use crate::plan::Planned;
+    use crate::record::Entry;
     use crate::state::WrittenValues;
     use crate::sync::{Found, Settle, SyncStep};
     use crate::text::TextStep;
@@ -432,9 +433,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_file_that_cannot_be_removed_stays_recorded_and_the_next_goes() {
-        let written = |path| {
+    /// The state of a project whose files gens created and wrote values into.
+    fn created<const N: usize>(files: [&str; N]) -> State {
+        let written = files.map(|path| {
             let values = WrittenValues {
                 format: DataFormat::Toml,
                 units: BTreeMap::new(),
@@ -446,9 +447,80 @@ mod tests {
                 created: true,
             };
             (file(path), Written::Values(values))
-        };
+        });
+        State::from_iter(written)
+    }
+
+    #[test]
+    fn a_file_gens_created_goes_once_no_value_is_left_in_it() {
         let declared = declaration([]);
-        let before = State::from_iter([written("a.toml"), written("b.toml")]);
+        let before = created(["a.toml", "b.toml"]);
+        let entry = Entry {
+            hash: ValueHash::from([0; 32]),
+            policy: Policy::Enforce,
+        };
+        let holding = Record {
+            entries: BTreeMap::from([("x".parse().unwrap(), entry)]),
+            ..Record::default()
+        };
+        let carried = Carried {
+            values: [
+                (file("a.toml"), holding),
+                (file("b.toml"), Record::default()),
+            ]
+            .into(),
+            stopped: None,
+        };
+        let step = writes(&declared, &before, &["a.toml", "b.toml"]).carried(carried);
+        let WriteStep::Clear {
+            file: emptied,
+            next,
+        } = step.unwrap()
+        else {
+            panic!("removes nothing");
+        };
+        assert_eq!(emptied, file("b.toml"));
+        let WriteStep::Done { ended } = next.cleared(Ok(())).unwrap() else {
+            panic!("goes on");
+        };
+        assert_eq!(recorded(ended), (None, vec![file("a.toml")]));
+    }
+
+    #[test]
+    fn a_sync_stops_for_the_first_file_that_fails() {
+        let declared = declaration([("notes.md", text("text\n", Policy::Enforce))]);
+        let before = created(["a.toml"]);
+        let carried = Carried {
+            values: [(file("a.toml"), Record::default())].into(),
+            stopped: None,
+        };
+        let step = writes(&declared, &before, &["a.toml"]).carried(carried);
+        let WriteStep::Write { next, .. } = step.unwrap() else {
+            panic!("writes nothing");
+        };
+        let why = "read-only file system".to_owned();
+        let step = next.tried(&Attempt::Failed(why.clone()));
+        let WriteStep::Clear { next, .. } = step.unwrap() else {
+            panic!("removes nothing");
+        };
+        let step = next.cleared(Err("permission denied".to_owned()));
+        let WriteStep::Done { ended } = step.unwrap() else {
+            panic!("goes on");
+        };
+        let failed = Stop::at(file("notes.md"), &why);
+        assert_eq!(
+            ended,
+            Ended::Stopped {
+                stop: failed,
+                recorded: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_removed_stays_recorded_and_the_next_goes() {
+        let declared = declaration([]);
+        let before = created(["a.toml", "b.toml"]);
         let carried = Carried {
             values: [file("a.toml"), file("b.toml")]
                 .map(|file| (file, Record::default()))
