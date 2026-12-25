@@ -1402,11 +1402,9 @@ mod tests {
             written: Written::Values(WrittenValues {
                 format: DataFormat::Toml,
                 units: units().map(written).into(),
-                unaddressed: BTreeMap::new(),
                 comments: BTreeMap::new(),
                 made: BTreeSet::new(),
                 registries: BTreeMap::new(),
-                containers: BTreeMap::new(),
                 created: false,
             }),
         })));

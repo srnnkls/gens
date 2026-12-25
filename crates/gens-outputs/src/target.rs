@@ -143,28 +143,3 @@ pub(crate) fn format(
     let declared = declared.map(|declared| declared.format);
     declared.or_else(|| last.map(|last| last.format))
 }
-
-/// The containers of one file: those declared now, and those last written that lie neither at
-/// nor inside a value or a list declared now.
-pub(crate) fn containers(
-    declared: Option<&ClaimedValues>,
-    last: Option<&WrittenValues>,
-) -> BTreeMap<Keys, Container> {
-    let mut containers = last.map_or_default(|last| last.containers.clone());
-    if let Some(declared) = declared {
-        let lists = declared
-            .containers
-            .iter()
-            .filter(|(_, container)| **container != Container::Members)
-            .map(|(path, _)| path);
-        let taken: Vec<&Keys> = declared
-            .units
-            .keys()
-            .map(UnitSite::keys)
-            .chain(lists)
-            .collect();
-        containers.retain(|path, _| !taken.iter().any(|keys| keys.covers(path)));
-        containers.extend(declared.containers.clone());
-    }
-    containers
-}

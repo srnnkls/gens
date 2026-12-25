@@ -67,11 +67,6 @@ m.toml#t.c: created 3, kit default
         registry = "kit",
       },
     },
-    containers = {
-      names = 'Set,
-      rules = { Keyed = "id" },
-      t = 'Members,
-    },
     created = true,
   },
 }
@@ -124,17 +119,13 @@ $ perl -pi -e 's/^(.*"m.toml" = \{)/$1 a = kit.a,/' kit/main.ncl; gens -C "$at" 
 
 ## An origin without a value
 
-gens wrote nothing there, so it says nothing of it, and the next sync leaves it out:
+gens wrote nothing there, so it says nothing of it:
 
 ```scrut
 $ check "$(with origins 'zz = "kit\/kit.zz"')" "$(with origins '"a.b" = "kit\/kit.a.b"')" "$(with origins '"t.\\"c\\"" = "kit\/kit.other"')"
 aligned
 aligned
 aligned
-```
-
-```scrut
-$ edited "$(with origins 'zz = "kit\/kit.zz"')"; gens -C "$at" sync && cmp base/.gens/state.ncl "$at/.gens/state.ncl"
 ```
 
 Where a value has none of its own, the origin of the table around it is the next best:
@@ -149,7 +140,7 @@ m.toml#t.c = 3
 A value whose entry is gone is the project's:
 
 ```scrut
-$ edited "$(without entries a)"; gens -C "$at" trace 'm.toml#a'; gens -C "$at" sync; grep -c 'a = ' "$at/.gens/state.ncl"
+$ edited "$(without entries a)"; gens -C "$at" trace 'm.toml#a'; gens -C "$at" sync; grep -c 'a = { owned' "$at/.gens/state.ncl"
 m.toml#a = 1
   holds what gens writes, but gens did not write it
   default  1, kit main.ncl:3
@@ -360,28 +351,57 @@ $ sed -n '/"m.yml"/,/^    }/p' pinned/.gens/state.ncl
     },
 ```
 
+## What an older gens or a hand left
+
+Up to 0.4.4 gens recorded the tables and lists its values lay in as well. gens reads past them, past
+an origin without a value, and past a value at an address inside a table of a keyed list, where it
+writes none:
+
+```scrut
+$ containers="s/^    created = true,/    containers = {\n      names = 'Set,\n      rules = { Keyed = \"id\" },\n      t = 'Members,\n    },\n\$&/m" origin="$(with origins 'zz = "kit\/kit.zz"')" inside="$(with entries '"rules[id=\\"one\\"].level" = { owned = "65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6" }')"
+```
+
+```scrut
+$ check "$containers" "$origin" "$inside"
+aligned
+aligned
+aligned
+```
+
+They stay in the file while there is nothing to record, and go with the next change:
+
+```scrut
+$ edited "$containers; $origin; $inside"; cp "$at/.gens/state.ncl" before.ncl; gens -C "$at" sync && cmp before.ncl "$at/.gens/state.ncl"; diff base/.gens/state.ncl before.ncl
+6a7
+> "rules[id=\"one\"].level" = { owned = "65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6" },
+18a20
+> zz = "kit/kit.zz",
+28a31,35
+>     containers = {
+>       names = 'Set,
+>       rules = { Keyed = "id" },
+>       t = 'Members,
+>     },
+[1]
+```
+
+```scrut
+$ for project in base "$at"; do cp -R "$project" "changed.$project" && perl -pi -e 's/& kit.kit/& { kit.a = 2 } $&/' "changed.$project/gens.ncl" && gens -C "changed.$project" sync; done; cmp changed.base/.gens/state.ncl "changed.$at/.gens/state.ncl"
+m.toml#a: 1 → 2, set in gens.ncl:3
+m.toml#a: 1 → 2, set in gens.ncl:3
+```
+
 ## What is refused
 
 A value has one spelling, and an origin a package:
 
 ```scrut
 $ check "s/\"t.c\" = \{/\"t.\\\\\"c\\\\\"\" = {/" "$(with entries '"a..b" = { owned = "00" }')" "$(with origins '"a..b" = "kit\/kit.a"')" "$(with origins 'zz = "kit"')" 's/owned = "6b/owned = "zz/' 2>&1 | sed "s|$(pwd -P)/||"
-error: edited.18/.gens/state.ncl: Deser(Other("`t.\"c\"` is not a canonical unit key"))
-error: edited.19/.gens/state.ncl: Deser(Other("`a..b` is not a canonical unit key"))
+error: edited.21/.gens/state.ncl: Deser(Other("`t.\"c\"` is not a canonical unit key"))
+error: edited.22/.gens/state.ncl: Deser(Other("`a..b` is not a canonical unit key"))
 error: .gens/state.ncl: m.toml: a..b: a value's address is written `a.b`, a list element's `a.b[="x"]`, a table's in a keyed list `a.b[name="x"]`
 error: .gens/state.ncl: m.toml: kit: an origin is written package/path
-error: edited.22/.gens/state.ncl: Deser(Other("hash is not 64 hex digits"))
-```
-
-gens records nothing at an address inside a table of a keyed list, so it cannot say what becomes of
-a value recorded there:
-
-```scrut
-$ cp -R base inside && perl -pi -e 's/^( *)"rules\[id=\\"one\\"\]"( = \{ owned.*)/$&\n$1"rules[id=\\"one\\"].level"$2/' inside/.gens/state.ncl; diff base/.gens/state.ncl inside/.gens/state.ncl; gens -C inside sync 2>&1
-9a10
->         "rules[id=\"one\"].level" = { owned = "65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6" },
-error: rules[id="one"].level: a value's address is written `a.b`, a list element's `a.b[="x"]`, a table's in a keyed list `a.b[name="x"]`
-[1]
+error: edited.25/.gens/state.ncl: Deser(Other("hash is not 64 hex digits"))
 ```
 
 A file is recorded as written whole or by its values, never both:
@@ -392,9 +412,8 @@ m.toml: created, from no registry entry
 ```
 
 ```scrut
-$ for beside in '' "record = { scheme = 'meros-1, entries = { a = { owned = \"$(printf '%064d' 0)\" } } }," 'origins = { a = "own/own.a" },' "containers = { t = 'Members }," 'created = true,'; do sed "s|^  \"m.toml\" = {|&$beside|" whole.ncl > both/.gens/state.ncl; gens -C both sync --check 2>&1 && echo aligned; done
+$ for beside in '' "record = { scheme = 'meros-1, entries = { a = { owned = \"$(printf '%064d' 0)\" } } }," 'origins = { a = "own/own.a" },' 'created = true,'; do sed "s|^  \"m.toml\" = {|&$beside|" whole.ncl > both/.gens/state.ncl; gens -C both sync --check 2>&1 && echo aligned; done
 aligned
-error: .gens/state.ncl: m.toml: recorded both as a file written whole and by its values
 error: .gens/state.ncl: m.toml: recorded both as a file written whole and by its values
 error: .gens/state.ncl: m.toml: recorded both as a file written whole and by its values
 error: .gens/state.ncl: m.toml: recorded both as a file written whole and by its values

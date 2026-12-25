@@ -439,11 +439,9 @@ mod tests {
             let values = WrittenValues {
                 format: DataFormat::Toml,
                 units: BTreeMap::new(),
-                unaddressed: BTreeMap::new(),
                 comments: BTreeMap::new(),
                 made: BTreeSet::new(),
                 registries: BTreeMap::new(),
-                containers: BTreeMap::new(),
                 created: true,
             };
             (file(path), Written::Values(values))

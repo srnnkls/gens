@@ -77,7 +77,8 @@ fn run(
         Action::Apply => Pins::Keep,
     };
     let declaration = evaluation::declaration(root, registries, pins, &Drafts::new())?;
-    let state = state::load(root)?;
+    let last = state::load(root)?;
+    let state = last.clone().unwrap_or_default();
     let sync = Sync::new(&declaration, &state, settle)?;
     let (found, plan) = find(root, sync)?;
     let mut step = sync.planned(found)?;
@@ -86,7 +87,7 @@ fn run(
             SyncStep::LookUp { asked, next } => next.found(&held_values(root, asked)?)?,
             SyncStep::Conflicted { changes, recorded } => {
                 if let Some(state) = recorded {
-                    store::save(root, &state)?;
+                    store::save(root, last.as_ref(), &state)?;
                 }
                 let changes = lined(changes);
                 let verdict = Verdict::Conflicted;
@@ -99,7 +100,7 @@ fn run(
         Action::Check if changes.is_empty() => Verdict::Aligned,
         Action::Check => Verdict::Pending,
         Action::Apply => {
-            if let Err(stop) = carry_out(root, plan, *writes)? {
+            if let Err(stop) = carry_out(root, last.as_ref(), plan, *writes)? {
                 return Ok(Err(stop));
             }
             if changes.iter().any(Change::marked) {
@@ -223,7 +224,7 @@ pub(crate) fn refusals(
             let bytes = gens_files::read(&paths::under(root, file)).ok().flatten();
             let crowding = gens_outputs::crowding(claimed);
             let held = gens_formats::held(claimed.format, bytes.as_deref(), &crowding)?;
-            let refused = gens_outputs::refused(claimed, state.values(file), &held)?;
+            let refused = gens_outputs::refused(claimed, state.values(file), &held);
             refusals.extend(refused.into_iter().map(|(unit, reason)| Refused {
                 file: file.clone(),
                 unit,
@@ -236,7 +237,12 @@ pub(crate) fn refusals(
 
 /// Writes what a sync planned and records it, up to a write that fails; the inner error is one
 /// after which the state records other files.
-fn carry_out(root: &Path, plan: Plan, writes: Writes<'_>) -> Result<Result<(), Stop>> {
+fn carry_out(
+    root: &Path,
+    last: Option<&State>,
+    plan: Plan,
+    writes: Writes<'_>,
+) -> Result<Result<(), Stop>> {
     let mut step = writes.carried(plan.apply()?)?;
     let ended = loop {
         step = match step {
@@ -256,12 +262,12 @@ fn carry_out(root: &Path, plan: Plan, writes: Writes<'_>) -> Result<Result<(), S
         }
     };
     match ended {
-        Ended::Done(state) => Ok(Ok(store::save(root, &state)?)),
+        Ended::Done(state) => Ok(Ok(store::save(root, last, &state)?)),
         Ended::Stopped {
             stop,
             recorded: Some(state),
         } => {
-            store::save(root, &state)?;
+            store::save(root, last, &state)?;
             Ok(Err(stop))
         }
         Ended::Stopped {

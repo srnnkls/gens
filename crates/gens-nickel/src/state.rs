@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gens_outputs::{
-    Acquired, Container, DataFormat, Entry, FileError, Kept, MalformedOrigin, MalformedUnit,
-    NoFormat, NotAHash, Origin, ProjectFile, Provenance, Record, Source, State, UnitKey, UnitPath,
-    Whence, Written, WrittenText, WrittenUnit, WrittenValues,
+    Acquired, DataFormat, Entry, FileError, Kept, MalformedOrigin, MalformedUnit, NoFormat,
+    NotAHash, Origin, ProjectFile, Provenance, Record, Source, State, UnitKey, UnitPath, Whence,
+    Written, WrittenText, WrittenUnit, WrittenValues,
 };
 use gens_registries::{NotACommit, RegistryName};
 use serde::{Deserialize, Serialize};
@@ -79,8 +79,6 @@ struct FileRecord {
     /// Absent for a unit the registry set.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     sources: BTreeMap<String, SourceRecord>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    containers: BTreeMap<String, ContainerRecord>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     adopted: BTreeSet<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,13 +118,6 @@ enum SourceRecord {
     Unregistered,
 }
 
-#[derive(Serialize, Deserialize)]
-enum ContainerRecord {
-    Members,
-    Set,
-    Keyed(String),
-}
-
 impl FileRecord {
     fn parse(self, file: &ProjectFile) -> Result<Written> {
         match self {
@@ -135,11 +126,10 @@ impl FileRecord {
                 origins,
                 mut registries,
                 sources: _,
-                containers,
                 adopted: _,
                 text: Some(text),
                 created: false,
-            } if record.is_empty() && origins.is_empty() && containers.is_empty() => {
+            } if record.is_empty() && origins.is_empty() => {
                 let origin: Origin = text.origin.parse()?;
                 Ok(Written::Whole(WrittenText {
                     registry: registries
@@ -157,7 +147,6 @@ impl FileRecord {
                 origins,
                 registries,
                 sources,
-                containers,
                 adopted,
                 text: None,
                 created,
@@ -168,20 +157,14 @@ impl FileRecord {
                     made,
                     comments,
                 } = record.into();
-                let (units, unaddressed) = units(entries, origins, &sources, &adopted)?;
                 Ok(Written::Values(WrittenValues {
                     format,
-                    units,
-                    unaddressed,
+                    units: units(entries, origins, &sources, &adopted)?,
                     comments,
                     made,
                     registries: registries
                         .into_iter()
                         .map(|(package, registry)| Ok((package.into(), registry.parse()?)))
-                        .collect::<Result<_>>()?,
-                    containers: containers
-                        .into_iter()
-                        .map(|(list, container)| Ok((list.try_into()?, container.into())))
                         .collect::<Result<_>>()?,
                     created,
                 }))
@@ -190,14 +173,14 @@ impl FileRecord {
     }
 }
 
-/// The units recorded, each with its own origin or that of a value around it, and what is
-/// recorded at keys gens writes no unit at. An origin of anything else says nothing of the file.
+/// The units recorded, each with its own origin or that of a value around it. An origin of
+/// anything else says nothing of the file, nor does an entry gens writes no unit at.
 fn units(
     entries: BTreeMap<UnitKey, Entry>,
     origins: BTreeMap<String, String>,
     sources: &BTreeMap<String, SourceRecord>,
     adopted: &BTreeSet<String>,
-) -> Result<(BTreeMap<UnitPath, WrittenUnit>, BTreeMap<UnitKey, Entry>)> {
+) -> Result<BTreeMap<UnitPath, WrittenUnit>> {
     let origins: BTreeMap<UnitPath, Whence> = origins
         .into_iter()
         .map(|(unit, origin)| {
@@ -218,17 +201,12 @@ fn units(
         let from = origins.get(unit).or_else(|| Some(around()?.1));
         from.cloned().unwrap_or(Whence::Unrecorded)
     };
-    let mut units = BTreeMap::new();
-    let mut unaddressed = BTreeMap::new();
-    for (key, entry) in entries {
-        if let Ok(unit) = UnitPath::try_from(&key) {
-            let from = from(&unit);
-            units.insert(unit, WrittenUnit { entry, from });
-        } else {
-            unaddressed.insert(key, entry);
-        }
-    }
-    Ok((units, unaddressed))
+    let units = entries.into_iter().filter_map(|(key, entry)| {
+        let unit = UnitPath::try_from(&key).ok()?;
+        let from = from(&unit);
+        Some((unit, WrittenUnit { entry, from }))
+    });
+    Ok(units.collect())
 }
 
 impl From<&Written> for FileRecord {
@@ -247,11 +225,9 @@ impl From<&Written> for FileRecord {
                 let WrittenValues {
                     format: _,
                     units,
-                    unaddressed: _,
                     comments: _,
                     made: _,
                     registries,
-                    containers,
                     created,
                 } = values;
                 let mut origins = BTreeMap::new();
@@ -284,10 +260,6 @@ impl From<&Written> for FileRecord {
                         .map(|(package, registry)| (package.to_string(), registry.into()))
                         .collect(),
                     sources,
-                    containers: containers
-                        .iter()
-                        .map(|(list, container)| (list.to_string(), container.into()))
-                        .collect(),
                     adopted,
                     text: None,
                     created: *created,
@@ -373,33 +345,17 @@ impl From<Source> for SourceRecord {
     }
 }
 
-impl From<ContainerRecord> for Container {
-    fn from(container: ContainerRecord) -> Self {
-        match container {
-            ContainerRecord::Members => Self::Members,
-            ContainerRecord::Set => Self::Set,
-            ContainerRecord::Keyed(by) => Self::Keyed(by),
-        }
-    }
-}
-
-impl From<&Container> for ContainerRecord {
-    fn from(container: &Container) -> Self {
-        match container {
-            Container::Members => Self::Members,
-            Container::Set => Self::Set,
-            Container::Keyed(by) => Self::Keyed(by.clone()),
-        }
-    }
-}
-
-/// What gens last wrote into a project's files; nothing before its first sync.
+/// What gens last wrote into a project's files; none before its first sync.
 ///
 /// # Errors
 ///
 /// The file holds other data than gens writes.
-pub fn load(root: &Path) -> Result<State, StateError> {
-    let files: BTreeMap<PathBuf, FileRecord> = data::read(&root.join(STATE))?.unwrap_or_default();
+pub fn load(root: &Path) -> Result<Option<State>, StateError> {
+    let files: Option<BTreeMap<PathBuf, FileRecord>> = data::read(&root.join(STATE))?;
+    files.map(parse).transpose()
+}
+
+fn parse(files: BTreeMap<PathBuf, FileRecord>) -> Result<State, StateError> {
     files
         .into_iter()
         .map(|(path, record)| {
@@ -446,13 +402,25 @@ mod tests {
         }
     }
 
+    fn without_containers(state: &str) -> String {
+        let mut within = false;
+        let lines = state.split_inclusive('\n').filter(|line| {
+            within |= *line == "    containers = {\n";
+            let kept = !within;
+            within &= *line != "    },\n";
+            kept
+        });
+        lines.collect()
+    }
+
     #[test]
-    fn a_state_an_older_gens_wrote_is_written_back_unchanged() -> TestResult {
+    fn a_state_an_older_gens_wrote_is_written_back_without_its_containers() -> TestResult {
         let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stored");
         for written in ["0.4.2", "merged"] {
             let project = stored.join(written);
             let before = fs::read_to_string(project.join(STATE))?;
-            assert_eq!(text(&load(&project)?)?, before, "{written}");
+            let state = load(&project)?.ok_or("no state")?;
+            assert_eq!(text(&state)?, without_containers(&before), "{written}");
         }
         Ok(())
     }
@@ -497,7 +465,7 @@ mod tests {
         for (beside, reads) in [
             (r#""registries":{"rust":{"registry":"loqui"}}"#, true),
             (r#""origins":{"a":"rust/rust.a"}"#, false),
-            (r#""containers":{"a":"Members"}"#, false),
+            (r#""containers":{"a":"Members"}"#, true),
             (r#""created":true"#, false),
         ] {
             let record: FileRecord =

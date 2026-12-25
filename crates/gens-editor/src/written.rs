@@ -274,11 +274,9 @@ mod tests {
         let written = Written::Values(WrittenValues {
             format: DataFormat::Toml,
             units: units.iter().map(unit).collect(),
-            unaddressed: BTreeMap::new(),
             comments: BTreeMap::new(),
             made: BTreeSet::new(),
             registries: BTreeMap::new(),
-            containers: BTreeMap::new(),
             created: false,
         });
         let file = ProjectFile::parse("deny.toml").unwrap();

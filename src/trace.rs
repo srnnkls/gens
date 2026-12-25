@@ -24,7 +24,7 @@ pub(crate) fn trace(
     held: Option<&str>,
     drafts: &Drafts,
 ) -> Result<Trace> {
-    let state = state::load(root)?;
+    let state = state::load(root)?.unwrap_or_default();
     let tracing = Tracing::of(basis, &state, address)?;
     let held = match held {
         Some(text) => Some(HeldFile {
@@ -98,7 +98,7 @@ mod tests {
         let places = Places::new(paths::dir(dir.path())?, [], []);
         let declaration = Declaration::combine([output.claims(None)], places)?;
         fs::write(paths::under(dir.path(), &address.file), disk)?;
-        store::save(dir.path(), state)?;
+        store::save(dir.path(), None, state)?;
         let basis = Basis::Evaluated(declaration);
         let trace = trace(dir.path(), &basis, &address, unsaved, &Drafts::new())?;
         let terminal = Terminal {

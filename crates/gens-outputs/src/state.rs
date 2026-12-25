@@ -9,7 +9,7 @@ use crate::file::{DataFormat, ProjectFile};
 use crate::hash::TextHash;
 use crate::origin::{Lineage, Origin, PackageName, Provenance, Reach, Source};
 use crate::record::{Entry, Record, UnitKey};
-use crate::unit::{Container, Keys, UnitPath};
+use crate::unit::UnitPath;
 
 /// What gens wrote last, per file.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -31,16 +31,12 @@ pub struct WrittenValues {
     pub format: DataFormat,
     /// The units.
     pub units: BTreeMap<UnitPath, WrittenUnit>,
-    /// What is recorded at keys gens writes no unit at, as inside a table of a keyed list.
-    pub unaddressed: BTreeMap<UnitKey, Entry>,
     /// The comments gens wrote, by the unit they sit in.
     pub comments: BTreeMap<UnitKey, Vec<Comment>>,
     /// The tables and lists gens created around its units, which go once nothing is left in them.
     pub made: BTreeSet<UnitKey>,
     /// The registry each package came from.
     pub registries: BTreeMap<PackageName, Provenance>,
-    /// The tables and lists the units lay in, which tell what the project added in them.
-    pub containers: BTreeMap<Keys, Container>,
     /// Whether gens created the file, which goes once nothing gens wrote is left in it.
     pub created: bool,
 }
@@ -152,11 +148,9 @@ impl WrittenValues {
     #[must_use]
     pub fn record(&self) -> Record {
         let units = self.units.iter();
-        let unaddressed = self.unaddressed.iter();
         Record {
             entries: units
                 .map(|(unit, written)| (unit.into(), written.entry))
-                .chain(unaddressed.map(|(key, entry)| (key.clone(), *entry)))
                 .collect(),
             made: self.made.clone(),
             comments: self.comments.clone(),
@@ -165,7 +159,7 @@ impl WrittenValues {
 
     /// Whether nothing gens wrote is recorded.
     pub(crate) fn is_empty(&self) -> bool {
-        self.units.is_empty() && self.unaddressed.is_empty()
+        self.units.is_empty()
     }
 
     /// Records the units of `more` too, each in place of those recorded at or inside it.
@@ -174,13 +168,11 @@ impl WrittenValues {
         let inside = |key: &UnitKey| around.iter().any(|around| around.covers(key));
         self.units
             .retain(|unit, _| !more.units.keys().any(|around| around.covers(unit)));
-        self.unaddressed.retain(|key, _| !inside(key));
         self.comments.retain(|key, _| !inside(key));
 
         self.units.extend(more.units);
         self.comments.extend(more.comments);
         self.registries.extend(more.registries);
-        self.containers.extend(more.containers);
     }
 
     /// Where a written unit, or the value it was written in, came from.
