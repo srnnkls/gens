@@ -568,6 +568,7 @@ fn defined<'ast>(ast: &'ast Ast<'ast>, name: RawSpan) -> Option<&'ast Ast<'ast>>
 
 /// A definition of a field or of a value below it, under the names `below` the field.
 pub(crate) struct Part<'ast> {
+    pub(crate) record: &'ast Record<'ast>,
     pub(crate) below: &'ast [FieldPathElem<'ast>],
     pub(crate) def: &'ast FieldDef<'ast>,
 }
@@ -585,7 +586,7 @@ fn parts<'ast>(ast: &'ast Ast<'ast>, name: RawSpan) -> Option<Vec<Part<'ast>>> {
                 part.try_as_ident()
                     .is_some_and(|part| Some(part) == name.try_as_ident())
             });
-            same.then_some(Part { below, def })
+            same.then_some(Part { record, below, def })
         };
         Some(record.field_defs.iter().filter_map(below).collect())
     })

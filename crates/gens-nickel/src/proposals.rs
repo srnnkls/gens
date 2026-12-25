@@ -1,6 +1,6 @@
 //! What the registries' entries write alone, which tells their defaults from the project's values.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use gens_outputs::PackageName;
@@ -12,15 +12,15 @@ use crate::defaults;
 use crate::error::Result;
 use crate::nickel::{self, Nickel};
 use crate::outputs::{OUTPUTS, fields};
+use crate::project::Taken;
 use crate::unset::INIT;
 
-/// The registry entries the declaration merges, as the registries write them, and the registry
-/// providing each package they hold: an entry is taken when gens.ncl merges it at its top level,
-/// as `& loqui.rust`.
+/// What the declaration takes from the registries, as they write it, and the registry providing
+/// each package in it.
 pub(crate) fn proposals(
     nickel: &mut Nickel,
     registries: &BTreeMap<RegistryName, PathBuf>,
-    merged: &BTreeSet<Entry>,
+    taken: &Taken,
     declaration: &NickelValue,
 ) -> Result<(NickelValue, BTreeMap<PackageName, RegistryName>)> {
     let project = nickel.shallow(declaration.clone())?;
@@ -30,13 +30,25 @@ pub(crate) fn proposals(
         let index = nickel.load_package(dir)?;
         let index = nickel.shallow(index)?;
         for (key, entry) in nickel::fields(&index) {
-            if !merged.contains(&Entry::of(name.clone(), key)) {
+            let named = Entry::of(name.clone(), key);
+            let merged = taken.merged.contains(&named);
+            let parts = || {
+                let held = taken.parts.iter().filter(|(_, holder)| **holder == named);
+                held.map(|(part, _)| part.as_str())
+            };
+            if !merged && parts().next().is_none() {
                 continue;
             }
             let Some(entry) = entry.value_with_pending_contracts() else {
                 continue;
             };
-            let entry = nickel.shallow(entry)?;
+            let mut entry = nickel.shallow(entry)?;
+            if !merged {
+                let parts: Vec<(&str, NickelValue)> = parts()
+                    .filter_map(|part| Some((part, nickel::field(&entry, part)?)))
+                    .collect();
+                entry = nickel.record(parts);
+            }
             let packages: Vec<&str> = nickel::fields(&entry).map(|(name, _)| name).collect();
             if !packages.is_empty() {
                 for (package, value) in fields(&entry)? {
