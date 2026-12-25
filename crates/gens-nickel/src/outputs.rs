@@ -24,6 +24,8 @@ use crate::units::{BadUnit, files_declared};
 /// The field of a package that names the values it writes into which files.
 pub(crate) const OUTPUTS: &str = "outputs";
 pub(crate) const REQUIRES: &str = "requires";
+/// The field of a package that names what it needs from other packages.
+const INPUTS: &str = "inputs";
 /// The field of `gens.ncl` that sets the layouts' options.
 pub(crate) const LAYOUTS_FIELD: &str = "layouts";
 
@@ -126,6 +128,7 @@ pub(crate) fn packages(
     evaluation: Evaluation,
 ) -> Result<BTreeMap<PackageName, Package>> {
     let record = nickel.shallow(record)?;
+    let record = without_routing(nickel, record)?;
     let mut packages = BTreeMap::new();
     let fields = package_fields(&record)?;
     let names: BTreeSet<String> = fields.iter().map(|(name, _)| name.clone()).collect();
@@ -157,6 +160,38 @@ pub(crate) fn packages(
         );
     }
     Ok(packages)
+}
+
+/// The declaration with `inputs` and `outputs` left out of what each package holds, so that one
+/// written whole into a file, `"rustfmt.toml" = rustfmt`, writes its data alone.
+fn without_routing(nickel: &mut Nickel, declaration: NickelValue) -> Result<NickelValue> {
+    let mut hidden = Vec::new();
+    for (name, package) in package_fields(&declaration)? {
+        let Ok(package) = nickel.shallow(package) else {
+            continue;
+        };
+        let mut routing = nickel::fields(&package)
+            .filter(|(name, field)| {
+                [INPUTS, OUTPUTS].contains(name)
+                    && field.value.is_some()
+                    && !nickel::is_hidden(field)
+            })
+            .map(|(name, _)| name)
+            .peekable();
+        if routing.peek().is_some() {
+            hidden.push((name, Nickel::hiding(routing)));
+        }
+    }
+    if hidden.is_empty() {
+        return Ok(declaration);
+    }
+    let hidden = nickel.record(
+        hidden
+            .iter()
+            .map(|(name, routing)| (name.as_str(), routing.clone())),
+    );
+    let merged = nickel.merge(declaration, hidden);
+    nickel.shallow(merged)
 }
 
 /// One value an output writes: the file, the path inside it, and where the value is defined.
@@ -608,6 +643,42 @@ mod tests {
                 from("same", "p.a", Reach::Direct),
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_package_written_whole_leaves_out_its_inputs_and_outputs() -> TestResult {
+        let whole: [(&str, &[&str]); 3] = [
+            (
+                r#"{ a = p.inputs.a, inputs = { a | default = 1 }, outputs."x.toml" = p }"#,
+                &["a"],
+            ),
+            (
+                r#"{ a = 1, outputs."x.toml" = p, nested = { inputs = 2, outputs = 3 } }"#,
+                &["a", "nested.inputs", "nested.outputs"],
+            ),
+            (
+                r#"{ a = 1, outputs | not_exported = { "x.toml" = p } }"#,
+                &["a"],
+            ),
+        ];
+        for (package, expected) in whole {
+            let outputs = written(&format!("{{ p = {package} }}"))?;
+            let written: Vec<String> = outputs
+                .iter()
+                .flat_map(units)
+                .map(|(unit, _)| unit)
+                .collect();
+            assert_eq!(written, expected, "{package}");
+            assert_eq!(outputs[0].origin.to_string(), "p");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_package_closed_by_a_contract_is_written_whole() -> TestResult {
+        let outputs = written(r#"{ p | { a, outputs } = { a = 1, outputs."x.toml" = p } }"#)?;
+        assert_eq!(outputs.iter().flat_map(units).count(), 1);
         Ok(())
     }
 

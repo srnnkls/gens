@@ -3104,6 +3104,55 @@ extra.toml#on: created true, from no registry entry
 rustfmt.toml#max_width: created 90, from no registry entry
 ```
 
+## A package written whole
+
+A package whose data is a file's whole content names itself in `outputs`. Its `inputs` and `outputs`
+stay out of the file, which holds a field of those names only below the top.
+
+```scrut
+$ mkdir -p itself/tools/ruff && echo '{ name = "tools", packages.ruff = "ruff" }' > itself/tools/gens.ncl
+```
+
+```scrut
+$ cat > itself/tools/ruff/main.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   ruff =
+>     gens.defaults { line-length = 100, lint.outputs = ["E"] }
+>     & {
+>       target-version | default = "py%{ruff.inputs.python}",
+>       inputs.python | default = "313",
+>       outputs."ruff.toml" = ruff,
+>     },
+> }
+> NCL
+```
+
+```scrut
+$ cat > itself/gens.ncl <<'NCL'
+> let tools = import tools in
+> { registries.tools.path = "tools" }
+> & tools.ruff
+> & { ruff = { line-length = 88, inputs.python = "314" } }
+> NCL
+```
+
+```scrut
+$ gens -C itself sync
+ruff.toml#line-length: created 88, set in gens.ncl:4
+ruff.toml#lint.outputs[="E"]: created "E", tools default
+ruff.toml#target-version: created "py314", set through the package, from values the project sets
+```
+
+```scrut
+$ gens -C itself trace 'ruff.toml#line-length'
+ruff.toml#line-length = 88
+  as gens wrote it
+  set in   gens.ncl:4
+  default  100, tools ruff/main.ncl:4
+  path     ruff.line-length, kept in sync
+```
+
 ## A null value
 
 A `null` is written where the file's format has one: a YAML trigger without settings, as
