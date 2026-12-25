@@ -9,15 +9,15 @@ use gens_outputs::{
 };
 use gens_project::FieldPath;
 use nickel_lang_core::ast::primop::PrimOp;
-use nickel_lang_core::ast::record::{FieldDef, FieldPathElem};
+use nickel_lang_core::ast::record::{FieldDef, FieldPathElem, Record};
 use nickel_lang_core::ast::{Ast, Node};
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::identifier::Ident;
 use nickel_lang_core::pretty::ident_quoted;
-use nickel_lang_core::traverse::{TraverseAlloc as _, TraverseControl};
 
 use crate::error::{Error, Result};
 use crate::nickel::{self, Nickel, source_text};
+use crate::scope::{Meaning, Scope};
 use crate::sources;
 use crate::units::{BadUnit, files_declared};
 
@@ -221,11 +221,17 @@ fn bindings(
             let mut walk = Walk {
                 text,
                 package,
-                packages,
                 into: &mut found,
             };
+            let outside = Scope::of_packages(packages);
             for part in parts {
-                walk.field(part.below, part.def, &mut Vec::new());
+                let in_package = part.def.path.len() == part.below.len() + 1;
+                let scope = if in_package {
+                    outside.inside_package(package, part.record)
+                } else {
+                    outside.clone()
+                };
+                walk.field(part.below, part.def, &scope, &mut Vec::new());
             }
             found
         })?
@@ -339,17 +345,22 @@ fn covered(value: &NickelValue, path: &mut Vec<String>, bindings: &[&Binding]) -
 }
 
 /// Reads where the values a package's `outputs` writes are defined, from its source: `text`,
-/// in the package `package`, among the declared `packages`.
+/// in the package `package`.
 struct Walk<'w> {
     text: &'w str,
     package: &'w str,
-    packages: &'w BTreeSet<String>,
     into: &'w mut Vec<Binding>,
 }
 
 impl Walk<'_> {
     /// The bindings of what a field is defined as, under the names in `path`.
-    fn field(&mut self, path: &[FieldPathElem<'_>], def: &FieldDef<'_>, keys: &mut Vec<String>) {
+    fn field(
+        &mut self,
+        path: &[FieldPathElem<'_>],
+        def: &FieldDef<'_>,
+        scope: &Scope,
+        keys: &mut Vec<String>,
+    ) {
         let names: Option<Vec<String>> = path
             .iter()
             .map(|element| match element {
@@ -365,14 +376,14 @@ impl Walk<'_> {
         };
         let depth = keys.len();
         keys.extend(names);
-        self.value(value, keys);
+        self.value(value, scope, keys);
         keys.truncate(depth);
     }
 
     /// The bindings of a value at `keys` in `outputs`: a reference is defined where it points; a
     /// value computed from exactly one package path is derived from that path; any other value
     /// is defined in `outputs` itself.
-    fn value(&mut self, ast: &Ast<'_>, keys: &mut Vec<String>) {
+    fn value(&mut self, ast: &Ast<'_>, scope: &Scope, keys: &mut Vec<String>) {
         match &ast.node {
             Node::PrimOpApp {
                 op: PrimOp::Merge(_),
@@ -380,71 +391,63 @@ impl Walk<'_> {
             } => {
                 for arg in *args {
                     if matches!(arg.node, Node::Record(_)) {
-                        self.value(arg, keys);
+                        self.value(arg, scope, keys);
                     }
                 }
             }
-            Node::Record(record) if record.includes.is_empty() => {
-                for def in record.field_defs {
-                    self.field(def.path, def, keys);
-                }
-            }
+            Node::Let {
+                bindings,
+                body,
+                rec,
+            } => self.value(body, &scope.inside_let(bindings, *rec), keys),
+            Node::Record(record) => self.record(record, scope, keys),
             _ if keys.is_empty() => {}
-            _ if is_reference(ast) => self.into.push(Binding {
-                keys: keys.clone(),
-                origin: source_text(ast, self.text)
-                    .unwrap_or_else(|| defined_in(self.package, keys)),
-                reach: Reach::Direct,
-            }),
             _ => {
-                let read = self.reads(ast);
-                let binding = match read.iter().next() {
-                    Some(path) if read.len() == 1 => Binding {
+                let binding = match nickel::accessed(ast).map(|path| scope.meaning(&path)) {
+                    Some(Some(meaning)) => self.binding(keys, meaning),
+                    Some(None) => Binding {
                         keys: keys.clone(),
-                        origin: path.to_string(),
-                        reach: Reach::Computed,
-                    },
-                    _ => Binding {
-                        keys: keys.clone(),
-                        origin: defined_in(self.package, keys),
+                        origin: source_text(ast, self.text)
+                            .unwrap_or_else(|| defined_in(self.package, keys)),
                         reach: Reach::Direct,
                     },
+                    None => self.binding(keys, Meaning::ComputedFrom(scope.reads(ast))),
                 };
                 self.into.push(binding);
             }
         }
     }
 
-    /// The package paths an expression reads, as `github.rulesets`: each field access rooted at
-    /// a declared package's name, whole.
-    fn reads(&self, ast: &Ast<'_>) -> BTreeSet<FieldPath> {
-        let mut read = BTreeSet::new();
-        ast.traverse_ref(
-            &mut |node: &Ast<'_>, (): &()| -> TraverseControl<(), ()> {
-                match nickel::accessed(node) {
-                    Some(path) if !path.is_top_level() && self.packages.contains(path.first()) => {
-                        read.insert(path);
-                        TraverseControl::SkipBranch
-                    }
-                    Some(_) => TraverseControl::SkipBranch,
-                    None => TraverseControl::Continue,
-                }
-            },
-            &(),
-        );
-        read
+    fn record(&mut self, record: &Record<'_>, scope: &Scope, keys: &mut Vec<String>) {
+        for include in record.includes {
+            let name = include.ident.label();
+            let meaning = scope
+                .meaning(&FieldPath::top(name))
+                .unwrap_or_else(|| Meaning::ComputedFrom(BTreeSet::new()));
+            keys.push(name.to_owned());
+            let binding = self.binding(keys, meaning);
+            self.into.push(binding);
+            keys.pop();
+        }
+        let inside = scope.inside_record(record);
+        for def in record.field_defs {
+            self.field(def.path, def, &inside, keys);
+        }
     }
-}
 
-/// A variable or a field of one, as `rust.lints`.
-fn is_reference(ast: &Ast<'_>) -> bool {
-    match &ast.node {
-        Node::Var(_) => true,
-        Node::PrimOpApp {
-            op: PrimOp::RecordStatAccess(_),
-            args: [record],
-        } => is_reference(record),
-        _ => false,
+    fn binding(&self, keys: &[String], meaning: Meaning) -> Binding {
+        let (origin, reach) = match meaning {
+            Meaning::Field(path) => (path.to_string(), Reach::Direct),
+            Meaning::ComputedFrom(read) => match read.first() {
+                Some(path) if read.len() == 1 => (path.to_string(), Reach::Computed),
+                _ => (defined_in(self.package, keys), Reach::Direct),
+            },
+        };
+        Binding {
+            keys: keys.to_vec(),
+            origin,
+            reach,
+        }
     }
 }
 
@@ -679,6 +682,49 @@ mod tests {
     fn a_package_closed_by_a_contract_is_written_whole() -> TestResult {
         let outputs = written(r#"{ p | { a, outputs } = { a = 1, outputs."x.toml" = p } }"#)?;
         assert_eq!(outputs.iter().flat_map(units).count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_of_the_packages_own_is_its_field() -> TestResult {
+        let outputs = written(
+            r#"{
+                mise.v | default = 1,
+                p = {
+                    v | default = 1,
+                    mise = { w | default = 1 },
+                    list | default = [1],
+                    outputs =
+                        let tools = mise in
+                        let doubled = std.array.flat_map (fun v => [v, v]) list in
+                        {
+                            "x.toml" = { include v, all = mise, own = tools.w, again = v, list = doubled },
+                            "y.toml" = { v = 2, w = v },
+                        },
+                },
+            }"#,
+        )?;
+        let mut origins: Vec<(String, String)> = outputs
+            .iter()
+            .flat_map(|output| {
+                units(output).map(move |(unit, _)| (unit, output.origin.to_string()))
+            })
+            .collect();
+        origins.sort();
+        origins.dedup();
+        let expected = [
+            ("again", "p.v"),
+            ("all.w", "p.mise"),
+            ("list", "p.list"),
+            ("own", "p.mise.w"),
+            ("v", r#"p.outputs."y.toml".v"#),
+            ("v", "p.v"),
+            ("w", r#"p.outputs."y.toml".w"#),
+        ];
+        assert_eq!(
+            origins,
+            expected.map(|(unit, origin)| (unit.to_owned(), origin.to_owned()))
+        );
         Ok(())
     }
 

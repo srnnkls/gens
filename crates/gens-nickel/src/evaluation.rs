@@ -13,6 +13,7 @@ use crate::error::{Error, Result};
 use crate::nickel::Nickel;
 use crate::outputs::{Evaluation, Placement, packages, placement};
 use crate::parts;
+use crate::project::Taken;
 use crate::proposals::proposals;
 use crate::unread;
 use crate::unset::{Unfilled, Unset, unset, without};
@@ -117,7 +118,7 @@ impl Loaded {
 }
 
 impl Evaluated {
-    /// What the entries `gens.ncl` merges of the registries at `registries` write alone, and the
+    /// What `gens.ncl` takes from the registries at `registries` writes alone, and the
     /// registry providing each of their packages.
     ///
     /// # Errors
@@ -127,10 +128,10 @@ impl Evaluated {
     pub fn proposals(
         mut self,
         registries: &BTreeMap<RegistryName, PathBuf>,
-        merged: &BTreeSet<Entry>,
+        taken: &Taken,
     ) -> Result<(Vec<Output>, BTreeMap<PackageName, RegistryName>)> {
         let nickel = &mut self.nickel;
-        let (proposed, providers) = proposals(nickel, registries, merged, &self.declaration)?;
+        let (proposed, providers) = proposals(nickel, registries, taken, &self.declaration)?;
         let provided: Vec<&Unset> = self
             .absent
             .iter()

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::Path;
 
+use gens_outputs::PackageName;
 use gens_project::{Entry, FieldPath, Term, TopLevel};
 use gens_registries::{Forges, Oldest, Registry, RegistryName};
 use nickel_lang_core::ast::primop::PrimOp;
@@ -70,16 +71,70 @@ pub fn declared(
         .map_err(Error::Manifest)
 }
 
-/// The registry entries the `gens.ncl` at `path` merges at its top level, read from its unsaved
-/// text where an editor holds it.
+/// What a `gens.ncl` takes from the registries at its top level.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Taken {
+    /// The entries it merges, as `& loqui.git`.
+    pub merged: BTreeSet<Entry>,
+    /// The entry holding each package it takes as a field, as `hk = loqui.git.hk`.
+    pub parts: BTreeMap<PackageName, Entry>,
+}
+
+/// What the `gens.ncl` at `path` takes, read from its unsaved text where an editor holds it.
 ///
 /// # Errors
 ///
 /// It cannot be read or is no Nickel.
-pub fn merged(path: &Path, unsaved: Option<&String>) -> Result<BTreeSet<Entry>> {
+pub fn taken(path: &Path, unsaved: Option<&String>) -> Result<Taken> {
+    let read = |ast: &Ast<'_>| {
+        let mut parts = BTreeMap::new();
+        parts_in(ast, &mut parts);
+        Taken {
+            merged: merged_in(ast),
+            parts,
+        }
+    };
     Nickel::default()
-        .parse_held(path, unsaved, merged_in)
+        .parse_held(path, unsaved, read)
         .map_err(Error::of_declaration)
+}
+
+fn parts_in(ast: &Ast<'_>, into: &mut BTreeMap<PackageName, Entry>) {
+    match &ast.node {
+        Node::Let { body, .. } => parts_in(body, into),
+        Node::PrimOpApp {
+            op: PrimOp::Merge(_),
+            args,
+        } => args.iter().for_each(|arg| parts_in(arg, into)),
+        Node::Record(record) => {
+            for def in record.field_defs {
+                if let [name] = def.path
+                    && let Some(name) = name.try_as_ident()
+                    && let Some(value) = &def.value
+                    && let Some(entry) = entry_holding(name.label(), value)
+                {
+                    into.insert(name.label().into(), entry);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn entry_holding(part: &str, value: &Ast<'_>) -> Option<Entry> {
+    if let Node::PrimOpApp {
+        op: PrimOp::Merge(_),
+        args,
+    } = &value.node
+    {
+        return args.iter().find_map(|arg| entry_holding(part, arg));
+    }
+    let path = nickel::accessed(value)?;
+    let names: Vec<&str> = path.names().collect();
+    match names[..] {
+        [registry, entry, name] if name == part => Some(Entry::of(registry.into(), entry)),
+        _ => None,
+    }
 }
 
 /// The packages a file's top level merges by name.
@@ -267,6 +322,27 @@ mod tests {
             assert_eq!(gens_project::field_name(name), ident_quoted(ident));
             assert_eq!(gens_project::tag_name(name), enum_tag_quoted(ident));
         }
+    }
+
+    #[test]
+    fn a_package_taken_out_of_an_entry_under_its_own_name_is_a_part() -> Result<()> {
+        let text = "let loqui = import loqui in
+            { registries.loqui.path = \"..\", hk = loqui.git.hk, own = loqui.git.hk }
+            & loqui.common
+            & {
+                settings = { a = 1 } & loqui.git.settings & { b = 2 },
+                ruff = loqui.python.ruff.lint,
+                steps.ci = loqui.git.ci,
+            }";
+        let taken = taken(Path::new("/p/gens.ncl"), Some(&text.to_owned()))?;
+        let entry = |name| Entry::of("loqui".into(), name);
+        assert_eq!(taken.merged, [entry("common")].into());
+        let parts = [("hk", "git"), ("settings", "git")];
+        assert_eq!(
+            taken.parts,
+            parts.map(|(part, name)| (part.into(), entry(name))).into()
+        );
+        Ok(())
     }
 
     #[test]

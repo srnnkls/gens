@@ -22,6 +22,7 @@ mod parts;
 pub mod project;
 mod proposals;
 mod recorded;
+mod scope;
 mod sources;
 pub mod state;
 mod units;
