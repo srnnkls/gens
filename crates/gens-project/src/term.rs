@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry as Slot;
 use std::fmt;
 
-use gens_outputs::Value;
-use serde_json::Number;
+use gens_outputs::{Finite, Value};
 
 use crate::nickel::{field_name, string, tag_name};
 use crate::path::FieldPath;
@@ -17,8 +16,10 @@ pub enum Term {
     Null,
     /// A boolean.
     Boolean(bool),
-    /// A number.
-    Number(Number),
+    /// A whole number.
+    Integer(i128),
+    /// Any other number.
+    Float(Finite),
     /// A string.
     Text(String),
     /// An array.
@@ -31,33 +32,13 @@ pub enum Term {
     Source(String),
 }
 
-impl From<serde_json::Value> for Term {
-    fn from(data: serde_json::Value) -> Self {
-        match data {
-            serde_json::Value::Null => Self::Null,
-            serde_json::Value::Bool(boolean) => Self::Boolean(boolean),
-            serde_json::Value::Number(number) => Self::Number(number),
-            serde_json::Value::String(text) => Self::Text(text),
-            serde_json::Value::Array(items) => {
-                Self::Array(items.into_iter().map(Self::from).collect())
-            }
-            serde_json::Value::Object(fields) => Self::Record(
-                fields
-                    .into_iter()
-                    .map(|(name, value)| (name, value.into()))
-                    .collect(),
-            ),
-        }
-    }
-}
-
 impl From<Value> for Term {
     fn from(value: Value) -> Self {
         match value {
             Value::Null => Self::Null,
             Value::Boolean(boolean) => Self::Boolean(boolean),
-            Value::Integer(number) => Self::Number(number.get().into()),
-            Value::Float(number) => serde_json::Value::from(number.get()).into(),
+            Value::Integer(number) => Self::Integer(number.get().into()),
+            Value::Float(number) => Self::Float(number),
             Value::Text(text) => Self::Text(text),
             Value::List(items) => Self::Array(items.into_iter().map(Self::from).collect()),
             Value::Table(fields) => {
@@ -99,7 +80,8 @@ impl Term {
         match self {
             Self::Null => out.push_str("null"),
             Self::Boolean(boolean) => out.push_str(if *boolean { "true" } else { "false" }),
-            Self::Number(number) => out.push_str(&digits(number)),
+            Self::Integer(number) => out.push_str(&number.to_string()),
+            Self::Float(number) => out.push_str(&digits(*number)),
             Self::Text(text) => out.push_str(&string(text)),
             Self::Source(source) => out.push_str(source),
             Self::Array(elements) => {
@@ -124,7 +106,8 @@ impl Term {
                     Some(
                         data @ (Self::Null
                         | Self::Boolean(_)
-                        | Self::Number(_)
+                        | Self::Integer(_)
+                        | Self::Float(_)
                         | Self::Variant(..)
                         | Self::Source(_)),
                     ) => {
@@ -138,13 +121,10 @@ impl Term {
     }
 }
 
-fn digits(number: &Number) -> String {
-    match (number.as_i64(), number.as_u64(), number.as_f64()) {
-        (Some(integer), _, _) => integer.to_string(),
-        (None, Some(integer), _) => integer.to_string(),
-        (None, None, Some(0.0)) => "0".to_owned(),
-        (None, None, Some(float)) => float.to_string(),
-        (None, None, None) => number.to_string(),
+fn digits(number: Finite) -> String {
+    match number.get() {
+        0.0 => "0".to_owned(),
+        float => float.to_string(),
     }
 }
 
@@ -263,9 +243,9 @@ impl fmt::Display for Settings {
 #[cfg(test)]
 mod tests {
     use gens_outputs::HeldValue;
-    use serde_json::json;
 
     use super::*;
+    use crate::fixture::{record, text};
 
     fn path(text: &str) -> FieldPath {
         text.parse().unwrap()
@@ -275,10 +255,14 @@ mod tests {
     fn a_term_in_a_message_stays_on_one_line() {
         let term = Term::Variant(
             "Mit".to_owned(),
-            Some(Box::new(
-                json!({ "holder": "Ada \"%{x}\"\n", "years": [2024, 2025], "own url": null })
-                    .into(),
-            )),
+            Some(Box::new(record([
+                ("holder", text("Ada \"%{x}\"\n")),
+                (
+                    "years",
+                    Term::Array(vec![Term::Integer(2024), Term::Integer(2025)]),
+                ),
+                ("own url", Term::Null),
+            ]))),
         );
         assert_eq!(
             term.to_string(),
@@ -289,8 +273,8 @@ mod tests {
     #[test]
     fn a_variants_data_is_parenthesized_unless_it_is_enclosed_already() {
         let holding = |data: Term| Term::Variant("Port".to_owned(), Some(Box::new(data)));
-        assert_eq!(holding(json!(80).into()).to_string(), "'Port (80)");
-        assert_eq!(holding(json!("http").into()).to_string(), "'Port \"http\"");
+        assert_eq!(holding(Term::Integer(80)).to_string(), "'Port (80)");
+        assert_eq!(holding(text("http")).to_string(), "'Port \"http\"");
         assert_eq!(
             holding(Term::Source("80 + 1".to_owned())).to_string(),
             "'Port (80 + 1)"
@@ -303,15 +287,16 @@ mod tests {
 
     #[test]
     fn a_number_is_written_in_full() {
+        let float = |number: f64| Term::Float(number.try_into().unwrap());
         for (number, written) in [
-            (json!(-3), "-3"),
-            (json!(u64::MAX), "18446744073709551615"),
-            (json!(1.5), "1.5"),
-            (json!(2.0), "2"),
-            (json!(-0.0), "0"),
-            (json!(1e21), "1000000000000000000000"),
+            (Term::Integer(-3), "-3"),
+            (Term::Integer(u64::MAX.into()), "18446744073709551615"),
+            (float(1.5), "1.5"),
+            (float(2.0), "2"),
+            (float(-0.0), "0"),
+            (float(1e21), "1000000000000000000000"),
         ] {
-            assert_eq!(Term::from(number).to_string(), written);
+            assert_eq!(number.to_string(), written);
         }
     }
 
@@ -338,17 +323,13 @@ mod tests {
     #[test]
     fn settings_share_the_records_around_them() {
         let mut settings = Settings::default();
-        settings
-            .set(path("rust.lints.todo"), json!("deny").into())
-            .unwrap();
-        settings
-            .set(path("rust.msrv"), json!("1.90").into())
-            .unwrap();
-        settings.set(path("deny"), json!([]).into()).unwrap();
+        settings.set(path("rust.lints.todo"), text("deny")).unwrap();
+        settings.set(path("rust.msrv"), text("1.90")).unwrap();
+        settings.set(path("deny"), Term::Array(vec![])).unwrap();
         settings
             .set(
                 path("rust.lints.my group"),
-                json!({ "level": "warn" }).into(),
+                record([("level", text("warn"))]),
             )
             .unwrap();
         assert_eq!(
@@ -372,12 +353,12 @@ mod tests {
     fn no_value_is_set_inside_another() {
         let mut settings = Settings::default();
         settings
-            .set(path("rust.lints"), json!({ "todo": "deny" }).into())
+            .set(path("rust.lints"), record([("todo", text("deny"))]))
             .unwrap();
         let before = settings.clone();
         for inside in ["rust.lints", "rust.lints.todo", "rust.lints.other", "rust"] {
             assert_eq!(
-                settings.set(path(inside), json!(1).into()),
+                settings.set(path(inside), Term::Integer(1)),
                 Err(Overlaps),
                 "{inside}"
             );

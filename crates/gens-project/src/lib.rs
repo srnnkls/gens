@@ -16,6 +16,8 @@ mod captured;
 mod declaration;
 mod ending;
 mod entry;
+#[cfg(test)]
+mod fixture;
 mod kept;
 mod lookups;
 mod nickel;

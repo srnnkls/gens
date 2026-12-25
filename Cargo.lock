@@ -1004,7 +1004,6 @@ dependencies = [
  "gens-outputs",
  "gens-registries",
  "glob",
- "serde_json",
  "thiserror",
 ]
 

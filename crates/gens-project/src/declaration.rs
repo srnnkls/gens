@@ -271,8 +271,8 @@ fn merges(entries: &[Entry]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::term::Term;
     use gens_registries::Source;
-    use serde_json::json;
 
     use super::*;
 
@@ -399,7 +399,7 @@ mod tests {
         let cut = "let tools = import tools in\n{ registries.tools.path = \"../tools\" }\n& tools.format\n& {\n  format.tabs = true,\n  }\n\n";
         assert_eq!(draft.text().as_deref(), Some(cut));
         let path: FieldPath = "format.width".parse().unwrap();
-        draft.set(path.clone(), json!(90).into()).unwrap();
+        draft.set(path.clone(), Term::Integer(90)).unwrap();
         assert_eq!(
             draft.text().unwrap(),
             format!(
@@ -408,7 +408,7 @@ mod tests {
             )
         );
         assert_eq!(
-            draft.set(path, json!(91).into()).unwrap_err().to_string(),
+            draft.set(path, Term::Integer(91)).unwrap_err().to_string(),
             "--set format.width: set twice, or inside another value set"
         );
     }
