@@ -8,7 +8,7 @@
 )]
 #![expect(
     clippy::disallowed_types,
-    reason = "binary: runs git, prompts, and serves a language client"
+    reason = "binary: prompts, and serves a language client"
 )]
 #![expect(clippy::print_stderr, reason = "binary: reports progress and errors")]
 #![expect(clippy::print_stdout, reason = "binary: prints what a command reports")]

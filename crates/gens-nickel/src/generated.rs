@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 
-use gens_project::{FILES, Found, GLOB, PATHS, field_name};
+use gens_project::{Date, FILES, Found, GLOB, GitSetting, Host, PATHS, field_name};
 use gens_registries::MinVersion;
 use serde::{Serialize, Serializer};
 
@@ -60,6 +60,44 @@ pub fn index<'a, D: Display>(
         })
         .collect::<Printed<_>>()?;
     Ok(format!("{{\n{}}}\n", entries.concat()))
+}
+
+/// The text of `gens.host`: what `gens init` read, with a failure for each setting git
+/// lacks, or for any other command, which reads nothing, a failure for all of it.
+///
+/// # Errors
+///
+/// A setting has no Nickel form.
+pub fn host(read: Option<&Host>) -> Printed<String> {
+    let Some(Host {
+        user,
+        email,
+        remote,
+        today,
+    }) = read
+    else {
+        return Ok(
+            "let unread = std.fail_with \"gens.host is read by gens init only, through a value \
+             marked gens.Init\" in { git = unread, date = unread }"
+                .to_owned(),
+        );
+    };
+    let Date { year, .. } = today;
+    Ok(format!(
+        "{{ git = {{ user = {}, email = {}, remote = {} }}, date = {{ today = \"{today}\", year = \"{year:04}\" }} }}",
+        git(GitSetting::User, user.as_deref())?,
+        git(GitSetting::Email, email.as_deref())?,
+        git(GitSetting::Remote, remote.as_deref())?,
+    ))
+}
+
+fn git(setting: GitSetting, value: Option<&str>) -> Printed<String> {
+    if let Some(value) = value {
+        return data::print(value);
+    }
+    let (key, remedy) = (setting.key(), setting.remedy());
+    let reason = data::print(&format!("git has no {key}; add it with `{remedy}`"))?;
+    Ok(format!("std.fail_with {reason}"))
 }
 
 /// The text of `gens.min_version`: the newest of the minimums the project and its registries name,

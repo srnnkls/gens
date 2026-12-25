@@ -1,6 +1,6 @@
 //! Fetches git registries into the store every project shares, one read-only directory per
 //! commit. Git goes through phora's mirrors, which a system phora shares. Reads the history of a
-//! project's own files.
+//! project's own files, and git's configuration for the project.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
@@ -190,6 +190,31 @@ fn request(
         },
         revision,
     })
+}
+
+/// Why git's configuration cannot be read.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingError {
+    /// Git does not run.
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    /// It prints no UTF-8.
+    #[error(transparent)]
+    Utf8(#[from] FromUtf8Error),
+}
+
+/// What git's configuration for the project at `root` holds at a key, as git prints it; none
+/// where it holds nothing.
+///
+/// # Errors
+/// Git does not run, or prints no UTF-8.
+pub fn setting(root: &Path, key: &str) -> Result<Option<String>, SettingError> {
+    let output = Command::new("git")
+        .args(["config", "--get", key])
+        .current_dir(root)
+        .output()?;
+    let printed = String::from_utf8(output.stdout)?;
+    Ok(output.status.success().then_some(printed))
 }
 
 /// Every version of a file below `root` in the history of the git repository there, newest
