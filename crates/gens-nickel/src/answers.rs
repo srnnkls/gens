@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use gens_project::{Asking, Data, FieldPath, Form, Opening, Step, Term, Variant, Variants, Wanted};
+use gens_project::{Asking, Data, FieldPath, Form, Step, Term, Variant, Variants, Wanted};
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::term::RuntimeContract;
 use nickel_lang_core::term::record::Field;
@@ -48,16 +48,15 @@ pub(crate) fn answered<E: From<Error>>(
     let mut step = wanted.ask();
     loop {
         step = match step {
-            Step::Ask(asking) => ask(asking)?,
-            Step::Check(checking) => {
-                let taken = taken(nickel, &checking.field().field, &checking.term());
-                checking.checked(taken)
-            }
-            Step::Open(opening) => {
-                let data = data(nickel, &opening)?;
-                opening.opened(data)
-            }
-            Step::Answered(answer) => return Ok(answer),
+            Step::Ask { asking } => ask(asking)?,
+            Step::Check { field, term, next } => next.checked(taken(nickel, &field.field, &term)),
+            Step::Open {
+                field,
+                path,
+                tag,
+                next,
+            } => next.opened(data(nickel, &field, &path, tag)?),
+            Step::Answered { answer } => return Ok(answer),
         };
     }
 }
@@ -125,17 +124,21 @@ fn form(nickel: &mut Nickel, field: &Field, suggested: Option<NickelValue>) -> F
 }
 
 /// The data a tag holds: a record where its contract makes one of an empty record, else one value.
-fn data(nickel: &mut Nickel, opening: &Opening<Known>) -> Result<Data<Known>> {
-    let Known { field, suggested } = opening.field();
+fn data(
+    nickel: &mut Nickel,
+    Known { field, suggested }: &Known,
+    path: &FieldPath,
+    tag: String,
+) -> Result<Data<Known>> {
     let suggested = suggested
         .clone()
         .and_then(|value| nickel.shallow(value).ok());
     let suggested = suggested.as_ref().and_then(NickelValue::as_enum_variant);
-    let same = suggested.is_some_and(|variant| variant.tag.label() == opening.tag());
+    let same = suggested.is_some_and(|variant| variant.tag.label() == tag);
     let suggested = suggested.and_then(|variant| variant.arg.clone());
 
     let empty = Term::Record(BTreeMap::new());
-    let empty = Term::Variant(opening.tag().to_owned(), Some(Box::new(empty)));
+    let empty = Term::Variant(tag, Some(Box::new(empty)));
     let record = applied(nickel, field, &empty)
         .ok()
         .and_then(|variant| variant.as_enum_variant()?.arg.clone())
@@ -162,7 +165,7 @@ fn data(nickel: &mut Nickel, opening: &Opening<Known>) -> Result<Data<Known>> {
     let wanted = nickel::fields(&record)
         .filter(|(_, field)| field.value.is_none() && !nickel::is_optional(field))
         .map(|(name, field)| {
-            let path = opening.path().child(name);
+            let path = path.child(name);
             let suggested = suggested.get(name).cloned();
             wanted(nickel, path, field.clone(), suggested)
         })
@@ -216,7 +219,7 @@ fn contracts(field: &Field) -> String {
 mod tests {
     use std::collections::VecDeque;
 
-    use gens_project::Question;
+    use gens_project::{Prompt, Question};
 
     use super::*;
 
@@ -238,38 +241,43 @@ mod tests {
 
     impl Script {
         fn answer(&mut self, asking: Asking<Known>) -> TestResult<Step<Known>> {
-            if let Some(reason) = asking.refused() {
-                self.asked.push(format!("# {reason}"));
-            }
-            match asking {
-                Asking::Choose(choosing) => {
-                    let options = choosing.options();
+            let Asking {
+                refused,
+                question,
+                prompt,
+            } = asking;
+            self.asked.extend(refused.map(|why| format!("# {why}")));
+            match prompt {
+                Prompt::Choose {
+                    options,
+                    start,
+                    next,
+                } => {
                     let tags: Vec<&str> =
                         options.iter().map(|option| option.tag.as_str()).collect();
-                    let offered = format!("{} of {}", tags[choosing.start()], tags.join("/"));
-                    let chosen = match self.next(choosing.question(), &offered)? {
+                    let offered = format!("{} of {}", tags[start], tags.join("/"));
+                    let chosen = match self.next(question, &offered)? {
                         Answer::Pick(tag) => options.into_iter().find(|option| option.tag == tag),
                         Answer::Skip => None,
                         Answer::Say(_) | Answer::Type(_) => return Err("asked to pick".into()),
                     };
-                    Ok(choosing.chosen(chosen))
+                    Ok(next.chosen(chosen))
                 }
-                Asking::Confirm(confirming) => {
-                    let offered = confirming.suggested().to_string();
-                    let answer = match self.next(confirming.question(), &offered)? {
+                Prompt::Confirm { suggested, next } => {
+                    let answer = match self.next(question, &suggested.to_string())? {
                         Answer::Say(answer) => Some(answer),
                         Answer::Skip => None,
                         Answer::Pick(_) | Answer::Type(_) => return Err("asked yes or no".into()),
                     };
-                    Ok(confirming.confirmed(answer))
+                    Ok(next.confirmed(answer))
                 }
-                Asking::Type(typing) => {
-                    let line = match self.next(typing.question(), typing.offered())? {
+                Prompt::Type { offered, next } => {
+                    let line = match self.next(question, &offered)? {
                         Answer::Type(text) => Some(text.to_owned()),
                         Answer::Skip => None,
                         Answer::Pick(_) | Answer::Say(_) => return Err("asked to type".into()),
                     };
-                    Ok(typing.typed(line))
+                    Ok(next.typed(line))
                 }
             }
         }

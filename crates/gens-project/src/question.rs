@@ -105,58 +105,113 @@ pub struct Question {
 
 /// What happens next.
 #[derive(Debug)]
+#[must_use]
 pub enum Step<F> {
-    /// A person is asked.
-    Ask(Asking<F>),
-    /// Nickel says whether a field's contracts take a term.
-    Check(Checking<F>),
-    /// Nickel says what data a tag holds.
-    Open(Opening<F>),
+    /// Ask a person.
+    Ask {
+        /// The question.
+        asking: Asking<F>,
+    },
+    /// Have Nickel say whether a field's contracts take a term.
+    Check {
+        /// The field.
+        field: F,
+        /// The term.
+        term: Term,
+        /// Takes the verdict.
+        next: Checking<F>,
+    },
+    /// Have Nickel say what data a tag holds.
+    Open {
+        /// The field the tag is one of.
+        field: F,
+        /// Where its value goes.
+        path: FieldPath,
+        /// The tag.
+        tag: String,
+        /// Takes the data.
+        next: Opening<F>,
+    },
     /// The value is given, or left out.
-    Answered(Option<Term>),
+    Answered {
+        /// The value.
+        answer: Option<Term>,
+    },
 }
 
 /// A question to put to a person.
 #[derive(Debug)]
-pub enum Asking<F> {
-    /// Which tag.
-    Choose(Choosing<F>),
-    /// Yes or no.
-    Confirm(Confirming<F>),
-    /// A line of text.
-    Type(Typing<F>),
+#[must_use]
+pub struct Asking<F> {
+    /// Why the answer before was not taken.
+    pub refused: Option<String>,
+    /// What to ask.
+    pub question: Question,
+    /// How it is answered.
+    pub prompt: Prompt<F>,
+}
+
+/// How a question is answered.
+#[derive(Debug)]
+#[must_use]
+pub enum Prompt<F> {
+    /// With one of several tags, or none.
+    Choose {
+        /// The tags.
+        options: Vec<Variant>,
+        /// Which of them to start from.
+        start: usize,
+        /// Takes the tag.
+        next: Choosing<F>,
+    },
+    /// With yes, no or neither.
+    Confirm {
+        /// The answer to suggest.
+        suggested: bool,
+        /// Takes the answer.
+        next: Confirming<F>,
+    },
+    /// With a line of text, or none.
+    Type {
+        /// The text to start from.
+        offered: String,
+        /// Takes the line.
+        next: Typing<F>,
+    },
 }
 
 /// Which tag of an enum a value has.
 #[derive(Debug)]
+#[must_use]
 pub struct Choosing<F> {
     choice: Choice<F>,
     start: Option<String>,
-    refused: Option<String>,
 }
 
 /// Whether a value is true.
 #[derive(Debug)]
+#[must_use]
 pub struct Confirming<F> {
     subject: Subject<F>,
     suggested: bool,
-    refused: Option<String>,
 }
 
 /// A line of text to type.
 #[derive(Debug)]
+#[must_use]
 pub struct Typing<F> {
     kind: Line<F>,
     offered: String,
-    refused: Option<String>,
 }
 
 /// A term a field's contracts have yet to take.
 #[derive(Debug)]
+#[must_use]
 pub struct Checking<F>(Candidate<F>);
 
 /// A tag whose data is not known yet.
 #[derive(Debug)]
+#[must_use]
 pub struct Opening<F> {
     choice: Choice<F>,
     variant: Variant,
@@ -234,9 +289,8 @@ enum Candidate<F> {
 
 const UNANSWERED: &str = "it needs a value";
 
-impl<F> Wanted<F> {
+impl<F: Clone> Wanted<F> {
     /// Asks for the value.
-    #[must_use]
     pub fn ask(self) -> Step<F> {
         self.ask_within(None)
     }
@@ -271,7 +325,7 @@ impl<F> Wanted<F> {
     }
 }
 
-impl<F> Subject<F> {
+impl<F: Clone> Subject<F> {
     fn question(&self, takes: Option<&str>) -> Question {
         let path = self.path.dotted();
         let message = self.doc.as_ref().map_or_else(
@@ -290,17 +344,25 @@ impl<F> Subject<F> {
     }
 
     fn confirm(self, suggested: bool, refused: Option<String>) -> Step<F> {
-        Step::Ask(Asking::Confirm(Confirming {
-            subject: self,
-            suggested,
-            refused,
-        }))
+        Step::Ask {
+            asking: Asking {
+                refused,
+                question: self.question(None),
+                prompt: Prompt::Confirm {
+                    suggested,
+                    next: Confirming {
+                        subject: self,
+                        suggested,
+                    },
+                },
+            },
+        }
     }
 
     /// Goes on with the data the value is part of, if it is part of any.
     fn answered(self, answer: Option<Term>) -> Step<F> {
         let Some(part) = self.within else {
-            return Step::Answered(answer);
+            return Step::Answered { answer };
         };
         let Part {
             choice,
@@ -319,13 +381,26 @@ fn help(path: &str, takes: Option<&str>, optional: bool) -> String {
     format!("{path}{takes}{skip}")
 }
 
-impl<F> Choice<F> {
+impl<F: Clone> Choice<F> {
     fn ask(self, start: Option<String>, refused: Option<String>) -> Step<F> {
-        Step::Ask(Asking::Choose(Choosing {
-            choice: self,
-            start,
-            refused,
-        }))
+        let options: Vec<Variant> = self.variants.iter().cloned().collect();
+        let at = options
+            .iter()
+            .position(|variant| Some(&variant.tag) == start.as_ref());
+        Step::Ask {
+            asking: Asking {
+                refused,
+                question: self.subject.question(None),
+                prompt: Prompt::Choose {
+                    options,
+                    start: at.unwrap_or_default(),
+                    next: Choosing {
+                        choice: self,
+                        start,
+                    },
+                },
+            },
+        }
     }
 
     /// Asks for the fields left of a tag's data, one by one, then has the whole checked.
@@ -347,21 +422,45 @@ impl<F> Choice<F> {
     }
 
     fn check(self, variant: Variant, data: Option<Term>) -> Step<F> {
-        Step::Check(Checking(Candidate::Variant(self, variant, data)))
+        Candidate::Variant(self, variant, data).check()
     }
 }
 
-impl<F> Line<F> {
+impl<F: Clone> Line<F> {
     fn ask(self, offered: String, refused: Option<String>) -> Step<F> {
-        Step::Ask(Asking::Type(Typing {
-            kind: self,
-            offered,
-            refused,
-        }))
+        Step::Ask {
+            asking: Asking {
+                refused,
+                question: self.question(),
+                prompt: Prompt::Type {
+                    offered: offered.clone(),
+                    next: Typing {
+                        kind: self,
+                        offered,
+                    },
+                },
+            },
+        }
+    }
+
+    fn question(&self) -> Question {
+        match self {
+            Self::Text(subject) => subject.question(None),
+            Self::Term(Expression::Value(subject)) => subject.question(Some(&subject.contracts)),
+            Self::Term(Expression::Data(choice, variant)) => {
+                let subject = &choice.subject;
+                let path = format!("{}, the data of {variant}", subject.path.dotted());
+                Question {
+                    help: help(&path, Some(&subject.contracts), false),
+                    message: path,
+                    optional: false,
+                }
+            }
+        }
     }
 }
 
-impl<F> Expression<F> {
+impl<F: Clone> Expression<F> {
     fn subject(&self) -> &Subject<F> {
         match self {
             Self::Value(subject)
@@ -393,47 +492,17 @@ impl<F> Expression<F> {
     }
 }
 
-impl<F> Asking<F> {
-    /// Why the answer before was not taken.
-    #[must_use]
-    pub fn refused(&self) -> Option<&str> {
-        match self {
-            Self::Choose(Choosing { refused, .. })
-            | Self::Confirm(Confirming { refused, .. })
-            | Self::Type(Typing { refused, .. }) => refused.as_deref(),
-        }
-    }
-}
-
-impl<F> Choosing<F> {
-    /// What to ask.
-    #[must_use]
-    pub fn question(&self) -> Question {
-        self.choice.subject.question(None)
-    }
-
-    /// The tags to choose from.
-    #[must_use]
-    pub fn options(&self) -> Vec<Variant> {
-        self.choice.variants.iter().cloned().collect()
-    }
-
-    /// Which of them to start from.
-    #[must_use]
-    pub fn start(&self) -> usize {
-        self.choice
-            .variants
-            .iter()
-            .position(|variant| Some(&variant.tag) == self.start.as_ref())
-            .unwrap_or_default()
-    }
-
+impl<F: Clone> Choosing<F> {
     /// Goes on with the tag chosen, or none.
-    #[must_use]
     pub fn chosen(self, variant: Option<Variant>) -> Step<F> {
-        let Self { choice, start, .. } = self;
+        let Self { choice, start } = self;
         match variant {
-            Some(variant) if variant.holds_data => Step::Open(Opening { choice, variant }),
+            Some(variant) if variant.holds_data => Step::Open {
+                field: choice.subject.field.clone(),
+                path: choice.subject.path.clone(),
+                tag: variant.tag.clone(),
+                next: Opening { choice, variant },
+            },
             Some(variant) => choice.check(variant, None),
             None if choice.subject.optional => choice.subject.answered(None),
             None => choice.ask(start, Some(UNANSWERED.to_owned())),
@@ -441,21 +510,8 @@ impl<F> Choosing<F> {
     }
 }
 
-impl<F> Confirming<F> {
-    /// What to ask.
-    #[must_use]
-    pub fn question(&self) -> Question {
-        self.subject.question(None)
-    }
-
-    /// The answer to suggest.
-    #[must_use]
-    pub fn suggested(&self) -> bool {
-        self.suggested
-    }
-
+impl<F: Clone> Confirming<F> {
     /// Goes on with the answer, or none.
-    #[must_use]
     pub fn confirmed(self, answer: Option<bool>) -> Step<F> {
         if answer.is_none() && !self.subject.optional {
             return self
@@ -466,41 +522,16 @@ impl<F> Confirming<F> {
     }
 }
 
-impl<F> Typing<F> {
-    /// What to ask.
-    #[must_use]
-    pub fn question(&self) -> Question {
-        match &self.kind {
-            Line::Text(subject) => subject.question(None),
-            Line::Term(Expression::Value(subject)) => subject.question(Some(&subject.contracts)),
-            Line::Term(Expression::Data(choice, variant)) => {
-                let subject = &choice.subject;
-                let path = format!("{}, the data of {variant}", subject.path.dotted());
-                Question {
-                    help: help(&path, Some(&subject.contracts), false),
-                    message: path,
-                    optional: false,
-                }
-            }
-        }
-    }
-
-    /// The text to start from.
-    #[must_use]
-    pub fn offered(&self) -> &str {
-        &self.offered
-    }
-
+impl<F: Clone> Typing<F> {
     /// Goes on with what was typed, or nothing.
-    #[must_use]
     pub fn typed(self, line: Option<String>) -> Step<F> {
-        let Self { kind, offered, .. } = self;
+        let Self { kind, offered } = self;
         match (kind, line) {
             (Line::Text(subject), Some(line)) if !line.trim().is_empty() => {
-                Step::Check(Checking(Candidate::Text(subject, line)))
+                Candidate::Text(subject, line).check()
             }
             (Line::Term(of), Some(line)) if !line.trim().is_empty() => {
-                Step::Check(Checking(Candidate::Expression(of, line)))
+                Candidate::Expression(of, line).check()
             }
             (Line::Text(subject) | Line::Term(Expression::Value(subject)), _)
                 if subject.optional =>
@@ -515,30 +546,32 @@ impl<F> Typing<F> {
     }
 }
 
-impl<F> Checking<F> {
-    /// The field whose contracts decide.
-    #[must_use]
-    pub fn field(&self) -> &F {
-        match &self.0 {
-            Candidate::Text(subject, _) => &subject.field,
-            Candidate::Expression(of, _) | Candidate::Fallback { of, .. } => &of.subject().field,
-            Candidate::Variant(choice, _, _) => &choice.subject.field,
+impl<F: Clone> Candidate<F> {
+    fn check(self) -> Step<F> {
+        let (field, term) = match &self {
+            Self::Text(subject, typed) => (&subject.field, Term::Text(typed.clone())),
+            Self::Expression(of, typed) => {
+                (&of.subject().field, of.whole(Term::Source(typed.clone())))
+            }
+            Self::Fallback {
+                of,
+                typed,
+                refused: _,
+            } => (&of.subject().field, of.whole(Term::Text(typed.clone()))),
+            Self::Variant(choice, variant, data) => {
+                (&choice.subject.field, variant.with(data.clone()))
+            }
+        };
+        Step::Check {
+            field: field.clone(),
+            term,
+            next: Checking(self),
         }
     }
+}
 
-    /// The term they take or refuse.
-    #[must_use]
-    pub fn term(&self) -> Term {
-        match &self.0 {
-            Candidate::Text(_, typed) => Term::Text(typed.clone()),
-            Candidate::Expression(of, typed) => of.whole(Term::Source(typed.clone())),
-            Candidate::Fallback { of, typed, .. } => of.whole(Term::Text(typed.clone())),
-            Candidate::Variant(_, variant, data) => variant.with(data.clone()),
-        }
-    }
-
+impl<F: Clone> Checking<F> {
     /// Goes on with the term taken, or refused for a reason.
-    #[must_use]
     pub fn checked(self, taken: Result<(), String>) -> Step<F> {
         match (self.0, taken) {
             (Candidate::Text(subject, typed), Ok(())) => subject.answered(Some(Term::Text(typed))),
@@ -548,7 +581,7 @@ impl<F> Checking<F> {
             }
             (Candidate::Expression(of, typed), Ok(())) => of.taken(Term::Source(typed)),
             (Candidate::Expression(of, typed), Err(refused)) => {
-                Step::Check(Self(Candidate::Fallback { of, typed, refused }))
+                Candidate::Fallback { of, typed, refused }.check()
             }
             (Candidate::Fallback { of, typed, .. }, Ok(())) => of.taken(Term::Text(typed)),
             (Candidate::Fallback { of, typed, refused }, Err(_)) => {
@@ -572,27 +605,8 @@ impl Variant {
     }
 }
 
-impl<F> Opening<F> {
-    /// The field the tag is one of.
-    #[must_use]
-    pub fn field(&self) -> &F {
-        &self.choice.subject.field
-    }
-
-    /// Where its value goes.
-    #[must_use]
-    pub fn path(&self) -> &FieldPath {
-        &self.choice.subject.path
-    }
-
-    /// The tag.
-    #[must_use]
-    pub fn tag(&self) -> &str {
-        &self.variant.tag
-    }
-
+impl<F: Clone> Opening<F> {
     /// Goes on with the data it holds.
-    #[must_use]
     pub fn opened(self, data: Data<F>) -> Step<F> {
         let Self { choice, variant } = self;
         match data {
@@ -654,22 +668,24 @@ mod tests {
         let mut seen = vec![shown(&step)];
         for reply in replies {
             step = match (step, reply) {
-                (Step::Ask(Asking::Choose(choosing)), Reply::Choose(tag)) => {
-                    let mut options = choosing.options().into_iter();
-                    let chosen = tag.map(|tag| options.find(|option| option.tag == tag).unwrap());
-                    choosing.chosen(chosen)
-                }
-                (Step::Ask(Asking::Confirm(confirming)), Reply::Confirm(answer)) => {
-                    confirming.confirmed(answer)
-                }
-                (Step::Ask(Asking::Type(typing)), Reply::Type(line)) => {
-                    typing.typed(line.map(str::to_owned))
-                }
-                (Step::Check(checking), Reply::Take) => checking.checked(Ok(())),
-                (Step::Check(checking), Reply::Refuse(why)) => {
-                    checking.checked(Err(why.to_owned()))
-                }
-                (Step::Open(opening), Reply::Hold(data)) => opening.opened(data),
+                (Step::Ask { asking }, reply) => match (asking.prompt, reply) {
+                    (Prompt::Choose { options, next, .. }, Reply::Choose(tag)) => {
+                        let mut options = options.into_iter();
+                        next.chosen(
+                            tag.map(|tag| options.find(|option| option.tag == tag).unwrap()),
+                        )
+                    }
+                    (Prompt::Confirm { next, .. }, Reply::Confirm(answer)) => {
+                        next.confirmed(answer)
+                    }
+                    (Prompt::Type { next, .. }, Reply::Type(line)) => {
+                        next.typed(line.map(str::to_owned))
+                    }
+                    (prompt, _) => panic!("no reply to {prompt:?}"),
+                },
+                (Step::Check { next, .. }, Reply::Take) => next.checked(Ok(())),
+                (Step::Check { next, .. }, Reply::Refuse(why)) => next.checked(Err(why.to_owned())),
+                (Step::Open { next, .. }, Reply::Hold(data)) => next.opened(data),
                 (step, _) => panic!("no reply to {step:?}"),
             };
             seen.push(shown(&step));
@@ -678,27 +694,25 @@ mod tests {
     }
 
     fn shown(step: &Step<()>) -> String {
-        let (question, offered, refused) = match step {
-            Step::Ask(asking) => {
-                let (question, offered) = match asking {
-                    Asking::Choose(choosing) => {
-                        let start = &choosing.options()[choosing.start()];
-                        (choosing.question(), start.to_string())
-                    }
-                    Asking::Confirm(confirming) => {
-                        (confirming.question(), confirming.suggested().to_string())
-                    }
-                    Asking::Type(typing) => (typing.question(), typing.offered().to_owned()),
-                };
-                (question, offered, asking.refused())
-            }
-            Step::Check(checking) => return format!("check {}", checking.term()),
-            Step::Open(opening) => {
-                return format!("open {} of {}", opening.tag(), opening.path().dotted());
-            }
-            Step::Answered(None) => return "left out".to_owned(),
-            Step::Answered(Some(answer)) => return format!("answered {answer}"),
+        let Asking {
+            refused,
+            question,
+            prompt,
+        } = match step {
+            Step::Ask { asking } => asking,
+            Step::Check { term, .. } => return format!("check {term}"),
+            Step::Open { path, tag, .. } => return format!("open {tag} of {}", path.dotted()),
+            Step::Answered { answer: None } => return "left out".to_owned(),
+            Step::Answered {
+                answer: Some(answer),
+            } => return format!("answered {answer}"),
         };
+        let offered = match prompt {
+            Prompt::Choose { options, start, .. } => options[*start].to_string(),
+            Prompt::Confirm { suggested, .. } => suggested.to_string(),
+            Prompt::Type { offered, .. } => offered.clone(),
+        };
+        let refused = refused.as_ref();
         let refused = refused.map_or_else(String::new, |why| format!(" after: {why}"));
         format!("ask {} [{offered}]{refused}", question.message)
     }
@@ -881,10 +895,10 @@ mod tests {
     #[test]
     fn a_question_says_what_the_value_is_and_how_it_is_answered() {
         let question = |wanted: Wanted<()>| {
-            let Step::Ask(Asking::Type(typing)) = wanted.ask() else {
-                panic!("nothing to type");
+            let Step::Ask { asking } = wanted.ask() else {
+                panic!("nothing asked");
             };
-            typing.question()
+            asking.question
         };
         let documented = Wanted {
             doc: Some("Who holds\n  the rights.".to_owned()),

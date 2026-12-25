@@ -37,8 +37,8 @@ pub use lookups::{FILES, Found, GLOB, LeadsOut, LookupNames, PATHS, Pattern, fil
 pub use nickel::{field_name, string, tag_name};
 pub use path::{FieldPath, MalformedPath};
 pub use question::{
-    Asking, Checking, Choosing, Confirming, Data, Form, Opening, Question, Step, Typing, Variant,
-    Variants, Wanted,
+    Asking, Checking, Choosing, Confirming, Data, Form, Opening, Prompt, Question, Step, Typing,
+    Variant, Variants, Wanted,
 };
 pub use setting::{Given, Setting};
 pub use term::{Overlaps, Settings, Term};
