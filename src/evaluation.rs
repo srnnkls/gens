@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use gens_editor::Report;
+use gens_editor::{Drafts, Report};
 use gens_files::LookUpError;
 use gens_nickel::{
     Error, INDEX, Loaded, MANIFEST, Nickel, Unfilled, data::Unprintable, generated, keep_marks,
@@ -14,8 +14,8 @@ use gens_nickel::{
 use gens_outputs::{Declaration, NotMerged, Overlap, Packages, Places, Proposals, Provenance};
 use gens_project::{DECLARATION, FILES, GLOB, PATHS};
 use gens_registries::{
-    Dir, FilePath, Graph, MIN_VERSION, MinVersion, NeedsNewer, NotAVersion, Pins, Registry,
-    RegistryName, Unfit,
+    Dir, Graph, MIN_VERSION, MinVersion, NeedsNewer, NotAVersion, Pins, Registry, RegistryName,
+    Unfit,
 };
 
 use crate::cache;
@@ -129,9 +129,6 @@ pub(crate) fn declaration(
 fn named_by_another(root: &Path) -> bool {
     gens_files::nickel_names(root, DECLARATION).unwrap_or(true)
 }
-
-/// The unsaved text of the Nickel files an editor holds, by path.
-pub(crate) type Drafts = BTreeMap<FilePath, String>;
 
 /// A Nickel context resolving the project's imports as gens does, with what it was given: the
 /// registries and their indexes, the package map, and the packages serving the project's files

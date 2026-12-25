@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gens_editor::{
-    Answer, Diagnostic, Encoding, Evaluating, Evaluation, Failure, Listing, Place, Position,
-    Question, Range, Record, Refused, Related, Session, Severity, Step, Tracing,
+    Answer, Diagnostic, Drafts, Encoding, Evaluation, Failure, Place, Position, Question, Range,
+    Record, Refused, Related, Session, Severity, Step,
 };
 use gens_nickel::{data_at, state};
-use gens_outputs::{Declaration, HeldValue};
+use gens_outputs::Declaration;
 use gens_registries::{FilePath, Pins};
-use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
     Notification as _, PublishDiagnostics,
@@ -24,9 +24,8 @@ use lsp_types::{
     DeclarationCapability, DiagnosticRelatedInformation, DiagnosticSeverity, GotoDefinitionParams,
     GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability,
     InitializeParams, Location, MarkupContent, MarkupKind, OneOf, PositionEncodingKind,
-    PublishDiagnosticsParams, SaveOptions, ServerCapabilities, TextDocumentPositionParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
-    TextDocumentSyncSaveOptions, Url,
+    PublishDiagnosticsParams, SaveOptions, ServerCapabilities, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Url,
 };
 use serde::de::DeserializeOwned;
 
@@ -78,7 +77,7 @@ pub(crate) fn serve() -> Result<()> {
         started: Instant::now(),
         open: Documents::default(),
     }
-    .run(Session::new(encoding))?;
+    .run(Session::begun(encoding))?;
     drop(connection);
     threads.join()?;
     Ok(())
@@ -101,6 +100,12 @@ enum Heard {
     /// It says nothing until the session's time comes.
     Nothing,
     Gone,
+}
+
+/// A session waiting for the client, no longer than until a time.
+struct Waiting {
+    until: Option<Duration>,
+    session: Session,
 }
 
 struct Server<'c> {
@@ -146,31 +151,32 @@ fn canonical(path: PathBuf) -> PathBuf {
 }
 
 impl Server<'_> {
-    fn run(mut self, mut session: Session) -> Result<()> {
+    fn run(mut self, begun: Step) -> Result<()> {
+        let mut waiting = self.carry_out(begun, None)?;
         loop {
-            session = match self.hear(session.due()) {
+            waiting = match self.hear(waiting.until) {
                 Heard::Message(Message::Request(request)) => {
                     if self.connection.handle_shutdown(&request)? {
                         return Ok(());
                     }
-                    self.request(session, request)?
+                    self.request(waiting, request)?
                 }
                 Heard::Message(Message::Notification(notification)) => {
-                    self.notification(session, notification)?
+                    self.notification(waiting, notification)?
                 }
-                Heard::Message(Message::Response(_)) => session,
-                Heard::Nothing => self.carry_out(session.paused())?.0,
+                Heard::Message(Message::Response(_)) => waiting,
+                Heard::Nothing => self.carry_out(waiting.session.paused(), None)?,
                 Heard::Gone => return Ok(()),
             }
         }
     }
 
-    fn hear(&self, due: Option<Duration>) -> Heard {
-        let Some(due) = due else {
+    fn hear(&self, until: Option<Duration>) -> Heard {
+        let Some(until) = until else {
             let message = self.connection.receiver.recv();
             return message.map_or(Heard::Gone, Heard::Message);
         };
-        let wait = due.saturating_sub(self.started.elapsed());
+        let wait = until.saturating_sub(self.started.elapsed());
         match self.connection.receiver.recv_timeout(wait) {
             Ok(message) => Heard::Message(message),
             Err(error) if error.is_timeout() => Heard::Nothing,
@@ -178,7 +184,7 @@ impl Server<'_> {
         }
     }
 
-    fn request(&self, session: Session, request: Request) -> Result<Session> {
+    fn request(&self, waiting: Waiting, request: Request) -> Result<Waiting> {
         let id = request.id.clone();
         let asked = match request.method.as_str() {
             HoverRequest::METHOD => params::<HoverParams>(request)
@@ -190,96 +196,105 @@ impl Server<'_> {
             method => {
                 let why = format!("{method}: not served");
                 self.send(Response::new_err(id, ErrorCode::MethodNotFound as i32, why))?;
-                return Ok(session);
+                return Ok(waiting);
             }
         };
-        let (session, answer) = match asked {
-            Ok((question, at)) => self.ask(session, question, &at)?,
-            Err(why) => (session, Answer::Failed(why.to_string())),
+        let answer = match asked {
+            Ok((question, at)) => match self.open.file(&at.text_document.uri) {
+                Some(file) => {
+                    let position = Position {
+                        line: at.position.line,
+                        character: at.position.character,
+                    };
+                    let step = waiting.session.asked(question, file, position);
+                    return self.carry_out(step, Some(id));
+                }
+                None => Answer::Nothing,
+            },
+            Err(why) => Answer::Failed(why.to_string()),
         };
+        self.answer(id, answer)?;
+        Ok(waiting)
+    }
+
+    fn answer(&self, id: RequestId, answer: Answer) -> Result<()> {
         self.send(match response(answer) {
             Ok(answer) => Response::new_ok(id, answer),
             Err(why) => Response::new_err(id, ErrorCode::RequestFailed as i32, why.to_string()),
-        })?;
-        Ok(session)
+        })
     }
 
-    fn ask(
-        &self,
-        session: Session,
-        question: Question,
-        at: &TextDocumentPositionParams,
-    ) -> Result<(Session, Answer)> {
-        let Some(file) = self.open.file(&at.text_document.uri) else {
-            return Ok((session, Answer::Nothing));
-        };
-        let position = Position {
-            line: at.position.line,
-            character: at.position.character,
-        };
-        self.carry_out(session.asked(question, file, position))
-    }
-
-    fn notification(&mut self, session: Session, notification: Notification) -> Result<Session> {
+    fn notification(&mut self, waiting: Waiting, notification: Notification) -> Result<Waiting> {
         let step = match notification.method.as_str() {
             DidOpenTextDocument::METHOD => {
                 let params: lsp_types::DidOpenTextDocumentParams = notify(notification)?;
                 let document = params.text_document;
                 match self.open.opened(document.uri) {
-                    Some(file) => session.opened(file, document.text),
-                    None => return Ok(session),
+                    Some(file) => waiting.session.opened(file, document.text),
+                    None => return Ok(waiting),
                 }
             }
             DidChangeTextDocument::METHOD => {
                 let params: lsp_types::DidChangeTextDocumentParams = notify(notification)?;
                 let change = params.content_changes.into_iter().next_back();
-                return Ok(match (self.open.opened(params.text_document.uri), change) {
+                match (self.open.opened(params.text_document.uri), change) {
                     (Some(file), Some(change)) => {
-                        session.changed(&file, change.text, self.started.elapsed())
+                        let now = self.started.elapsed();
+                        waiting.session.changed(&file, change.text, now)
                     }
-                    (None, _) | (_, None) => session,
-                });
+                    (None, _) | (_, None) => return Ok(waiting),
+                }
             }
             DidSaveTextDocument::METHOD => {
                 let params: lsp_types::DidSaveTextDocumentParams = notify(notification)?;
                 match self.open.file(&params.text_document.uri) {
-                    Some(file) => session.saved(&file),
-                    None => return Ok(session),
+                    Some(file) => waiting.session.saved(&file),
+                    None => return Ok(waiting),
                 }
             }
             DidCloseTextDocument::METHOD => {
                 let params: lsp_types::DidCloseTextDocumentParams = notify(notification)?;
-                return Ok(match self.open.closed(&params.text_document.uri) {
-                    Some(file) => session.closed(&file, self.started.elapsed()),
-                    None => session,
-                });
+                match self.open.closed(&params.text_document.uri) {
+                    Some(file) => waiting.session.closed(&file, self.started.elapsed()),
+                    None => return Ok(waiting),
+                }
             }
-            _ => return Ok(session),
+            _ => return Ok(waiting),
         };
-        Ok(self.carry_out(step)?.0)
+        self.carry_out(step, None)
     }
 
-    /// Carries out what a session does next, until it waits for the client or answers it.
-    fn carry_out(&self, mut step: Step) -> Result<(Session, Answer)> {
+    /// Carries out what a session does next until it waits for the client, answering the request
+    /// it was `asked`.
+    fn carry_out(&self, mut step: Step, mut asked: Option<RequestId>) -> Result<Waiting> {
         loop {
             step = match step {
-                Step::Wait(session) => return Ok((session, Answer::Nothing)),
-                Step::Answer(session, answer) => return Ok((session, answer)),
-                Step::Evaluate(evaluating) => {
-                    let evaluation = evaluated(&evaluating);
-                    evaluating.evaluated(evaluation)
+                Step::Wait { until, next } => {
+                    return Ok(Waiting {
+                        until,
+                        session: next,
+                    });
                 }
-                Step::Read(reading) => {
-                    let text = fs::read_to_string(paths::of_file(reading.file()));
-                    reading.read(text.map_err(|why| why.to_string()))
+                Step::Answer { answer, next } => {
+                    if let Some(id) = asked.take() {
+                        self.answer(id, answer)?;
+                    }
+                    next.answered()
                 }
-                Step::Publish(publishing) => {
-                    self.publish(publishing.diagnostics())?;
-                    publishing.published()
+                Step::Evaluate { root, drafts, next } => {
+                    next.evaluated(evaluated(paths::of_dir(&root), &drafts))
                 }
-                Step::LookUp(looking_up) => {
-                    let record = recorded(paths::of_file(looking_up.file()));
-                    looking_up.looked_up(record.map_err(|why| why.to_string()))
+                Step::Read { file, next } => {
+                    let text = fs::read_to_string(paths::of_file(&file));
+                    next.read(text.map_err(|why| why.to_string()))
+                }
+                Step::Publish { diagnostics, next } => {
+                    self.publish(&diagnostics)?;
+                    next.published()
+                }
+                Step::LookUp { file, next } => {
+                    let record = recorded(paths::of_file(&file));
+                    next.looked_up(record.map_err(|why| why.to_string()))
                 }
                 Step::Locate {
                     format,
@@ -287,17 +302,28 @@ impl Server<'_> {
                     offset,
                     next,
                 } => next.located(gens_formats::keys_at(format, &text, offset)),
-                Step::List(listing) => {
-                    let held = held(&listing);
-                    listing.held(held.as_ref())
+                Step::List {
+                    file,
+                    text,
+                    list,
+                    next,
+                } => {
+                    let held = data_at(paths::of_file(&file), text, &list);
+                    next.held(held.ok().flatten().as_ref())
                 }
-                Step::Trace(tracing) => {
-                    let markdown = traced(&tracing);
-                    let unsaved = tracing.drafts().iter().any(|(path, text)| {
-                        fs::read_to_string(paths::of_file(path)).ok().as_deref()
-                            != Some(text.as_str())
-                    });
-                    tracing.traced(markdown, unsaved)
+                Step::Trace {
+                    root,
+                    basis,
+                    address,
+                    held,
+                    drafts,
+                    next,
+                } => {
+                    let root = paths::of_dir(&root);
+                    let trace = trace::trace(root, &basis, &address, held.as_deref(), &drafts);
+                    let url = |file: &FilePath| url(file).map(String::from);
+                    let markdown = trace.ok().map(|trace| gens_outputs::markdown(&trace, url));
+                    next.traced(markdown, unsaved(&drafts))
                 }
             }
         }
@@ -323,8 +349,7 @@ impl Server<'_> {
 }
 
 /// A project evaluated as a check evaluates it, with the Nickel files the editor holds.
-fn evaluated(evaluating: &Evaluating) -> Evaluation {
-    let (root, drafts) = (paths::of_dir(evaluating.root()), evaluating.drafts());
+fn evaluated(root: &Path, drafts: &Drafts) -> Evaluation {
     match evaluation::declaration(root, &BTreeMap::new(), Pins::Offline, drafts) {
         Ok(declaration) => Evaluation::Declared {
             refused: refused(root, &declaration).unwrap_or_default(),
@@ -360,22 +385,12 @@ fn recorded(path: &Path) -> Result<Option<Record>> {
     }))
 }
 
-fn held(listing: &Listing) -> Option<HeldValue> {
-    let text = listing.text().to_owned();
-    data_at(paths::of_file(listing.file()), text, listing.list()).ok()?
-}
-
-/// A trace as markdown, against the project as the editor holds it.
-fn traced(tracing: &Tracing) -> Option<String> {
-    let trace = trace::trace(
-        paths::of_dir(tracing.root()),
-        &tracing.basis(),
-        tracing.address(),
-        tracing.held(),
-        tracing.drafts(),
-    );
-    let url = |file: &FilePath| url(file).map(String::from);
-    Some(gens_outputs::markdown(&trace.ok()?, url))
+/// Whether a Nickel file the editor holds differs from the disk.
+fn unsaved(drafts: &Drafts) -> bool {
+    drafts.iter().any(|(path, text)| {
+        let saved = fs::read_to_string(paths::of_file(path));
+        saved.ok().as_deref() != Some(text.as_str())
+    })
 }
 
 fn params<P: DeserializeOwned>(request: Request) -> Result<P> {

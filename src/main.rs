@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
+use gens_editor::Drafts;
 use gens_outputs::{Basis, Terminal};
 use gens_project::DECLARATION;
 use gens_registries::{Dir, Pins, RegistryName};
@@ -56,9 +57,9 @@ fn run(project: &Path, command: Command) -> Result<ExitCode> {
         }) => {
             let root = fs::canonicalize(project)?;
             let registries = replaced(registries)?;
-            let drafts = evaluation::Drafts::new();
+            let drafts = Drafts::new();
             let evaluated = evaluation::declaration(&root, &registries, Pins::Offline, &drafts);
-            let basis = match &evaluated {
+            let basis = match evaluated {
                 Ok(declaration) => Basis::Evaluated(declaration),
                 Err(error) => Basis::Recorded(error.to_string()),
             };

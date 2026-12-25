@@ -38,9 +38,9 @@ pub use terminal::Terminal;
 /// What a trace reads: the project evaluated, or why it does not evaluate, which leaves the
 /// record of the last sync.
 #[derive(Debug)]
-pub enum Basis<'d> {
+pub enum Basis {
     /// The project evaluated.
-    Evaluated(&'d Declaration),
+    Evaluated(Declaration),
     /// Why it does not evaluate.
     Recorded(String),
 }
@@ -93,7 +93,7 @@ pub struct TextTracing<'a> {
 #[derive(Debug, Clone, Copy)]
 struct Asked<'a> {
     address: &'a Address,
-    basis: &'a Basis<'a>,
+    basis: &'a Basis,
     state: &'a State,
 }
 
@@ -260,8 +260,10 @@ pub enum TraceError {
     Sync(#[from] SyncError),
 }
 
-impl Basis<'_> {
-    fn declaration(&self) -> Option<&Declaration> {
+impl Basis {
+    /// What the packages declare, where the project evaluates.
+    #[must_use]
+    pub fn declaration(&self) -> Option<&Declaration> {
         match self {
             Self::Evaluated(declaration) => Some(declaration),
             Self::Recorded(_) => None,
@@ -791,7 +793,7 @@ impl<'a> Tracing<'a> {
     ///
     /// Fails for a file gens writes nothing into, and for a unit of a file it writes whole.
     pub fn of(
-        basis: &'a Basis<'a>,
+        basis: &'a Basis,
         state: &'a State,
         address: &'a Address,
     ) -> Result<Self, TraceError> {
@@ -1564,7 +1566,7 @@ mod tests {
     {
         let address = Address::whole(file("a.toml"));
         let declaration = declaration([("a.toml", text("x = 1\n", Policy::Enforce))]);
-        let basis = Basis::Evaluated(&declaration);
+        let basis = Basis::Evaluated(declaration);
         for created in [true, false] {
             let values = WrittenValues {
                 format: DataFormat::Toml,

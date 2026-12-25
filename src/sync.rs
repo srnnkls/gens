@@ -5,7 +5,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-use gens_editor::Refused;
+use gens_editor::{Drafts, Refused};
 use gens_formats::{InMemory, Plan, Read};
 use gens_nickel::state;
 use gens_outputs::{
@@ -16,7 +16,7 @@ use gens_outputs::{
 use gens_registries::{Dir, Pins, RegistryName};
 
 use crate::Result;
-use crate::evaluation::{self, Drafts};
+use crate::evaluation;
 use crate::paths;
 use crate::store;
 use crate::trace;

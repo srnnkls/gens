@@ -12,6 +12,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use gens_editor::Drafts;
 use gens_nickel::{
     INDEX, MANIFEST, generated,
     lock::{self, LOCK},
@@ -144,7 +145,7 @@ fn resolve(root: &Path, store: &Path) -> Result<(Packages, Vec<PathBuf>)> {
         &BTreeMap::new(),
         Pins::Offline,
         Access::Denied,
-        &evaluation::Drafts::new(),
+        &Drafts::new(),
     )?;
     let project = evaluation::project_dir(root)?;
     let (mut top_level, mut packages) = (imports.top_level, imports.packages);

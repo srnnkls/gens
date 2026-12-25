@@ -22,7 +22,7 @@ pub use diagnostic::{Diagnostic, Failure, Refused, Related};
 pub use position::{Encoding, Place, Position, Range};
 pub use report::{Finding, Label, Raised, Report, Role, Severity, SourceFile};
 pub use session::{
-    Answer, Evaluating, Evaluation, Listing, Locating, LookingUp, Publishing, Question, Reading,
-    Record, Session, Step, Tracing,
+    Answer, Answering, Drafts, Evaluating, Evaluation, Listing, Locating, LookingUp, Publishing,
+    Question, Reading, Record, Session, Step, Tracing,
 };
 pub use written::{Key, KeyName};
