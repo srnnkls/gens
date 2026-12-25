@@ -4,7 +4,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use gens_registries::{Below, Outside};
-use meros::Format;
 
 /// A file inside the project, by its path relative to the root.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -89,16 +88,6 @@ impl DataFormat {
             Some("jsonc") => Ok(Self::Jsonc),
             Some("yaml" | "yml") => Ok(Self::Yaml),
             _ => Err(NoFormat(file.clone())),
-        }
-    }
-
-    /// The format meros edits the file in.
-    #[must_use]
-    pub fn meros(self) -> Format {
-        match self {
-            Self::Toml => Format::Toml,
-            Self::Json | Self::Jsonc => Format::Json,
-            Self::Yaml => Format::Yaml,
         }
     }
 

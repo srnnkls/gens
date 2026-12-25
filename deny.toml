@@ -21,7 +21,7 @@ wrappers = ["gens"]
 
 [[bans.deny]]
 crate = "gens-outputs"
-wrappers = ["gens", "gens-editor", "gens-nickel", "gens-project"]
+wrappers = ["gens", "gens-editor", "gens-formats", "gens-nickel", "gens-project"]
 
 [[bans.deny]]
 crate = "gens-files"
@@ -38,6 +38,10 @@ wrappers = ["gens"]
 [[bans.deny]]
 crate = "gens-editor"
 wrappers = ["gens", "gens-nickel"]
+
+[[bans.deny]]
+crate = "gens-formats"
+wrappers = ["gens"]
 
 [graph]
 all-features = true

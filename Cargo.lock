@@ -910,6 +910,7 @@ dependencies = [
  "dirs",
  "gens-editor",
  "gens-files",
+ "gens-formats",
  "gens-git",
  "gens-nickel",
  "gens-outputs",
@@ -918,7 +919,6 @@ dependencies = [
  "inquire",
  "lsp-server",
  "lsp-types",
- "meros",
  "semver",
  "serde",
  "serde_json",
@@ -947,6 +947,15 @@ dependencies = [
  "gens-project",
  "ignore",
  "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "gens-formats"
+version = "0.4.4"
+dependencies = [
+ "gens-outputs",
+ "meros",
  "thiserror",
 ]
 
@@ -981,7 +990,6 @@ version = "0.4.4"
 dependencies = [
  "diffy",
  "gens-registries",
- "meros",
  "ryu-js",
  "sha2 0.11.3",
  "thiserror",

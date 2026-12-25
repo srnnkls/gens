@@ -1,16 +1,12 @@
 //! What one package declares, for the tests.
 
-use std::collections::BTreeMap;
-
 use gens_registries::{Dir, FilePath};
 
 use crate::declaration::Declaration;
-use crate::file::{DataFormat, ProjectFile};
+use crate::file::ProjectFile;
 use crate::origin::{Origin, Reach};
-use crate::output::{Holds, Output, OutputFile, OutputUnit, OutputValues, Policy, Refusal, Text};
+use crate::output::{Output, OutputFile, Policy, Text};
 use crate::places::Places;
-use crate::unit::{Keys, UnitSite};
-use crate::value::Value;
 
 pub(crate) fn file(path: &str) -> ProjectFile {
     ProjectFile::parse(path).unwrap()
@@ -50,44 +46,4 @@ pub(crate) fn text(body: &str, policy: Policy) -> OutputFile {
         defined: None,
         executable: false,
     })
-}
-
-/// Strings in a TOML file, by their keys.
-pub(crate) fn values<const N: usize>(units: [(&str, &str); N]) -> OutputFile {
-    refusing(units, [])
-}
-
-/// Strings in a TOML file, by their keys, some refused while their table is crowded.
-pub(crate) fn refusing<const N: usize, const M: usize>(
-    units: [(&str, &str); N],
-    crowded: [&str; M],
-) -> OutputFile {
-    let enforced = |(unit, text): (&str, &str)| {
-        let written = OutputUnit {
-            value: Ok(Value::Text(text.to_owned())),
-            policy: Policy::Enforce,
-            comments: Vec::new(),
-            inner: None,
-            own: Vec::new(),
-            named: None,
-        };
-        (UnitSite::from(keys(unit)), written)
-    };
-    let refused = |unit: &str| {
-        let refusal = Refusal {
-            reason: "the table holds values of its own".to_owned(),
-            holds: Holds::WhileCrowded,
-        };
-        (keys(unit), refusal)
-    };
-    OutputFile::Values(OutputValues {
-        format: DataFormat::Toml,
-        units: units.map(enforced).into(),
-        containers: BTreeMap::new(),
-        refused: crowded.map(refused).into(),
-    })
-}
-
-fn keys(text: &str) -> Keys {
-    Keys::try_from(text.to_owned()).unwrap()
 }

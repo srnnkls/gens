@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use gens_formats::InMemory;
 use gens_nickel::state;
 use gens_outputs::{Address, Basis, HeldFile, Trace, Tracing};
 use gens_registries::FilePath;
@@ -24,7 +25,7 @@ pub(crate) fn trace(
     drafts: &Drafts,
 ) -> Result<Trace> {
     let state = state::load(root)?;
-    let tracing = Tracing::of(root, basis, &state, address)?;
+    let tracing = Tracing::of(basis, &state, address)?;
     let held = match held {
         Some(text) => Some(HeldFile {
             bytes: text.as_bytes().to_vec(),
@@ -32,7 +33,17 @@ pub(crate) fn trace(
         }),
         None => sync::held_file(root, &address.file)?,
     };
-    let trace = tracing.trace(held)?;
+    let trace = match tracing {
+        Tracing::Values(tracing) => {
+            let bytes = held.map(|held| held.bytes);
+            let target = tracing.target(root)?;
+            let planned = InMemory::read(root, &target, bytes.as_deref())?.plan()?;
+            let asked = tracing.asked(&planned);
+            let held = gens_formats::held(planned.format, bytes.as_deref(), &asked)?;
+            tracing.trace(&planned, &held)?
+        }
+        Tracing::Whole(tracing) => tracing.trace(held)?,
+    };
     let texts = texts(trace.sources(), drafts);
     Ok(trace.lined(&texts))
 }

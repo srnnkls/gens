@@ -1,4 +1,4 @@
-//! Files gens writes whole, as text, under meros's rules for one unit: a file is gens's while it
+//! Files gens writes whole, as text, by the rules it keeps one value by: a file is gens's while it
 //! holds exactly what gens last wrote; gens creates it where nothing is, replaces it while it is
 //! gens's, and removes it once no output writes it. Any other file is left alone and reported.
 //! A seeded file is gens's on the same terms until its first edit, which leaves it to the project.

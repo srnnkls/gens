@@ -17,6 +17,10 @@ name = "gens-files"
 release = false
 
 [[package]]
+name = "gens-formats"
+release = false
+
+[[package]]
 name = "gens-git"
 release = false
 
