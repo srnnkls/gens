@@ -1,5 +1,8 @@
 //! Names and strings as Nickel writes them.
 
+use alloc::borrow::ToOwned as _;
+use alloc::format;
+use alloc::string::String;
 /// The words that are no field name unless quoted.
 const KEYWORDS: [&str; 25] = [
     "Dyn",
@@ -52,8 +55,7 @@ pub fn tag_name(name: &str) -> String {
 /// A string.
 #[must_use]
 pub fn string(text: &str) -> String {
-    let mut written = String::with_capacity(text.len() + 2);
-    written.push('"');
+    let mut written = String::from('"');
     for character in text.chars() {
         match character {
             '\\' => written.push_str("\\\\"),

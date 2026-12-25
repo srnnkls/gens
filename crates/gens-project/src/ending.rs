@@ -1,5 +1,8 @@
 //! How a change of `gens.ncl` ends when the sync after it fails.
 
+use alloc::borrow::ToOwned as _;
+use alloc::format;
+use alloc::string::String;
 /// What a failed sync recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recorded {

@@ -1,6 +1,7 @@
 //! The values a project holds that `gens.ncl` keeps where a package declares others.
 
-use std::fmt;
+use alloc::vec::Vec;
+use core::fmt;
 
 use gens_outputs::Address;
 
@@ -55,6 +56,8 @@ pub fn keep(held: impl IntoIterator<Item = Held>) -> (Vec<Kept>, Settings) {
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::{String, ToString as _};
+
     use super::*;
     use crate::fixture::text;
 

@@ -2,9 +2,12 @@
 //! registry is found only through `let` bodies and `&`, so a package appended as `& loqui.python`
 //! is merged at the top level.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Range;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cmp::Reverse;
+use core::ops::Range;
 
 use gens_registries::{Registry, RegistryName, Revision};
 
@@ -94,6 +97,11 @@ pub enum InitError {
 #[error("--set {0}: set twice, or inside another value set")]
 pub struct SetTwice(String);
 
+/// A value to fill again lies at no place in the text of `gens.ncl`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("gens.ncl holds no value at bytes {} to {}; this is a bug in gens", .0.start, .0.end)]
+pub struct Misplaced(Range<usize>);
+
 /// The `gens.ncl` a project holds, without the values `gens init` fills again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cleared {
@@ -104,18 +112,26 @@ pub struct Cleared {
 impl Cleared {
     /// The text a project holds without the fields at `spans`, each with the comma and the line
     /// end after it.
-    #[must_use]
-    pub fn new(held: String, mut spans: Vec<Range<usize>>) -> Self {
+    ///
+    /// # Errors
+    /// The text holds no characters at one of the spans.
+    pub fn new(held: String, mut spans: Vec<Range<usize>>) -> Result<Self, Misplaced> {
         spans.sort_unstable_by_key(|span| (span.start, Reverse(span.end)));
         spans.dedup_by(|span, around| span.start < around.end);
         let mut text = held.clone();
         for span in spans.into_iter().rev() {
-            let rest = text[span.end..].trim_start_matches([',', ' ']);
-            let rest = rest.strip_prefix('\n').unwrap_or(rest);
-            let end = text.len() - rest.len();
-            text.replace_range(span.start..end, "");
+            let (Some(before), Some(_), Some(after)) = (
+                text.get(..span.start),
+                text.get(span.clone()),
+                text.get(span.end..),
+            ) else {
+                return Err(Misplaced(span));
+            };
+            let after = after.trim_start_matches([',', ' ']);
+            let after = after.strip_prefix('\n').unwrap_or(after);
+            text = format!("{before}{after}");
         }
-        Self { held, text }
+        Ok(Self { held, text })
     }
 
     /// What is left of the text.
@@ -272,6 +288,10 @@ fn merges(entries: &[Entry]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use alloc::borrow::ToOwned as _;
+    use alloc::string::ToString as _;
+    use alloc::vec;
+
     use crate::term::Term;
     use gens_registries::Source;
 
@@ -299,7 +319,7 @@ mod tests {
     }
 
     fn held(spans: Vec<Range<usize>>) -> Cleared {
-        Cleared::new(HELD.to_owned(), spans)
+        Cleared::new(HELD.to_owned(), spans).unwrap()
     }
 
     fn at(field: &str) -> Range<usize> {
@@ -425,6 +445,22 @@ mod tests {
         let around = cut(vec![record.clone()]);
         for inside in ["format.width = 80", "format.tabs = true", "80"] {
             assert_eq!(cut(vec![at(inside), record.clone()]), around, "{inside}");
+        }
+    }
+
+    #[test]
+    fn a_value_the_text_does_not_hold_is_not_filled_again() {
+        let text = "{ name = \"ü\" }";
+        let inside_a_character = text.find('ü').unwrap() + 1;
+        for (start, end) in [
+            (2, text.len() + 1),
+            (2, inside_a_character),
+            (inside_a_character, text.len()),
+            (4, 2),
+        ] {
+            let misplaced = Range { start, end };
+            let cleared = Cleared::new(text.to_owned(), vec![0..1, misplaced.clone()]);
+            assert_eq!(cleared, Err(Misplaced(misplaced)));
         }
     }
 

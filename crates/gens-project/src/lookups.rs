@@ -3,7 +3,8 @@
 //! `gens.paths."**/src/main.rs"`, those paths alone. Only the names Nickel sources write out are
 //! known before anything is evaluated.
 
-use std::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
 
 use gens_registries::Inside;
 
@@ -94,6 +95,10 @@ impl Found {
 
 #[cfg(test)]
 mod tests {
+    use alloc::borrow::ToOwned as _;
+    use alloc::format;
+    use alloc::string::{String, ToString as _};
+
     use super::*;
 
     #[test]

@@ -1,6 +1,8 @@
 //! The values `gens init` fills in: from what the host tells, or as someone answers.
 
-use std::fmt;
+use alloc::format;
+use alloc::string::String;
+use core::fmt;
 
 use crate::path::FieldPath;
 use crate::term::Term;
@@ -125,6 +127,9 @@ impl FromHost {
 
 #[cfg(test)]
 mod tests {
+    use alloc::borrow::ToOwned as _;
+    use alloc::string::ToString as _;
+
     use super::*;
     use crate::fixture::text;
 

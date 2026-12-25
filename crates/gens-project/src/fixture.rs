@@ -1,4 +1,5 @@
 use crate::term::Term;
+use alloc::borrow::ToOwned as _;
 
 pub(crate) fn text(text: &str) -> Term {
     Term::Text(text.to_owned())
