@@ -11,7 +11,9 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod address;
+mod comment;
 mod declaration;
+mod edited;
 mod file;
 #[cfg(test)]
 mod fixture;
@@ -29,17 +31,20 @@ mod target;
 mod text;
 mod trace;
 mod unit;
+mod value;
 
 pub use address::{Address, Extent, MalformedAddress};
+pub use comment::{Comment, Slot, Within};
 pub use declaration::{
     Claim, ClaimedFile, ClaimedText, ClaimedValues, Claims, Declaration, Overlap,
 };
 pub use file::{DataFormat, FileError, NoFormat, ProjectFile};
 pub use held::{HeldFile, held_value};
+pub use json::quoted;
 pub use origin::{Lineage, MalformedOrigin, Origin, PackageName, Provenance, Reach, Source};
 pub use output::{
-    Definition, Holds, Output, OutputFile, OutputUnit, OutputValues, Proposal, Provider, Refusal,
-    Setting, Text,
+    Definition, Holds, Output, OutputFile, OutputUnit, OutputValues, Policy, Proposal, Provider,
+    Refusal, Setting, Text,
 };
 pub use package::{NotMerged, Package, Packages, Proposals};
 pub use places::Places;
@@ -57,3 +62,4 @@ pub use text::{
 };
 pub use trace::{Basis, Line, Offset, Terminal, Trace, TraceError, Tracing, markdown};
 pub use unit::{Container, Keys, Listed, MalformedUnit, Misnamed, UnitPath, UnitSite};
+pub use value::{Finite, HeldValue, Integer, Undeclarable, Unfit, Value};

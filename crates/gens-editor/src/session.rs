@@ -8,7 +8,9 @@ use std::rc::Rc;
 use std::time::Duration;
 use std::vec::IntoIter;
 
-use gens_outputs::{Address, Basis, Declaration, Definition, Keys, ProjectFile, Written};
+use gens_outputs::{
+    Address, Basis, Declaration, Definition, HeldValue, Keys, ProjectFile, Written,
+};
 use gens_project::DECLARATION;
 use gens_registries::{Dir, FilePath};
 
@@ -812,7 +814,7 @@ impl Listing {
 
     /// Goes on with what the file holds there; none where that cannot be read.
     #[must_use]
-    pub fn held(self, held: Option<&serde_json::Value>) -> Step {
+    pub fn held(self, held: Option<&HeldValue>) -> Step {
         let Self {
             session,
             asked,
@@ -915,8 +917,9 @@ fn declared_by(file: &FilePath) -> Option<Dir> {
 #[cfg(test)]
 mod tests {
     use gens_outputs::{
-        Acquired, DataFormat, Origin, Output, OutputFile, OutputUnit, OutputValues, Places, Reach,
-        Source, Text, UnitPath, UnitSite, Whence, Written, WrittenText, WrittenUnit, WrittenValues,
+        Acquired, DataFormat, Origin, Output, OutputFile, OutputUnit, OutputValues, Places, Policy,
+        Reach, Source, Text, UnitPath, UnitSite, Value, Whence, Written, WrittenText, WrittenUnit,
+        WrittenValues,
     };
 
     use super::*;
@@ -995,7 +998,7 @@ mod tests {
     fn whole(defined: Definition) -> OutputFile {
         OutputFile::Whole(Text {
             body: "echo\n".to_owned(),
-            policy: meros::Policy::Enforce,
+            policy: Policy::Enforce,
             defined: Some(defined),
             executable: false,
         })
@@ -1003,13 +1006,10 @@ mod tests {
 
     fn values(units: impl IntoIterator<Item = (Keys, Definition)>) -> OutputFile {
         let units = units.into_iter().map(|(unit, defined)| {
-            let declared = meros::Declared {
-                value: meros::Value::Boolean(true),
-                policy: meros::Policy::Enforce,
-                comments: Vec::new(),
-            };
             let written = OutputUnit {
-                declared,
+                value: Ok(Value::Boolean(true)),
+                policy: Policy::Enforce,
+                comments: Vec::new(),
                 inner: None,
                 own: vec![defined],
                 named: None,

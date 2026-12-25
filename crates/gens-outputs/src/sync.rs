@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use gens_registries::FilePath;
 use meros::{
-    AppliedTarget, ApplyError, Cause, Entry, Force, Outcome, Plan, Policy, Record, Target,
-    TargetPlan, UnitKey, Value, ValueCause,
+    AppliedTarget, ApplyError, Cause, Entry, Force, Outcome, Plan, Record, Target, TargetPlan,
+    UnitKey, ValueCause,
 };
 
 use crate::address::{Address, Extent};
@@ -22,6 +22,7 @@ use crate::target;
 use crate::text::{PlannedText, TextChange, TextConflict, WholeFile, Wrote};
 use crate::trace::{Line, Offset, Reader, TextPart, UnitPart};
 use crate::unit::{Keys, MalformedUnit, UnitPath};
+use crate::value::{HeldValue, Value};
 
 /// How a sync settles the values the files hold that gens did not write, or lack though it did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +71,9 @@ pub enum SyncError {
     /// meros has no key for a unit gens wrote.
     #[error(transparent)]
     Key(#[from] meros::UnitKeyError),
+    /// An output writes a value into a file that no package can declare.
+    #[error("invalid declaration for {}", .0.display())]
+    Undeclarable(PathBuf),
     /// A file cannot be read as its format, or its declaration is none.
     #[error(transparent)]
     Read(#[from] meros::ReadError),
@@ -347,17 +351,19 @@ impl<'a> Sync<'a> {
         self.settle
     }
 
-    /// The values to write, per file, for meros to read and plan.
-    ///
-    /// # Errors
-    ///
-    /// Fails for a unit meros takes no value at.
-    pub fn targets(&self) -> Result<Vec<Target>, SyncError> {
-        let targets = self.files().into_iter().filter_map(|file| {
+    /// The values to write, per file, for meros to read and plan, up to the first file a value is
+    /// declared for that cannot be written, and that error.
+    #[must_use]
+    pub fn targets(&self) -> (Vec<Target>, Option<SyncError>) {
+        let mut targets = Vec::new();
+        for file in self.files() {
             let (declared, written) = (self.declaration.file(file), self.state.get(file));
-            target::target(self.root, file, declared, written).transpose()
-        });
-        targets.collect()
+            match target::target(self.root, file, declared, written) {
+                Ok(target) => targets.extend(target),
+                Err(refused) => return (targets, Some(refused)),
+            }
+        }
+        (targets, None)
     }
 
     /// The files to write whole, and those last written whole.
@@ -440,9 +446,10 @@ impl<'a> Sync<'a> {
         let mut record = meros::adopt(&snapshot, &target.file, |key, value| {
             held.insert(key.clone());
             let unit = UnitPath::try_from(key).ok()?;
-            let agrees = agrees(&claimed.claim(&unit)?.declared.value, &unit, value);
+            let declared = claimed.claim(&unit)?.value.as_ref().ok()?;
+            let agrees = agrees(declared, &unit, &value.clone().into());
             let address = Address::unit(file.clone(), unit);
-            (open(key) && self.settle.takes(&address, agrees)).then_some(Policy::Enforce)
+            (open(key) && self.settle.takes(&address, agrees)).then_some(meros::Policy::Enforce)
         })?;
         for conflict in plan.conflicts() {
             let changed = matches!(
@@ -677,12 +684,12 @@ fn lineage(
 }
 
 /// Whether a unit holding `held` holds what its package declares.
-fn agrees(declared: &Value, unit: &UnitPath, held: &Value) -> bool {
-    match (unit, declared) {
-        (UnitPath::Element { .. }, Value::List(items)) => items.contains(held),
+fn agrees(declared: &Value, unit: &UnitPath, held: &HeldValue) -> bool {
+    Value::try_from(held).is_ok_and(|held| match (unit, declared) {
+        (UnitPath::Element { .. }, Value::List(items)) => items.contains(&held),
         (UnitPath::Element { .. }, _) => false,
-        (UnitPath::Declared(_), declared) => held == declared,
-    }
+        (UnitPath::Declared(_), declared) => held == *declared,
+    })
 }
 
 /// The units a layout refuses to write now into a file holding `bytes`, and why: a crowded
@@ -738,8 +745,8 @@ fn crowded(
 }
 
 /// The paths of a value's leaves: what is not a table.
-fn leaves_of(path: Keys, value: &Value, into: &mut Vec<Keys>) {
-    if let Value::Map(table) = value {
+fn leaves_of(path: Keys, value: &HeldValue, into: &mut Vec<Keys>) {
+    if let HeldValue::Table(table) = value {
         for (key, value) in table {
             leaves_of(path.child(key), value, into);
         }
@@ -1062,7 +1069,9 @@ mod tests {
         let sync = Sync::new(Path::new(ROOT), declared, state, settle)?;
         let mut taken = Vec::new();
         let mut targets = Vec::new();
-        for target in sync.targets()? {
+        let (planned, refused) = sync.targets();
+        refused.map_or(Ok(()), Err)?;
+        for target in planned {
             let bytes = held.get(&ProjectFile::within(Path::new(ROOT), &target.file)?);
             let (target, from) = sync.take(target, bytes.map(Vec::as_slice))?;
             targets.push((target, bytes.cloned()));

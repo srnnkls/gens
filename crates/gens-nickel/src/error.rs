@@ -9,6 +9,7 @@ use gens_project::{MalformedPath, Unfillable};
 use crate::defaults::BadPackage;
 use crate::outputs::BadOutput;
 use crate::sources::BadManifest;
+use crate::units::BadUnit;
 
 pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -32,6 +33,9 @@ pub enum Error {
     /// A value has no form as data.
     #[error(transparent)]
     NotData(#[from] serde_json::Error),
+    /// The value asked for in a data file is none such a file holds.
+    #[error(transparent)]
+    Unit(#[from] BadUnit),
     /// A `gens.ncl` declares its registries or itself in no form gens reads.
     #[error(transparent)]
     Manifest(#[from] BadManifest),
@@ -84,6 +88,7 @@ impl Error {
             Self::Unread { .. }
             | Self::Unplaced(_)
             | Self::NotData(_)
+            | Self::Unit(_)
             | Self::Manifest(_)
             | Self::Package(_)
             | Self::Output(_)

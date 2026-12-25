@@ -938,7 +938,6 @@ dependencies = [
  "jsonc-parser",
  "meros",
  "saphyr-parser 0.4.1",
- "serde_json",
  "toml_edit",
 ]
 
@@ -986,7 +985,6 @@ dependencies = [
  "gens-registries",
  "meros",
  "ryu-js",
- "serde_json",
  "sha2 0.11.3",
  "thiserror",
  "toml_parser",
@@ -1000,7 +998,6 @@ dependencies = [
  "gens-outputs",
  "gens-registries",
  "glob",
- "meros",
  "serde_json",
  "thiserror",
 ]

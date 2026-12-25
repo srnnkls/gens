@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use gens_registries::FilePath;
-use meros::{Entry, Force, Format, Policy, Target, Value, ValueCause};
+use meros::{Entry, Force, Format, Target, ValueCause};
 
 use crate::address::{Address, Extent};
 use crate::declaration::{ClaimedFile, ClaimedValues, Declaration};
@@ -14,13 +14,14 @@ use crate::file::{DataFormat, ProjectFile};
 use crate::held::{HeldFile, HeldValues};
 use crate::json;
 use crate::origin::{Lineage, Provenance, Reach, Source};
-use crate::output::{Definition, Proposal, Setting};
+use crate::output::{Definition, Policy, Proposal, Setting};
 use crate::places::Places;
 use crate::state::{Acquired, Kept, State, TextHash, Written, WrittenUnit, WrittenValues};
 use crate::sync::{self, Settle, SyncError, UnitChange, UnitConflict};
 use crate::target;
 use crate::text::{PlannedText, TextChange, TextConflict, TextStep, WholeFile, Wrote};
 use crate::unit::{Container, Keys, UnitPath, UnitSite};
+use crate::value::HeldValue;
 
 mod markdown;
 mod terminal;
@@ -50,7 +51,8 @@ pub struct Tracing<'a> {
 /// The file a trace lies in.
 #[derive(Debug)]
 enum Traced<'a> {
-    Values(Target),
+    /// What to plan there, or why a value declared for it cannot be written.
+    Values(Result<Target, SyncError>),
     Whole(WholeFile<'a>),
 }
 
@@ -402,13 +404,14 @@ impl<'a> Reader<'a> {
         file: &ProjectFile,
         unit: &UnitPath,
         change: Option<&UnitChange>,
-        held: Option<&Value>,
+        held: Option<&HeldValue>,
     ) -> UnitPart<Offset> {
         let places = self.declaration.map(|declaration| &declaration.places);
         let claimed = self
             .declaration
             .and_then(|declaration| declaration.values(file));
         let claim = claimed.and_then(|claimed| claimed.claim(unit));
+        let declared = claim.map(|claim| HeldValue::from(claim.value.clone()));
         let written = self.state.values(file);
         let format = target::format(claimed, written).map_or(Format::Json, DataFormat::meros);
         let recorded = written.and_then(|written| written.units.get(unit));
@@ -418,14 +421,15 @@ impl<'a> Reader<'a> {
             (Some(_), Some(change)) => changed_standing(change),
             (Some(_), None) => UnitStanding::Shared(standing(entry)),
         };
-        let next = claim.filter(|_| !standing.gone()).map(|claim| match unit {
+        let coming = declared.as_ref().filter(|_| !standing.gone());
+        let next = coming.map(|declared| match unit {
             UnitPath::Element { literal, .. } => literal.clone(),
-            UnitPath::Declared(_) => shown(&claim.declared.value, format),
+            UnitPath::Declared(_) => shown(declared, format),
         });
-        let keeping = match claim {
-            Some(claim) => Some(if claim.declared.policy == Policy::CreateOnly {
+        let keeping = match claim.zip(declared.as_ref()) {
+            Some((claim, declared)) => Some(if claim.policy == Policy::Seed {
                 UnitHold::Seeded
-            } else if frozen(&claim.declared.value, claimed, unit) {
+            } else if frozen(declared, claimed, unit) {
                 UnitHold::Frozen
             } else {
                 UnitHold::Kept
@@ -439,7 +443,7 @@ impl<'a> Reader<'a> {
             Some((places, claim)) => {
                 let value = match unit {
                     UnitPath::Element { .. } => None,
-                    UnitPath::Declared(_) => Some(&claim.declared.value),
+                    UnitPath::Declared(_) => declared.as_ref(),
                 };
                 Known::Declared(claim.lineage(), set(&claim.setting, value, places))
             }
@@ -448,15 +452,14 @@ impl<'a> Reader<'a> {
                 .map_or(Known::Nothing, Known::Recorded),
         };
         let listed = match unit {
-            UnitPath::Declared(UnitSite::Listed(_)) => claim.zip(held),
+            UnitPath::Declared(UnitSite::Listed(_)) => declared.as_ref().zip(held),
             UnitPath::Declared(UnitSite::Value(_)) | UnitPath::Element { .. } => None,
         };
         UnitPart {
             unit: unit.clone(),
             held: held.map(|held| shown(held, format)),
             next,
-            drops_declared: listed
-                .is_some_and(|(claim, held)| !reaches(&claim.declared.value, held)),
+            drops_declared: listed.is_some_and(|(declared, held)| !reaches(declared, held)),
             standing,
             acquired: recorded.map_or(Acquired::Wrote, WrittenUnit::acquired),
             hold: keeping,
@@ -476,7 +479,7 @@ impl<'a> Reader<'a> {
         let (known, hold) = match (declared, written) {
             (Some((claimed, places)), _) => (
                 Known::Declared(claimed.lineage(), set(&claimed.setting, None, places)),
-                if claimed.text.policy == Policy::CreateOnly {
+                if claimed.text.policy == Policy::Seed {
                     TextHold::Seeded
                 } else {
                     match kept {
@@ -517,9 +520,9 @@ impl<'a> Reader<'a> {
 
 /// Who set a value, and what the registries' entries alone write there. `declared` is none for a
 /// list element and for a file written whole, whose default is a place without a value.
-fn set(setting: &Setting, declared: Option<&Value>, places: &Places) -> Set<Offset> {
+fn set(setting: &Setting, declared: Option<&HeldValue>, places: &Places) -> Set<Offset> {
     let place = |at: &Definition| Place::of(at, places);
-    let default = |value: Option<&Value>, at: Option<&Definition>| Default {
+    let default = |value: Option<&HeldValue>, at: Option<&Definition>| Default {
         value: value.map(|value| shown(value, Format::Json)),
         place: at.map(place),
     };
@@ -543,34 +546,34 @@ fn set(setting: &Setting, declared: Option<&Value>, places: &Places) -> Set<Offs
 }
 
 /// Whether a declared value is owned whole: a table, or a list not owned element by element.
-fn frozen(value: &Value, claimed: Option<&ClaimedValues>, unit: &UnitPath) -> bool {
+fn frozen(value: &HeldValue, claimed: Option<&ClaimedValues>, unit: &UnitPath) -> bool {
     let unit = match unit {
         UnitPath::Declared(UnitSite::Value(unit)) => unit,
         UnitPath::Declared(UnitSite::Listed(_)) | UnitPath::Element { .. } => return false,
     };
     match value {
-        Value::Map(_) => true,
-        Value::List(_) => claimed
+        HeldValue::Table(_) => true,
+        HeldValue::List(_) => claimed
             .and_then(|claimed| claimed.containers.get(unit))
             .is_none_or(|container| *container != Container::Set),
-        Value::String(_)
-        | Value::Integer(_)
-        | Value::BigInteger(_)
-        | Value::Float(_)
-        | Value::Boolean(_)
-        | Value::Datetime(_)
-        | Value::Null => false,
+        HeldValue::Null
+        | HeldValue::Boolean(_)
+        | HeldValue::Integer(_)
+        | HeldValue::LongInteger(_)
+        | HeldValue::Float(_)
+        | HeldValue::Text(_)
+        | HeldValue::Date(_) => false,
     }
 }
 
 /// Whether an override can turn a declared value into `held`: it sets every value the package
 /// declares, since Nickel merges records and takes no field away.
-fn reaches(declared: &Value, held: &Value) -> bool {
+fn reaches(declared: &HeldValue, held: &HeldValue) -> bool {
     match (declared, held) {
-        (Value::Map(declared), Value::Map(held)) => declared
+        (HeldValue::Table(declared), HeldValue::Table(held)) => declared
             .iter()
             .all(|(key, value)| held.get(key).is_some_and(|held| reaches(value, held))),
-        (Value::Map(_), _) => false,
+        (HeldValue::Table(_), _) => false,
         _ => true,
     }
 }
@@ -589,7 +592,7 @@ fn standing(entry: Option<&Entry>) -> Standing {
 fn recorded_standing(
     change: Option<&UnitChange>,
     entry: Option<&Entry>,
-    held: Option<&Value>,
+    held: Option<&HeldValue>,
 ) -> UnitStanding {
     UnitStanding::Shared(match entry {
         Some(Entry::Seeded { .. }) => Standing::Seeded,
@@ -690,7 +693,7 @@ fn text_standing(change: TextChange) -> TextStanding {
 }
 
 /// A value as a file of `format` writes it, inline, cut after a screen's third.
-fn shown(value: &Value, format: Format) -> String {
+fn shown(value: &HeldValue, format: Format) -> String {
     const WIDTH: usize = 40;
     let mut text = String::new();
     inline(value, format, &mut text);
@@ -702,9 +705,9 @@ fn shown(value: &Value, format: Format) -> String {
     }
 }
 
-fn inline(value: &Value, format: Format, into: &mut String) {
+fn inline(value: &HeldValue, format: Format, into: &mut String) {
     match value {
-        Value::Map(members) => {
+        HeldValue::Table(members) => {
             let toml = format == Format::Toml;
             into.push_str(if toml { "{ " } else { "{" });
             for (index, (key, member)) in members.iter().enumerate() {
@@ -721,7 +724,7 @@ fn inline(value: &Value, format: Format, into: &mut String) {
             }
             into.push_str(if toml { " }" } else { "}" });
         }
-        Value::List(elements) => {
+        HeldValue::List(elements) => {
             into.push('[');
             for (index, element) in elements.iter().enumerate() {
                 if index > 0 {
@@ -731,19 +734,19 @@ fn inline(value: &Value, format: Format, into: &mut String) {
             }
             into.push(']');
         }
-        Value::String(text) => into.push_str(&json::quoted(text)),
-        Value::Integer(integer) => {
+        HeldValue::Text(text) => into.push_str(&json::quoted(text)),
+        HeldValue::Integer(integer) => {
             let _ = write!(into, "{integer}");
         }
-        Value::BigInteger(text) => into.push_str(text),
-        Value::Float(float) => {
+        HeldValue::LongInteger(digits) => into.push_str(digits),
+        HeldValue::Float(float) => {
             let _ = write!(into, "{float:?}");
         }
-        Value::Boolean(boolean) => {
+        HeldValue::Boolean(boolean) => {
             let _ = write!(into, "{boolean}");
         }
-        Value::Datetime(datetime) => into.push_str(datetime.as_str()),
-        Value::Null => into.push_str("null"),
+        HeldValue::Date(date) => into.push_str(date),
+        HeldValue::Null => into.push_str("null"),
     }
 }
 
@@ -769,7 +772,8 @@ impl<'a> Tracing<'a> {
                 return Err(TraceError::NotOwned(address.clone()));
             }
             Some(whole) => Traced::Whole(whole),
-            None => target::target(root, file, declared, written)?
+            None => target::target(root, file, declared, written)
+                .transpose()
                 .map(Traced::Values)
                 .ok_or_else(|| TraceError::NothingWritten(file.clone()))?,
         };
@@ -812,7 +816,14 @@ impl<'a> Tracing<'a> {
             Traced::Values(target) => {
                 let claimed = declaration.and_then(|declaration| declaration.values(&address.file));
                 let bytes = held.map(|held| held.bytes);
-                let parts = values(reader, address, target, claimed, recorded, bytes.as_deref())?;
+                let parts = values(
+                    reader,
+                    address,
+                    target?,
+                    claimed,
+                    recorded,
+                    bytes.as_deref(),
+                )?;
                 if parts.is_empty() {
                     return Err(TraceError::NotOwned(address.clone()));
                 }
@@ -1535,10 +1546,10 @@ mod tests {
 
     #[test]
     fn values_show_inline_as_their_file_writes_them() {
-        let table = Value::Map(BTreeMap::from([("a-b".to_owned(), Value::Integer(1))]));
+        let table = HeldValue::Table(BTreeMap::from([("a-b".to_owned(), HeldValue::Integer(1))]));
         assert_eq!(shown(&table, Format::Toml), "{ a-b = 1 }");
         assert_eq!(shown(&table, Format::Json), r#"{"a-b": 1}"#);
-        let long = Value::String("x".repeat(60));
+        let long = HeldValue::Text("x".repeat(60));
         let cut = shown(&long, Format::Toml);
         assert_eq!(cut.chars().count(), 40);
         assert!(cut.ends_with('…'));

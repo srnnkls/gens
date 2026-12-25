@@ -117,7 +117,7 @@ fn lined(changes: Vec<Change<Offset>>) -> Vec<Change> {
 /// Reads what the project's files hold, once the values the flags take are recorded.
 fn find(root: &Path, sync: Sync<'_>) -> Result<Found> {
     let settle = sync.settle();
-    let mut targets = sync.targets()?;
+    let (mut targets, refused) = sync.targets();
     let mut taken = Vec::new();
     if *settle != Settle::Leave {
         for target in &mut targets {
@@ -135,7 +135,9 @@ fn find(root: &Path, sync: Sync<'_>) -> Result<Found> {
         .filter(|target| fs::symlink_metadata(&target.file).is_err())
         .map(|target| ProjectFile::within(root, &target.file))
         .collect::<std::result::Result<BTreeSet<_>, _>>()?;
-    let plan = meros::plan(&meros::read(targets)?, &Force::Off)?;
+    let snapshot = meros::read(targets)?;
+    refused.map_or(Ok(()), Err)?;
+    let plan = meros::plan(&snapshot, &Force::Off)?;
     let texts = sync.texts().map(|whole| plan_text(root, whole, settle));
     let texts = texts.collect::<Result<_>>()?;
     Ok(Found {

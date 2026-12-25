@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::vec::IntoIter;
 
-use gens_outputs::{Address, Keys, ProjectFile, UnitPath, UnitSite, Whence, Written};
+use gens_outputs::{Address, HeldValue, Keys, ProjectFile, UnitPath, UnitSite, Whence, Written};
 
 use crate::locate::{Key, Step, keys_at};
 
@@ -66,7 +66,7 @@ pub(crate) fn here(
     let Some(offset) = offset else {
         return Search::Found(None);
     };
-    let keys = keys_at(written.format.meros(), text, offset).into_iter();
+    let keys = keys_at(written.format, text, offset).into_iter();
     let units = written.units.into_iter();
     let search = Values {
         file,
@@ -89,14 +89,19 @@ impl InList {
     }
 
     /// Goes on with what the file holds at the list; none where that cannot be read.
-    pub(crate) fn held(self, held: Option<&serde_json::Value>) -> Search {
+    pub(crate) fn held(self, held: Option<&HeldValue>) -> Search {
         let Self {
             list,
             index,
             key,
             mut search,
         } = self;
-        let table = held.and_then(|held| held.get(index)).and_then(|table| {
+        let tables = if let Some(HeldValue::List(tables)) = held {
+            tables.as_slice()
+        } else {
+            &[]
+        };
+        let table = tables.get(index).and_then(|table| {
             let mut tables = search.written.iter();
             tables.find(|unit| match unit {
                 UnitPath::Declared(UnitSite::Listed(listed)) => {
@@ -186,8 +191,8 @@ mod tests {
     use super::*;
 
     /// What is found at the first `marker` of a file gens wrote `units` into, which holds `text`
-    /// and at the list asked about, if any, `held`.
-    fn found(units: &[&str], text: &str, marker: &str, held: &str) -> Option<Here> {
+    /// and at the list asked about tables of these `crates`.
+    fn found(units: &[&str], text: &str, marker: &str, crates: &[&str]) -> Option<Here> {
         let unit = |unit: &&str| {
             let written = WrittenUnit {
                 entry: Entry::Owned { hash: [0; 32] },
@@ -213,8 +218,12 @@ mod tests {
         match here(file, written, text, text.find(marker)) {
             Search::Found(found) => found,
             Search::List(list) => {
-                let held = serde_json::from_str(held).ok();
-                let Search::Found(found) = list.held(held.as_ref()) else {
+                let table = |name: &&str| {
+                    let name = HeldValue::Text((*name).to_owned());
+                    HeldValue::Table([("crate".to_owned(), name)].into())
+                };
+                let held = HeldValue::List(crates.iter().map(table).collect());
+                let Search::Found(found) = list.held(Some(&held)) else {
                     panic!("searches another list");
                 };
                 found
@@ -233,7 +242,6 @@ mod tests {
     fn a_position_in_a_list_of_tables_is_in_the_table_recorded_or_the_list_owned_whole() {
         let units = [r#"deny[crate="redb"]"#, "skip"];
         let text = "[[deny]]\ncrate = \"regex\"\n\n[[deny]] # ours\ncrate = \"redb\"\nwrappers = [\"store\"]\n\n[[skip]]\nname = \"syn\"\n";
-        let held = r#"[{ "crate": "regex" }, { "crate": "redb", "wrappers": ["store"] }]"#;
         for (marker, expected) in [
             ("\"regex\"", None),
             ("[[deny]] # ours", Some(r#"deny[crate="redb"]"#)),
@@ -241,7 +249,7 @@ mod tests {
             ("[[skip]]", Some("skip")),
             ("\"syn\"", Some("skip")),
         ] {
-            let found = unit(found(&units, text, marker, held));
+            let found = unit(found(&units, text, marker, &["regex", "redb"]));
             assert_eq!(found.as_deref(), expected, "{marker}");
         }
     }
@@ -250,8 +258,7 @@ mod tests {
     fn a_table_is_looked_for_in_its_own_list() {
         let units = [r#"deny[crate="redb"]"#, r#"skip[crate="redb"]"#];
         let text = "skip = [{ crate = \"redb\" }]\n";
-        let held = r#"[{ "crate": "redb" }]"#;
-        let here = found(&units, text, "redb", held).unwrap();
+        let here = found(&units, text, "redb", &["redb"]).unwrap();
         assert_eq!(here.address.to_string(), r#"deny.toml#skip[crate="redb"]"#);
         assert_eq!(here.span, None);
     }
@@ -260,16 +267,16 @@ mod tests {
     fn a_table_gens_wrote_into_holds_what_it_wrote_there() {
         let text = "[lints]\nmine = 1\nours = 2\n\n[other]\nx = 1\n";
         let units = ["lints.ours", "lints.warn", "name"];
-        let table = found(&units, text, "[lints]", "").unwrap();
+        let table = found(&units, text, "[lints]", &[]).unwrap();
         assert_eq!(table.address.to_string(), "deny.toml#lints");
         let written: Vec<String> = table.written.iter().map(Address::to_string).collect();
         assert_eq!(written, ["deny.toml#lints.ours", "deny.toml#lints.warn"]);
-        let value = found(&units, text, "2", "").unwrap();
+        let value = found(&units, text, "2", &[]).unwrap();
         assert_eq!(value.address.to_string(), "deny.toml#lints.ours");
         assert_eq!(value.written, std::slice::from_ref(&value.address));
         assert_eq!(&text[value.span.unwrap()], "ours");
         for elsewhere in ["1\nours", "[other]", "x"] {
-            assert_eq!(found(&units, text, elsewhere, ""), None, "{elsewhere}");
+            assert_eq!(found(&units, text, elsewhere, &[]), None, "{elsewhere}");
         }
     }
 }

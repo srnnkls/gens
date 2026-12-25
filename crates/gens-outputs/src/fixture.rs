@@ -3,14 +3,14 @@
 use std::collections::BTreeMap;
 
 use gens_registries::{Dir, FilePath};
-use meros::{Declared, Policy, Value};
 
 use crate::declaration::Declaration;
 use crate::file::{DataFormat, ProjectFile};
 use crate::origin::{Origin, Reach};
-use crate::output::{Holds, Output, OutputFile, OutputUnit, OutputValues, Refusal, Text};
+use crate::output::{Holds, Output, OutputFile, OutputUnit, OutputValues, Policy, Refusal, Text};
 use crate::places::Places;
 use crate::unit::{Keys, UnitSite};
+use crate::value::Value;
 
 pub(crate) fn file(path: &str) -> ProjectFile {
     ProjectFile::parse(path).unwrap()
@@ -64,11 +64,9 @@ pub(crate) fn refusing<const N: usize, const M: usize>(
 ) -> OutputFile {
     let enforced = |(unit, text): (&str, &str)| {
         let written = OutputUnit {
-            declared: Declared {
-                value: Value::String(text.to_owned()),
-                policy: Policy::Enforce,
-                comments: Vec::new(),
-            },
+            value: Ok(Value::Text(text.to_owned())),
+            policy: Policy::Enforce,
+            comments: Vec::new(),
             inner: None,
             own: Vec::new(),
             named: None,

@@ -63,5 +63,5 @@ fn value(root: &Path, address: &Address) -> Result<Option<Term>> {
     };
     let bytes = fs::read(file)?;
     let held = gens_outputs::held_value(DataFormat::of(&address.file)?, &bytes, site)?;
-    Ok(held.and_then(|value| value.try_into().ok()))
+    Ok(held.and_then(gens_project::kept_value))
 }

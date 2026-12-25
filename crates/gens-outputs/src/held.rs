@@ -1,10 +1,11 @@
 //! What the project's files hold.
 
-use meros::{Current, Format, Value};
+use meros::{Current, Format};
 
 use crate::file::DataFormat;
 use crate::sync::SyncError;
 use crate::unit::{UnitPath, UnitSite};
+use crate::value::HeldValue;
 
 /// What the project holds of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,12 +26,12 @@ pub fn held_value(
     format: DataFormat,
     bytes: &[u8],
     site: &UnitSite,
-) -> Result<Option<Value>, SyncError> {
+) -> Result<Option<HeldValue>, SyncError> {
     let held = HeldValues::new(format.meros(), Some(bytes)).at(&site.clone().into())?;
     Ok(match (site, held) {
-        (UnitSite::Listed(listed), Some(Value::Map(mut table))) => {
+        (UnitSite::Listed(listed), Some(HeldValue::Table(mut table))) => {
             table.remove(listed.key());
-            Some(Value::Map(table))
+            Some(HeldValue::Table(table))
         }
         (UnitSite::Value(_) | UnitSite::Listed(_), held) => held,
     })
@@ -49,7 +50,7 @@ impl<'b> HeldValues<'b> {
     }
 
     /// The value the file holds at a unit, whether or not a package declares it there.
-    pub(crate) fn at(&self, unit: &UnitPath) -> Result<Option<Value>, SyncError> {
+    pub(crate) fn at(&self, unit: &UnitPath) -> Result<Option<HeldValue>, SyncError> {
         let Some(bytes) = self.bytes else {
             return Ok(None);
         };
@@ -60,7 +61,7 @@ impl<'b> HeldValues<'b> {
             if let Current::Present(value) = held.current
                 && UnitPath::try_from(&held.key)? == *unit
             {
-                return Ok(Some(value));
+                return Ok(Some(value.into()));
             }
         }
         Ok(None)
@@ -71,7 +72,7 @@ impl<'b> HeldValues<'b> {
 mod tests {
     use super::*;
 
-    fn at(format: DataFormat, text: &str, address: &str) -> Option<Value> {
+    fn at(format: DataFormat, text: &str, address: &str) -> Option<HeldValue> {
         let UnitPath::Declared(site) = address.parse().unwrap() else {
             panic!("{address}: an element of a list");
         };
@@ -81,7 +82,7 @@ mod tests {
     #[test]
     fn a_value_is_read_past_the_comments_around_it() {
         let text = "{\n  // mine\n  \"a\": { \"b\": [1, 2,], }, // too\n}\n";
-        let list = Value::List(vec![Value::Integer(1), Value::Integer(2)]);
+        let list = HeldValue::List(vec![HeldValue::Integer(1), HeldValue::Integer(2)]);
         assert_eq!(at(DataFormat::Jsonc, text, "a.b"), Some(list));
         assert_eq!(at(DataFormat::Jsonc, text, "a.c"), None);
     }
@@ -91,7 +92,9 @@ mod tests {
         let text = "[[tools]]\nid = \"a\"\nv = 1\n\n[[tools]]\nid = \"b\"\nv = 2.5\n";
         assert_eq!(
             at(DataFormat::Toml, text, "tools[id=\"b\"]"),
-            Some(Value::Map([("v".to_owned(), Value::Float(2.5))].into()))
+            Some(HeldValue::Table(
+                [("v".to_owned(), HeldValue::Float(2.5))].into()
+            ))
         );
         assert_eq!(at(DataFormat::Toml, text, "tools[id=\"c\"]"), None);
     }

@@ -1009,6 +1009,14 @@ error: a.toml#list: elements of a list of tables have no identity; declare them 
 [1]
 ```
 
+So is a list of lists.
+
+```scrut
+$ echo '{ own.outputs."a.toml".list = [["a"]] }' > unlisted/gens.ncl && gens -C unlisted sync 2>&1
+error: a.toml#list: elements of a list of tables have no identity; declare them as a record marked gens.Keyed with the field that tells them apart, or use gens.freeze
+[1]
+```
+
 ## A value the file already holds
 
 A value the file holds where a package declares the same one is not gens's: gens did not write

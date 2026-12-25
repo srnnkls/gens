@@ -4,15 +4,16 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use gens_registries::FilePath;
-use meros::Declared;
 
 use crate::address::{Address, Extent};
+use crate::comment::Comment;
 use crate::file::{DataFormat, ProjectFile};
 use crate::origin::{Lineage, Origin, Reach};
-use crate::output::{Definition, OutputUnit, Refusal, Setting, Text};
+use crate::output::{Definition, OutputUnit, Policy, Refusal, Setting, Text};
 use crate::places::Places;
 use crate::state::{Kept, WrittenText};
 use crate::unit::{Container, Keys, UnitPath, UnitSite};
+use crate::value::{Undeclarable, Value};
 
 /// What one output claims in each file.
 #[derive(Debug)]
@@ -46,8 +47,12 @@ pub struct ClaimedValues {
 /// A declared unit and the output declaring it.
 #[derive(Debug)]
 pub struct Claim {
-    /// The value.
-    pub declared: Declared,
+    /// The value, or why it is none a package can declare.
+    pub value: Result<Value, Undeclarable>,
+    /// How gens keeps it.
+    pub policy: Policy,
+    /// The comments written beside it.
+    pub comments: Vec<Comment>,
     /// Where it is defined.
     pub origin: Origin,
     /// What overriding it there does.
@@ -83,7 +88,9 @@ fn lineage(origin: &Origin, reach: Reach, setting: &Setting) -> Lineage {
 impl Claim {
     pub(crate) fn of(unit: OutputUnit, output: &Origin, reach: Reach, setting: Setting) -> Self {
         let OutputUnit {
-            declared,
+            value,
+            policy,
+            comments,
             inner,
             own,
             named,
@@ -93,7 +100,9 @@ impl Claim {
             Setting::Registry { .. } | Setting::Unregistered => None,
         };
         Self {
-            declared,
+            value,
+            policy,
+            comments,
             origin: match inner {
                 Some(inner) => output.inside(&inner),
                 None => output.clone(),
@@ -363,8 +372,6 @@ impl Declaration {
 mod tests {
     use std::error::Error;
 
-    use meros::{Policy, Value};
-
     use super::*;
     use crate::file::DataFormat;
     use crate::fixture::places;
@@ -383,11 +390,9 @@ mod tests {
 
     fn values(units: &[&str]) -> Result<BTreeMap<ProjectFile, OutputFile>, Box<dyn Error>> {
         let unit = || OutputUnit {
-            declared: Declared {
-                value: Value::Boolean(true),
-                policy: Policy::Enforce,
-                comments: Vec::new(),
-            },
+            value: Ok(Value::Boolean(true)),
+            policy: Policy::Enforce,
+            comments: Vec::new(),
             inner: None,
             own: Vec::new(),
             named: None,

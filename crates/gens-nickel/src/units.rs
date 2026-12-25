@@ -3,10 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gens_outputs::{
-    Container, DataFormat, Definition, Holds, Keys, Misnamed, OutputUnit, OutputValues,
-    ProjectFile, Refusal, UnitSite,
+    Comment, Container, DataFormat, Definition, HeldValue, Holds, Keys, Misnamed, OutputUnit,
+    OutputValues, Policy, ProjectFile, Refusal, Slot, UnitSite, Within,
 };
-use meros::{Comment, Declared, Policy, Slot, Value, Within};
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::position::TermPos;
 use nickel_lang_core::pretty::enum_tag_quoted;
@@ -69,7 +68,7 @@ impl Unfit {
 /// The units one output declares, per file.
 pub(crate) fn files_declared(
     files: &NickelValue,
-    policy: &Policy,
+    policy: Policy,
     sources: Sources<'_>,
 ) -> Result<BTreeMap<ProjectFile, OutputValues>, BadOutput> {
     let mut comments = Comments {
@@ -121,13 +120,13 @@ impl Split<'_, '_> {
         path: Keys,
         name: TermPos,
         field: &Field,
-        policy: &Policy,
+        policy: Policy,
     ) -> Result<(), BadUnit> {
         let Some(value) = &field.value else {
             return Ok(());
         };
         let policy = if nickel::has_contract(field, "Seed") {
-            &Policy::CreateOnly
+            Policy::Seed
         } else {
             policy
         };
@@ -143,7 +142,7 @@ impl Split<'_, '_> {
         path: Keys,
         name: TermPos,
         expr: &NickelValue,
-        policy: &Policy,
+        policy: Policy,
     ) -> Result<(), BadUnit> {
         if let Some((by, tables)) = nickel::keyed(expr) {
             return self.tables(path, by, tables, policy);
@@ -194,10 +193,10 @@ impl Split<'_, '_> {
             return Ok(());
         }
         let declared = value(&path, expr)?;
-        if let Value::List(items) = &declared {
+        if let HeldValue::List(items) = &declared {
             if items
                 .iter()
-                .any(|item| matches!(item, Value::Map(_) | Value::List(_)))
+                .any(|item| matches!(item, HeldValue::Table(_) | HeldValue::List(_)))
             {
                 return Err(Unfit::Tables.at(&path));
             }
@@ -215,7 +214,7 @@ impl Split<'_, '_> {
         list: Keys,
         by: &str,
         tables: &NickelValue,
-        policy: &Policy,
+        policy: Policy,
     ) -> Result<(), BadUnit> {
         if tables.as_record().is_none() {
             return Err(Unfit::KeyedList(by.to_owned()).at(&list));
@@ -223,10 +222,10 @@ impl Split<'_, '_> {
         for (name, at, field) in nickel::named_fields(tables) {
             let Some(expr) = &field.value else { continue };
             let path = list.child(name);
-            if *policy == Policy::CreateOnly || seeded(field) {
+            if policy == Policy::Seed || seeded(field) {
                 return Err(Unfit::SeededTable.at(&path));
             }
-            let Value::Map(mut table) = value(&path, expr)? else {
+            let HeldValue::Table(mut table) = value(&path, expr)? else {
                 return Err(Unfit::KeyedValue(by.to_owned()).at(&path));
             };
             let listed = list
@@ -241,7 +240,14 @@ impl Split<'_, '_> {
             own.sort_by(|one, other| {
                 (&one.file, one.span.start).cmp(&(&other.file, other.span.start))
             });
-            self.unit(listed.into(), at, expr, own, Value::Map(table), policy);
+            self.unit(
+                listed.into(),
+                at,
+                expr,
+                own,
+                HeldValue::Table(table),
+                policy,
+            );
         }
         self.into
             .containers
@@ -256,18 +262,16 @@ impl Split<'_, '_> {
         name: TermPos,
         expr: &NickelValue,
         own: Vec<Definition>,
-        declared: Value,
-        policy: &Policy,
+        declared: HeldValue,
+        policy: Policy,
     ) {
         let mut comments = Vec::new();
         self.comments.line(name, expr, &[], &mut comments);
         self.comments.inside(expr, &mut Vec::new(), &mut comments);
         let unit = OutputUnit {
-            declared: Declared {
-                value: declared,
-                policy: policy.clone(),
-                comments,
-            },
+            value: declared.try_into(),
+            policy,
+            comments,
             inner: None,
             own,
             named: self.comments.sources.definition(name),
@@ -361,19 +365,19 @@ impl Comments<'_> {
     }
 }
 
-/// A Nickel number as a meros value: an integer where it is one that fits.
-pub(crate) fn from_number(number: &Number) -> Value {
-    i64::try_from(number).map_or_else(|_| Value::Float(number.to_f64()), Value::Integer)
+/// A Nickel number: an integer where it is one that fits.
+pub(crate) fn from_number(number: &Number) -> HeldValue {
+    i64::try_from(number).map_or_else(|_| HeldValue::Float(number.to_f64()), HeldValue::Integer)
 }
 
-/// Reads an evaluated Nickel value, declared at `path`, as a meros value.
-fn value(path: &Keys, expr: &NickelValue) -> Result<Value, BadUnit> {
+/// Reads an evaluated Nickel value, declared at `path`, as a file would hold it.
+pub(crate) fn value(path: &Keys, expr: &NickelValue) -> Result<HeldValue, BadUnit> {
     if expr.as_record().is_some() {
         nickel::fields(expr)
             .filter_map(|(key, field)| field.value.as_ref().map(|field| (key, field)))
             .map(|(key, field)| Ok((key.to_owned(), value(&path.child(key), field)?)))
             .collect::<Result<_, _>>()
-            .map(Value::Map)
+            .map(HeldValue::Table)
     } else if let Some(array) = expr.as_array() {
         array
             .into_opt()
@@ -381,15 +385,15 @@ fn value(path: &Keys, expr: &NickelValue) -> Result<Value, BadUnit> {
             .flat_map(|array| array.array.iter())
             .map(|item| value(path, item))
             .collect::<Result<_, _>>()
-            .map(Value::List)
+            .map(HeldValue::List)
     } else if let Some(text) = expr.as_string() {
-        Ok(Value::String(text.as_str().to_owned()))
+        Ok(HeldValue::Text(text.as_str().to_owned()))
     } else if let Some(boolean) = expr.as_bool() {
-        Ok(Value::Boolean(boolean))
+        Ok(HeldValue::Boolean(boolean))
     } else if let Some(number) = expr.as_number() {
         Ok(from_number(number))
     } else if expr.is_null() {
-        Ok(Value::Null)
+        Ok(HeldValue::Null)
     } else if nickel::keyed(expr).is_some() {
         Err(Unfit::KeyedInside.at(path))
     } else if let Some(variant) = expr.as_enum_variant() {
@@ -411,7 +415,7 @@ mod tests {
 
     fn declared(
         output: &str,
-        policy: &Policy,
+        policy: Policy,
     ) -> crate::error::Result<Result<BTreeMap<ProjectFile, OutputValues>, BadOutput>> {
         let mut nickel = Nickel::default();
         let files = nickel.load_text(Path::new("/p/output.ncl"), output.to_owned())?;
@@ -445,7 +449,7 @@ mod tests {
                 "a.toml#x: holds a value no data file can, such as a function",
             ),
         ] {
-            let refused = declared(output, &Policy::Enforce)?.unwrap_err();
+            let refused = declared(output, Policy::Enforce)?.unwrap_err();
             assert_eq!(refused.to_string(), said);
         }
         Ok(())
@@ -454,7 +458,7 @@ mod tests {
     #[test]
     fn an_output_written_once_holds_no_table_of_a_keyed_list() -> TestResult {
         let output = r#"{ "a.toml".t = 'Keyed { by = "id", tables.one.v = 1 } }"#;
-        let refused = declared(output, &Policy::CreateOnly)?.unwrap_err();
+        let refused = declared(output, Policy::Seed)?.unwrap_err();
         assert!(
             refused
                 .to_string()
@@ -466,7 +470,7 @@ mod tests {
     #[test]
     fn a_table_without_values_is_written_where_it_is_named() -> TestResult {
         let output = r#"{ "a.toml".t = 'Keyed { by = "id", tables = { one = {} } } }"#;
-        let files = declared(output, &Policy::Enforce)??;
+        let files = declared(output, Policy::Enforce)??;
         let units = files.values().flat_map(|file| file.units.values());
         let own: Vec<&str> = units
             .flat_map(|unit| &unit.own)

@@ -2,9 +2,9 @@
 
 use std::ops::Range;
 
+use gens_outputs::{DataFormat, quoted};
 use jsonc_parser::ast::Value as Json;
 use jsonc_parser::common::Ranged;
-use meros::Format;
 use saphyr_parser::{Event, Parser, ScalarStyle};
 
 /// One step on the way to a position, and the bytes it is written at.
@@ -17,7 +17,7 @@ pub(crate) struct Key {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Step {
     Key(String),
-    /// A scalar element of a list by its value, written as a meros selector literal: a JSON
+    /// A scalar element of a list by its value, written as an address writes it: a JSON
     /// string, an integer or a boolean.
     Element(String),
     /// Any other element of a list, by its place in it; only one with a TOML header has a span.
@@ -42,15 +42,15 @@ impl Key {
 
 /// The steps leading to the innermost entry holding the byte `offset`, outermost first. Empty
 /// when the text does not parse or no entry holds the offset.
-pub(crate) fn keys_at(format: Format, text: &str, offset: usize) -> Vec<Key> {
+pub(crate) fn keys_at(format: DataFormat, text: &str, offset: usize) -> Vec<Key> {
     let mut found = Found {
         offset,
         keys: Vec::new(),
     };
     match format {
-        Format::Toml => toml(text, &mut found),
-        Format::Json => json(text, &mut found),
-        Format::Yaml => yaml(text, &mut found),
+        DataFormat::Toml => toml(text, &mut found),
+        DataFormat::Json | DataFormat::Jsonc => json(text, &mut found),
+        DataFormat::Yaml => yaml(text, &mut found),
     }
     found.keys
 }
@@ -80,10 +80,6 @@ impl Found {
             keys.pop();
         }
     }
-}
-
-fn string_literal(text: &str) -> String {
-    serde_json::Value::String(text.to_owned()).to_string()
 }
 
 fn toml(text: &str, found: &mut Found) {
@@ -147,7 +143,7 @@ fn toml_value(value: &toml_edit::Value, keys: &mut Vec<Key>, found: &mut Found) 
         toml_edit::Value::Array(array) => {
             for (index, element) in array.iter().enumerate() {
                 let literal = match element {
-                    toml_edit::Value::String(text) => Some(string_literal(text.value())),
+                    toml_edit::Value::String(text) => Some(quoted(text.value())),
                     toml_edit::Value::Integer(number) => Some(number.value().to_string()),
                     toml_edit::Value::Boolean(flag) => Some(flag.value().to_string()),
                     toml_edit::Value::Float(_)
@@ -199,7 +195,7 @@ fn json_value(value: &Json<'_>, keys: &mut Vec<Key>, found: &mut Found) {
         Json::Array(array) => {
             for (index, element) in array.elements.iter().enumerate() {
                 let literal = match element {
-                    Json::StringLit(text) => Some(string_literal(&text.value)),
+                    Json::StringLit(text) => Some(quoted(&text.value)),
                     Json::NumberLit(number) => number
                         .value
                         .parse::<i64>()
@@ -319,7 +315,7 @@ fn yaml_literal(value: &str, style: ScalarStyle) -> String {
         "true" | "false" if plain => value.to_owned(),
         _ => match value.parse::<i64>() {
             Ok(number) if plain => number.to_string(),
-            _ => string_literal(value),
+            _ => quoted(value),
         },
     }
 }
@@ -338,7 +334,7 @@ mod tests {
 
     /// The steps at the position of `marker`'s first character in `text`, an element written
     /// in brackets, any other by its place after `#`.
-    fn names(format: Format, text: &str, marker: &str) -> Vec<String> {
+    fn names(format: DataFormat, text: &str, marker: &str) -> Vec<String> {
         let offset = text.find(marker).unwrap_or(usize::MAX);
         keys_at(format, text, offset)
             .into_iter()
@@ -354,31 +350,34 @@ mod tests {
     fn toml_entries_lie_under_their_table() {
         let text = "[package]\nname = \"demo\"\n\n[lints.clippy]\ntodo = \"warn\"\n";
         assert_eq!(
-            names(Format::Toml, text, "todo"),
+            names(DataFormat::Toml, text, "todo"),
             ["lints", "clippy", "todo"]
         );
         assert_eq!(
-            names(Format::Toml, text, "\"warn\""),
+            names(DataFormat::Toml, text, "\"warn\""),
             ["lints", "clippy", "todo"]
         );
-        assert_eq!(names(Format::Toml, text, "clippy]"), ["lints", "clippy"]);
-        assert_eq!(names(Format::Toml, text, "\n\n"), Vec::<String>::new());
+        assert_eq!(
+            names(DataFormat::Toml, text, "clippy]"),
+            ["lints", "clippy"]
+        );
+        assert_eq!(names(DataFormat::Toml, text, "\n\n"), Vec::<String>::new());
     }
 
     #[test]
     fn toml_inline_tables_and_dotted_keys_nest() {
         let text = "pedantic = { level = \"deny\", priority = -1 }\na.b = 1\n";
         assert_eq!(
-            names(Format::Toml, text, "priority"),
+            names(DataFormat::Toml, text, "priority"),
             ["pedantic", "priority"]
         );
-        assert_eq!(names(Format::Toml, text, "b ="), ["a", "b"]);
+        assert_eq!(names(DataFormat::Toml, text, "b ="), ["a", "b"]);
     }
 
     #[test]
     fn toml_key_spans_are_where_the_key_is_written() {
         let text = "[tools]\nhk = \"1.2.0\"\n";
-        let keys = keys_at(Format::Toml, text, text.find("1.2").unwrap_or(0));
+        let keys = keys_at(DataFormat::Toml, text, text.find("1.2").unwrap_or(0));
         let spans: Vec<&str> = keys.iter().map(|key| &text[key.span.clone()]).collect();
         assert_eq!(spans, ["tools", "hk"]);
     }
@@ -387,73 +386,94 @@ mod tests {
     fn scalar_list_elements_are_steps_by_value() {
         let toml = "[licenses]\nallow = [\"MIT\", \"ISC\"]\nports = [80, 443]\n";
         assert_eq!(
-            names(Format::Toml, toml, "\"ISC"),
+            names(DataFormat::Toml, toml, "\"ISC"),
             ["licenses", "allow", "[\"ISC\"]"]
         );
         assert_eq!(
-            names(Format::Toml, toml, "443"),
+            names(DataFormat::Toml, toml, "443"),
             ["licenses", "ports", "[443]"]
         );
-        assert_eq!(names(Format::Toml, toml, "allow"), ["licenses", "allow"]);
+        assert_eq!(
+            names(DataFormat::Toml, toml, "allow"),
+            ["licenses", "allow"]
+        );
         let json = "{ \"files\": [\"a.rs\", true] }";
-        assert_eq!(names(Format::Json, json, "true"), ["files", "[true]"]);
+        assert_eq!(names(DataFormat::Json, json, "true"), ["files", "[true]"]);
         let yaml = "on:\n  - push\n  - \"8\"\n  - 8\n";
-        assert_eq!(names(Format::Yaml, yaml, "push"), ["on", "[\"push\"]"]);
-        assert_eq!(names(Format::Yaml, yaml, "\"8"), ["on", "[\"8\"]"]);
-        assert_eq!(names(Format::Yaml, yaml, "8\n"), ["on", "[8]"]);
+        assert_eq!(names(DataFormat::Yaml, yaml, "push"), ["on", "[\"push\"]"]);
+        assert_eq!(names(DataFormat::Yaml, yaml, "\"8"), ["on", "[\"8\"]"]);
+        assert_eq!(names(DataFormat::Yaml, yaml, "8\n"), ["on", "[8]"]);
     }
 
     #[test]
     fn json_properties_nest_through_lists() {
         let text =
             "{\n  // pinned\n  \"tasks\": [{ \"run\": \"cargo test\" }],\n  \"name\": \"demo\"\n}";
-        assert_eq!(names(Format::Json, text, "cargo"), ["tasks", "#0", "run"]);
-        assert_eq!(names(Format::Json, text, "\"demo\""), ["name"]);
+        assert_eq!(
+            names(DataFormat::Json, text, "cargo"),
+            ["tasks", "#0", "run"]
+        );
+        assert_eq!(names(DataFormat::Json, text, "\"demo\""), ["name"]);
     }
 
     #[test]
     fn tables_in_a_list_are_steps_by_place() {
         let toml = "[[deny]]\ncrate = \"a\"\n\n[[deny]]\ncrate = \"b\"\n[deny.why]\nid = 1\n";
-        assert_eq!(names(Format::Toml, toml, "[[deny"), ["deny", "#0"]);
-        assert_eq!(names(Format::Toml, toml, "\"b\""), ["deny", "#1", "crate"]);
-        assert_eq!(names(Format::Toml, toml, "id"), ["deny", "#1", "why", "id"]);
-        let inline = "deny = [\"x\", { crate = \"a\" }, [1, { b = 2 }]]\n";
-        assert_eq!(names(Format::Toml, inline, "{ crate"), ["deny", "#1"]);
+        assert_eq!(names(DataFormat::Toml, toml, "[[deny"), ["deny", "#0"]);
         assert_eq!(
-            names(Format::Toml, inline, "b ="),
+            names(DataFormat::Toml, toml, "\"b\""),
+            ["deny", "#1", "crate"]
+        );
+        assert_eq!(
+            names(DataFormat::Toml, toml, "id"),
+            ["deny", "#1", "why", "id"]
+        );
+        let inline = "deny = [\"x\", { crate = \"a\" }, [1, { b = 2 }]]\n";
+        assert_eq!(names(DataFormat::Toml, inline, "{ crate"), ["deny", "#1"]);
+        assert_eq!(
+            names(DataFormat::Toml, inline, "b ="),
             ["deny", "#2", "#1", "b"]
         );
         let json = "{ \"deny\": [\"x\", { \"crate\": \"a\" }] }";
-        assert_eq!(names(Format::Json, json, "{ \"crate"), ["deny", "#1"]);
-        assert_eq!(names(Format::Json, json, "\"a\""), ["deny", "#1", "crate"]);
-        let yaml = "deny:\n  - &held x\n  - *held\n  - crate: a\n    why: [b]\n  - crate: c\n";
-        assert_eq!(names(Format::Yaml, yaml, "a\n"), ["deny", "#2", "crate"]);
+        assert_eq!(names(DataFormat::Json, json, "{ \"crate"), ["deny", "#1"]);
         assert_eq!(
-            names(Format::Yaml, yaml, "b]"),
+            names(DataFormat::Json, json, "\"a\""),
+            ["deny", "#1", "crate"]
+        );
+        let yaml = "deny:\n  - &held x\n  - *held\n  - crate: a\n    why: [b]\n  - crate: c\n";
+        assert_eq!(
+            names(DataFormat::Yaml, yaml, "a\n"),
+            ["deny", "#2", "crate"]
+        );
+        assert_eq!(
+            names(DataFormat::Yaml, yaml, "b]"),
             ["deny", "#2", "why", "[\"b\"]"]
         );
-        assert_eq!(names(Format::Yaml, yaml, "c\n"), ["deny", "#3", "crate"]);
+        assert_eq!(
+            names(DataFormat::Yaml, yaml, "c\n"),
+            ["deny", "#3", "crate"]
+        );
     }
 
     #[test]
     fn yaml_keys_nest_through_mappings_and_sequences() {
         let text = "name: ci\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout\n";
         assert_eq!(
-            names(Format::Yaml, text, "ubuntu"),
+            names(DataFormat::Yaml, text, "ubuntu"),
             ["jobs", "gate", "runs-on"]
         );
         assert_eq!(
-            names(Format::Yaml, text, "actions/"),
+            names(DataFormat::Yaml, text, "actions/"),
             ["jobs", "gate", "steps", "#0", "uses"]
         );
-        assert_eq!(names(Format::Yaml, text, "ci\n"), ["name"]);
-        assert_eq!(names(Format::Yaml, text, "gate"), ["jobs", "gate"]);
+        assert_eq!(names(DataFormat::Yaml, text, "ci\n"), ["name"]);
+        assert_eq!(names(DataFormat::Yaml, text, "gate"), ["jobs", "gate"]);
     }
 
     #[test]
     fn yaml_spans_count_bytes_past_wide_characters() {
         let text = "title: \"ünïcödé\"\nmax: 3\n";
-        let keys = keys_at(Format::Yaml, text, text.find('3').unwrap_or(0));
+        let keys = keys_at(DataFormat::Yaml, text, text.find('3').unwrap_or(0));
         assert_eq!(
             keys.iter()
                 .map(|key| &text[key.span.clone()])

@@ -12,7 +12,7 @@ use gens_editor::{
     Question, Range, Record, Refused, Related, Session, Severity, Step, Tracing,
 };
 use gens_nickel::{data_at, state};
-use gens_outputs::{Declaration, ProjectFile};
+use gens_outputs::{Declaration, HeldValue, ProjectFile};
 use gens_registries::{FilePath, Pins};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
@@ -354,14 +354,9 @@ fn recorded(path: &Path) -> Result<Option<Record>> {
     }))
 }
 
-fn held(listing: &Listing) -> Option<serde_json::Value> {
+fn held(listing: &Listing) -> Option<HeldValue> {
     let text = listing.text().to_owned();
-    data_at(
-        paths::of_file(listing.file()),
-        text,
-        listing.list().as_slice(),
-    )
-    .ok()?
+    data_at(paths::of_file(listing.file()), text, listing.list()).ok()?
 }
 
 /// A trace as markdown, against the project as the editor holds it.

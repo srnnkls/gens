@@ -57,10 +57,9 @@ pub(crate) fn texts<'p>(
 mod tests {
     use gens_outputs::{
         DataFormat, Declaration, Holds, Kept, Keys, Origin, Output, OutputFile, OutputUnit,
-        OutputValues, Places, ProjectFile, Reach, Refusal, Source, State, Terminal, Text, TextHash,
-        UnitSite, Written, WrittenText,
+        OutputValues, Places, Policy, ProjectFile, Reach, Refusal, Source, State, Terminal, Text,
+        TextHash, UnitSite, Value, Written, WrittenText,
     };
-    use meros::{Declared, Policy, Value};
 
     use super::*;
     use crate::store;
@@ -125,13 +124,10 @@ mod tests {
         let reason = "the member sets lints of its own";
         let unit = Keys::top("lints").child("workspace");
         let declared = || {
-            let declared = Declared {
-                value: Value::Boolean(true),
+            let written = OutputUnit {
+                value: Ok(Value::Boolean(true)),
                 policy: Policy::Enforce,
                 comments: Vec::new(),
-            };
-            let written = OutputUnit {
-                declared,
                 inner: None,
                 own: Vec::new(),
                 named: None,
