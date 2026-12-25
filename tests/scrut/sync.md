@@ -1088,6 +1088,12 @@ $ gens -C agree trace 'rustfmt.toml#max_width' | sed -n 2p
   adopted by gens as the file held it
 ```
 
+```scrut
+$ for take in keep replace; do mkdir "agree-$take" && cp agree/gens.ncl agree/rustfmt.toml "agree-$take" && gens -C "agree-$take" sync "--$take" && gens -C "agree-$take" trace 'rustfmt.toml#max_width' | sed -n 2p; done
+  adopted by gens as the file held it
+  adopted by gens as the file held it
+```
+
 The value stays adopted until gens writes it: once the package declares another, the sync replaces
 it, and from then on gens wrote it.
 
