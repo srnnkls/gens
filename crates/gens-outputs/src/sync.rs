@@ -38,7 +38,7 @@ pub enum Settle {
     Replace,
     /// Leaves values, and merges what the package changes into an edited file written whole.
     Merge,
-    /// Adopts, and also records those `gens.ncl` was set to keep; none before it is.
+    /// Adopts, and also records those `gens.ncl` was set to keep.
     Keep(BTreeSet<Address>),
 }
 
@@ -385,14 +385,11 @@ impl<'a> Sync<'a> {
             taken,
         };
         if changes.iter().any(Change::left) {
-            let kept = match self.settle {
-                Settle::Keep(kept) => !kept.is_empty(),
-                Settle::Leave | Settle::Adopt | Settle::Replace | Settle::Merge => false,
+            let recorded = match self.settle {
+                Settle::Keep(_) => Some(self.kept(&untouched, texts)?),
+                Settle::Leave | Settle::Adopt | Settle::Replace | Settle::Merge => None,
             };
-            return Ok(Decided::Conflicted {
-                changes,
-                recorded: kept.then(|| self.kept(&untouched, texts)).transpose()?,
-            });
+            return Ok(Decided::Conflicted { changes, recorded });
         }
         let records = Records {
             sync: self,

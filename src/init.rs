@@ -71,7 +71,7 @@ pub(crate) fn init(project: &Path, arguments: InitArgs) -> Result<ExitCode> {
     let interactive = !yes && ask::possible();
     let synced = fill(&root, draft, interactive)
         .map_err(Failed::from)
-        .and_then(|captured| Ok((captured, keep::sync(&root, &BTreeMap::new(), &settle.0)?)));
+        .and_then(|captured| Ok((captured, keep::sync(&root, &BTreeMap::new(), settle)?)));
     let (captured, (synced, kept)) = match synced {
         Ok(synced) => synced,
         Err(error) => return Err(before.failed(&error, settle.command())?.into()),

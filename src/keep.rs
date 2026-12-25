@@ -11,6 +11,7 @@ use gens_registries::{Dir, RegistryName};
 
 use crate::Result;
 use crate::change;
+use crate::cli::Settling;
 use crate::paths;
 use crate::sync::{self, Action, Failed, Synced};
 
@@ -19,12 +20,12 @@ use crate::sync::{self, Action, Failed, Synced};
 pub(crate) fn sync(
     root: &Path,
     registries: &BTreeMap<RegistryName, Dir>,
-    settle: &Settle,
+    settle: Settling,
 ) -> Result<(Synced, Vec<Kept>), Failed> {
-    let synced = sync::sync(root, registries, Action::Apply, settle)?;
-    let Settle::Keep(_) = settle else {
+    let synced = sync::sync(root, registries, Action::Apply, &settle.first())?;
+    if settle != Settling::Keep {
         return Ok((synced, Vec::new()));
-    };
+    }
     let (kept, overrides) = gens_project::keep(held(root, &synced.changes)?);
     if overrides.is_empty() {
         return Ok((synced, kept));
