@@ -1,6 +1,6 @@
 //! Runs a sync: reads the project's files, decides, writes them and records what it wrote.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
@@ -9,9 +9,9 @@ use gens_editor::Refused;
 use gens_formats::{InMemory, Plan, Read};
 use gens_nickel::state;
 use gens_outputs::{
-    Change, Decided, Declaration, Ended, Found, HeldFile, HeldValues, Offset, Planned, PlannedText,
-    ProjectFile, Settle, State, Stop, Sync, TakeStep, Taken, Target, TextHash, TextStep, TextWrite,
-    UnitPath, Unwritable, WholeFile, Writes,
+    Asked, Change, Declaration, Ended, Found, HeldFile, HeldValues, Offset, PlannedText,
+    ProjectFile, Settle, State, Stop, Sync, SyncStep, TakeStep, Taken, Target, TextHash, TextStep,
+    TextWrite, Unwritable, WholeFile, Writes,
 };
 use gens_registries::{Dir, Pins, RegistryName};
 
@@ -80,30 +80,33 @@ fn run(
     let state = state::load(root)?;
     let sync = Sync::new(&declaration, &state, settle)?;
     let (found, plan) = find(root, sync)?;
-    let (changes, verdict) = match sync.decide(found)? {
-        Decided::Conflicted { changes, recorded } => {
-            if let Some(state) = recorded {
-                store::save(root, &state)?;
-            }
-            (lined(changes), Verdict::Conflicted)
-        }
-        Decided::Ready { changes, writes } => {
-            let changes = lined(changes);
-            let verdict = match action {
-                Action::Check if changes.is_empty() => Verdict::Aligned,
-                Action::Check => Verdict::Pending,
-                Action::Apply => {
-                    if let Err(stop) = carry_out(root, plan, *writes)? {
-                        return Ok(Err(stop));
-                    }
-                    if changes.iter().any(Change::marked) {
-                        Verdict::Marked
-                    } else {
-                        Verdict::Aligned
-                    }
+    let mut step = sync.planned(found)?;
+    let (changes, writes) = loop {
+        step = match step {
+            SyncStep::LookUp { asked, next } => next.found(&held_values(root, asked)?)?,
+            SyncStep::Conflicted { changes, recorded } => {
+                if let Some(state) = recorded {
+                    store::save(root, &state)?;
                 }
-            };
-            (changes, verdict)
+                let changes = lined(changes);
+                let verdict = Verdict::Conflicted;
+                return Ok(Ok(Synced { changes, verdict }));
+            }
+            SyncStep::Ready { changes, writes } => break (lined(changes), writes),
+        }
+    };
+    let verdict = match action {
+        Action::Check if changes.is_empty() => Verdict::Aligned,
+        Action::Check => Verdict::Pending,
+        Action::Apply => {
+            if let Err(stop) = carry_out(root, plan, *writes)? {
+                return Ok(Err(stop));
+            }
+            if changes.iter().any(Change::marked) {
+                Verdict::Marked
+            } else {
+                Verdict::Aligned
+            }
         }
     };
     Ok(Ok(Synced { changes, verdict }))
@@ -136,12 +139,7 @@ fn find(root: &Path, sync: Sync<'_>) -> Result<(Found, Plan)> {
     let planned = plan.planned()?;
     let texts = sync.texts().map(|whole| plan_text(root, whole, settle));
     let texts = texts.collect::<Result<_>>()?;
-    let held = planned.iter().map(|planned| {
-        let held = held_values(root, planned, &sync.asked(planned))?;
-        Ok((planned.file.clone(), held))
-    });
     let found = Found {
-        held: held.collect::<Result<_>>()?,
         planned,
         texts,
         taken,
@@ -163,31 +161,34 @@ fn take(root: &Path, sync: Sync<'_>, target: Target) -> Result<(Target, Taken)> 
     let mut step = sync.take(target);
     loop {
         match step {
-            TakeStep::Look(taking) => {
-                let file = InMemory::read(root, taking.target(), bytes.as_deref())?;
+            TakeStep::Look { target, next } => {
+                let file = InMemory::read(root, &target, bytes.as_deref())?;
                 let offer = file.offer()?;
-                let record = file.adopt(&taking.chosen(&offer))?;
-                step = taking.recorded(&offer, record)?;
+                let record = file.adopt(&next.chosen(&offer))?;
+                step = next.recorded(&offer, record)?;
             }
             TakeStep::Done { target, taken } => return Ok((target, taken)),
         }
     }
 }
 
-/// The values a planned file holds at the units a sync `asked` about.
-fn held_values(root: &Path, planned: &Planned, asked: &BTreeSet<UnitPath>) -> Result<HeldValues> {
-    let bytes = held(root, &planned.file)?;
-    Ok(gens_formats::held(planned.format, bytes.as_deref(), asked)?)
+/// The values files hold at the units a sync `asked` about.
+fn held_values(root: &Path, asked: Vec<Asked>) -> Result<BTreeMap<ProjectFile, HeldValues>> {
+    let held = asked.into_iter().map(|asked| {
+        let bytes = held(root, &asked.file)?;
+        let values = gens_formats::held(asked.format, bytes.as_deref(), &asked.units)?;
+        Ok((asked.file, values))
+    });
+    held.collect()
 }
 
 fn plan_text(root: &Path, whole: WholeFile<'_>, settle: &Settle) -> Result<PlannedText> {
     let held = held_file(root, whole.file())?;
     Ok(match whole.decide(held, settle) {
-        TextStep::Decided(planned) => planned,
-        TextStep::Lost(lost) => {
-            let mut versions = gens_git::versions(root, Path::new(lost.file().as_str()));
-            let text = versions.find(|version| lost.is(version));
-            lost.found(text)
+        TextStep::Decided { planned } => planned,
+        TextStep::Find { file, wrote, next } => {
+            let mut versions = gens_git::versions(root, Path::new(file.as_str()));
+            next.found(versions.find(|version| TextHash::of(version) == wrote))
         }
     })
 }

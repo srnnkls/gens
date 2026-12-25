@@ -36,18 +36,29 @@ enum Writer<'a> {
 
 /// What a sync does to a file written whole, or the text it needs first.
 #[derive(Debug)]
+#[must_use]
 pub enum TextStep<'a> {
     /// The decision.
-    Decided(PlannedText),
-    /// The text gens last wrote is known by its hash alone, and only git's history may have it.
-    Lost(LostText<'a>),
+    Decided {
+        /// What happens to the file.
+        planned: PlannedText,
+    },
+    /// Find the text gens last wrote, which it knows by its hash alone, in git's history.
+    Find {
+        /// The file.
+        file: &'a ProjectFile,
+        /// The hash.
+        wrote: TextHash,
+        /// Takes the text.
+        next: LostText<'a>,
+    },
 }
 
 /// The edits of a file, waiting for the text they were made in.
 #[derive(Debug)]
+#[must_use]
 pub struct LostText<'a> {
     edits: Edits<'a>,
-    wrote: TextHash,
 }
 
 /// The project's edits of a text gens wrote.
@@ -271,15 +282,14 @@ impl<'a> WholeFile<'a> {
     }
 
     /// What a sync does to the file, which the project `held` so, or not at all.
-    #[must_use]
     pub fn decide(self, held: Option<HeldFile>, settle: &Settle) -> TextStep<'a> {
         let read = held.as_ref().map(|held| TextHash::of(&held.bytes));
-        let decided = |decision| {
-            TextStep::Decided(PlannedText {
+        let decided = |decision| TextStep::Decided {
+            planned: PlannedText {
                 file: self.file.clone(),
                 read,
                 decision,
-            })
+            },
         };
         let (claimed, recorded) = match self.writer {
             Writer::Now { claimed, recorded } => (claimed, recorded),
@@ -319,35 +329,26 @@ impl<'a> WholeFile<'a> {
             bare,
         };
         match kept {
-            Kept::Merged(text) => TextStep::Decided(edits.since(text)),
+            Kept::Merged(text) => TextStep::Decided {
+                planned: edits.since(text),
+            },
             Kept::Written(wrote) | Kept::Adopted(wrote) | Kept::Seeded(wrote)
                 if *wrote == desired =>
             {
-                TextStep::Decided(edits.since(&claimed.text.body))
+                TextStep::Decided {
+                    planned: edits.since(&claimed.text.body),
+                }
             }
-            Kept::Written(wrote) | Kept::Adopted(wrote) | Kept::Seeded(wrote) => {
-                TextStep::Lost(LostText {
-                    edits,
-                    wrote: *wrote,
-                })
-            }
+            Kept::Written(wrote) | Kept::Adopted(wrote) | Kept::Seeded(wrote) => TextStep::Find {
+                file: self.file,
+                wrote: *wrote,
+                next: LostText { edits },
+            },
         }
     }
 }
 
 impl LostText<'_> {
-    /// The file whose history may have the text.
-    #[must_use]
-    pub fn file(&self) -> &ProjectFile {
-        self.edits.file
-    }
-
-    /// Whether a version of the file is the text gens last wrote.
-    #[must_use]
-    pub fn is(&self, version: &[u8]) -> bool {
-        TextHash::of(version) == self.wrote
-    }
-
     /// What a sync does to the file, given the text, if git's history has it.
     #[must_use]
     pub fn found(self, text: Option<Vec<u8>>) -> PlannedText {
@@ -509,8 +510,8 @@ mod tests {
 
     fn decided(step: TextStep<'_>) -> Option<TextDecision> {
         match step {
-            TextStep::Decided(planned) => Some(planned.decision),
-            TextStep::Lost(_) => None,
+            TextStep::Decided { planned } => Some(planned.decision),
+            TextStep::Find { .. } => None,
         }
     }
 
@@ -528,11 +529,11 @@ mod tests {
                 Some(EDITED),
                 &Settle::Merge,
                 move |step| match step {
-                    TextStep::Lost(lost) => {
-                        assert!(lost.is(WROTE.as_bytes()) && !lost.is(EDITED.as_bytes()));
-                        Some(lost.found(text.map(|text| text.as_bytes().to_vec())))
+                    TextStep::Find { wrote, next, .. } => {
+                        assert_eq!(wrote, hash(WROTE));
+                        Some(next.found(text.map(|text| text.as_bytes().to_vec())))
                     }
-                    TextStep::Decided(_) => None,
+                    TextStep::Decided { .. } => None,
                 },
             )
         };

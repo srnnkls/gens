@@ -6,7 +6,7 @@ use std::path::Path;
 
 use gens_formats::InMemory;
 use gens_nickel::state;
-use gens_outputs::{Address, Basis, HeldFile, Trace, Tracing};
+use gens_outputs::{Address, Basis, HeldFile, Trace, TraceStep, Tracing};
 use gens_registries::FilePath;
 
 use crate::Result;
@@ -39,9 +39,12 @@ pub(crate) fn trace(
             let target = tracing.target();
             let target = target.map_err(|unwritable| sync::invalid(root, &unwritable))?;
             let planned = InMemory::read(root, &target, bytes.as_deref())?.plan()?;
-            let asked = tracing.asked(&planned);
-            let held = gens_formats::held(planned.format, bytes.as_deref(), &asked)?;
-            tracing.trace(&planned, &held)?
+            let TraceStep::LookUp { asked, next } = tracing.planned(planned);
+            next.found(&gens_formats::held(
+                asked.format,
+                bytes.as_deref(),
+                &asked.units,
+            )?)?
         }
         Tracing::Whole(tracing) => tracing.trace(held)?,
     };

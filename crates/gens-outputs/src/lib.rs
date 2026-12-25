@@ -55,8 +55,8 @@ pub use plan::{Cause, Conflict, Outcome, Planned};
 pub use record::{Entry, NotAKey, Record, UnitKey};
 pub use state::{Acquired, Kept, State, Whence, Written, WrittenText, WrittenUnit, WrittenValues};
 pub use sync::{
-    Carried, Change, Decided, Ended, Found, Records, Settle, Stop, Sync, SyncError, Writes,
-    crowding, holds_nothing, refused,
+    Asked, Carried, Change, Ended, Found, LookingUp, Records, Settle, Stop, Sync, SyncError,
+    SyncStep, Writes, crowding, holds_nothing, refused,
 };
 pub use taking::{Offer, TakeStep, Taken, Taking};
 pub use target::{Declared, Target, Unwritable};
@@ -65,7 +65,8 @@ pub use text::{
     Wrote,
 };
 pub use trace::{
-    Basis, Line, Offset, Terminal, TextTracing, Trace, TraceError, Tracing, ValuesTracing, markdown,
+    Basis, Line, Offset, PlannedTracing, Terminal, TextTracing, Trace, TraceError, TraceStep,
+    Tracing, ValuesTracing, markdown,
 };
 pub use unit::{Container, Keys, Listed, MalformedUnit, Misnamed, UnitPath, UnitSite};
 pub use value::{Finite, HeldValue, Integer, Undeclarable, Unfit, Value};

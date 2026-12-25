@@ -30,6 +30,7 @@ pub struct Taken {
 
 /// A file whose values the flags may take; it waits for an offer of what the file holds.
 #[derive(Debug)]
+#[must_use]
 pub struct Taking<'a> {
     claimed: &'a ClaimedValues,
     settle: &'a Settle,
@@ -39,9 +40,15 @@ pub struct Taking<'a> {
 
 /// Where taking the values of a file stands.
 #[derive(Debug)]
+#[must_use]
 pub enum TakeStep<'a> {
     /// Look what the file holds.
-    Look(Taking<'a>),
+    Look {
+        /// What to plan as it stands.
+        target: Target,
+        /// Takes the offer.
+        next: Taking<'a>,
+    },
     /// The flags take no more.
     Done {
         /// What to plan.
@@ -59,7 +66,7 @@ impl<'a> TakeStep<'a> {
     ) -> Self {
         let anew = BTreeSet::new();
         match claimed {
-            Some(claimed) => Self::Look(Taking {
+            Some(claimed) => look(Taking {
                 claimed,
                 settle,
                 target,
@@ -71,12 +78,6 @@ impl<'a> TakeStep<'a> {
 }
 
 impl<'a> Taking<'a> {
-    /// What to plan as it stands.
-    #[must_use]
-    pub fn target(&self) -> &Target {
-        &self.target
-    }
-
     /// The values to record as gens's: those the flags take of the ones in conflict, or unchanged
     /// and not gens's. Any other is gens's already or the project's, as an element it added to a
     /// list.
@@ -133,7 +134,14 @@ impl<'a> Taking<'a> {
         let changed = changed.filter(|(key, entry)| last.get(*key) != Some(*entry));
         self.anew.extend(changed.map(|(key, _)| key.clone()));
         self.target.record = record;
-        Ok(TakeStep::Look(self))
+        Ok(look(self))
+    }
+}
+
+fn look(next: Taking<'_>) -> TakeStep<'_> {
+    TakeStep::Look {
+        target: next.target.clone(),
+        next,
     }
 }
 

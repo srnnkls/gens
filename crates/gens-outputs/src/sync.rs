@@ -13,7 +13,7 @@ use gens_registries::FilePath;
 
 use crate::address::{Address, Extent};
 use crate::declaration::{Claim, ClaimedValues, Declaration};
-use crate::file::ProjectFile;
+use crate::file::{DataFormat, ProjectFile};
 use crate::held::HeldValues;
 use crate::origin::Lineage;
 use crate::output::{Holds, Policy};
@@ -84,15 +84,40 @@ pub struct Found {
     pub texts: Vec<PlannedText>,
     /// The values taken before the plan.
     pub taken: Vec<Taken>,
-    /// The values these files hold, of those the sync asked about.
-    pub held: BTreeMap<ProjectFile, HeldValues>,
     /// The files values are written into whose path names nothing, no link either.
     pub absent: BTreeSet<ProjectFile>,
 }
 
-/// What a sync comes to.
+/// Units of a file whose values there are to be looked up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    /// The file.
+    pub file: ProjectFile,
+    /// How it is written.
+    pub format: DataFormat,
+    /// The units.
+    pub units: BTreeSet<UnitPath>,
+}
+
+/// A sync whose files are planned; it waits for the values they hold.
 #[derive(Debug)]
-pub enum Decided<'a> {
+#[must_use]
+pub struct LookingUp<'a> {
+    sync: Sync<'a>,
+    found: Found,
+}
+
+/// Where a sync stands that knows its plans.
+#[derive(Debug)]
+#[must_use]
+pub enum SyncStep<'a> {
+    /// Look up what these files hold.
+    LookUp {
+        /// The units.
+        asked: Vec<Asked>,
+        /// Takes the values.
+        next: LookingUp<'a>,
+    },
     /// A value or a file is left as it is though gens would write it, so nothing is written. What
     /// `--keep` set in `gens.ncl` is recorded nevertheless.
     Conflicted {
@@ -344,16 +369,35 @@ impl<'a> Sync<'a> {
 
     /// Begins to record in a target as gens's what the project's flags take of the values its file
     /// holds, until that changes nothing any more: the sync then writes the package's values.
-    #[must_use]
     pub fn take(&self, target: Target) -> TakeStep<'a> {
         let claimed = self.declaration.values(&target.file);
         TakeStep::first(target, claimed, self.settle)
     }
 
+    /// Goes on with what it `found` in the project's files.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a plan of something gens writes no value at.
+    pub fn planned(self, found: Found) -> Result<SyncStep<'a>, SyncError> {
+        let planned = found.planned.iter();
+        let asked = planned.map(|planned| Asked {
+            file: planned.file.clone(),
+            format: planned.format,
+            units: self.asked(planned),
+        });
+        let asked: Vec<Asked> = asked.filter(|asked| !asked.units.is_empty()).collect();
+        let next = LookingUp { sync: self, found };
+        if asked.is_empty() {
+            next.found(&BTreeMap::new())
+        } else {
+            Ok(SyncStep::LookUp { asked, next })
+        }
+    }
+
     /// The units whose values in a file the sync has to know, once the file is planned: those it
     /// changes or a layout may refuse, and the tables that hold the latter.
-    #[must_use]
-    pub fn asked(&self, planned: &Planned) -> BTreeSet<UnitPath> {
+    fn asked(&self, planned: &Planned) -> BTreeSet<UnitPath> {
         let outcomes = planned.outcomes.iter();
         let changed = outcomes.filter(|(_, outcome)| **outcome != Outcome::Unchanged);
         let mut asked: BTreeSet<UnitPath> = changed
@@ -366,20 +410,19 @@ impl<'a> Sync<'a> {
         asked
     }
 
-    /// What the sync comes to, given what it found in the project's files.
-    ///
-    /// # Errors
-    ///
-    /// Fails for a plan of something gens writes no value at.
-    pub fn decide(self, found: Found) -> Result<Decided<'a>, SyncError> {
+    /// What the sync comes to, given the values the files hold.
+    fn decide(
+        self,
+        found: Found,
+        held: &BTreeMap<ProjectFile, HeldValues>,
+    ) -> Result<SyncStep<'a>, SyncError> {
         let Found {
             planned,
             texts,
             taken,
-            held,
             absent,
         } = found;
-        let changes = self.changes(&planned, &texts, &held)?;
+        let changes = self.changes(&planned, &texts, held)?;
         let untouched = Untouched {
             unchanged: unchanged(&planned),
             taken,
@@ -389,7 +432,7 @@ impl<'a> Sync<'a> {
                 Settle::Keep(_) => Some(self.kept(&untouched, texts)?),
                 Settle::Leave | Settle::Adopt | Settle::Replace | Settle::Merge => None,
             };
-            return Ok(Decided::Conflicted { changes, recorded });
+            return Ok(SyncStep::Conflicted { changes, recorded });
         }
         let records = Records {
             sync: self,
@@ -399,7 +442,7 @@ impl<'a> Sync<'a> {
             texts: texts.iter().map(|planned| planned.file.clone()).collect(),
         };
         let writes = Box::new(Writes { texts, records });
-        Ok(Decided::Ready { changes, writes })
+        Ok(SyncStep::Ready { changes, writes })
     }
 
     /// Every unit and whole file the plans do not leave unchanged, and every unit a layout
@@ -527,6 +570,20 @@ impl<'a> Sync<'a> {
             containers: target::containers(declared, last),
             created,
         }))
+    }
+}
+
+impl<'a> LookingUp<'a> {
+    /// What the sync comes to, given the values the files `held` of those asked about.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a plan of something gens writes no value at.
+    pub fn found(
+        self,
+        held: &BTreeMap<ProjectFile, HeldValues>,
+    ) -> Result<SyncStep<'a>, SyncError> {
+        self.sync.decide(self.found, held)
     }
 }
 
