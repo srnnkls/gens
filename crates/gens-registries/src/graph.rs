@@ -57,6 +57,14 @@ impl Graph {
         &self.core
     }
 
+    /// The newest gens that the `project` or a registry it uses needs.
+    #[must_use]
+    pub fn needed<'a>(&'a self, project: Option<&'a MinVersion>) -> Option<&'a MinVersion> {
+        let registries = self.registries.values();
+        let needed = registries.filter_map(|found| found.gens.as_ref());
+        MinVersion::newest(project.into_iter().chain(needed))
+    }
+
     /// Whether the project's `gens.ncl` declares a registry.
     #[must_use]
     pub fn declares(&self, key: &RegistryKey) -> bool {

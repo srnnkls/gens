@@ -15,6 +15,7 @@ use gens_outputs::{Declaration, NotMerged, Overlap, Packages, Places, Proposals,
 use gens_project::{BadLookup, DECLARATION, FILES, GLOB, Lookups, PATHS};
 use gens_registries::{
     Dir, Graph, MIN_VERSION, MinVersion, NeedsNewer, NotAVersion, Pins, Registry, RegistryName,
+    Unfit,
 };
 
 use crate::cache;
@@ -29,9 +30,9 @@ pub(crate) enum Unevaluated {
     #[error(transparent)]
     Nickel(#[from] Error),
     #[error("this project: {0}")]
-    Version(#[from] NotAVersion),
+    Unreadable(NotAVersion),
     #[error("this project {0}")]
-    Older(#[from] NeedsNewer),
+    Older(NeedsNewer),
     #[error(transparent)]
     Lookup(#[from] BadLookup),
     #[error(transparent)]
@@ -47,6 +48,15 @@ pub(crate) enum Unevaluated {
     /// Its registries, the cache or the host fail.
     #[error(transparent)]
     Around(#[from] Box<dyn std::error::Error>),
+}
+
+impl From<Unfit> for Unevaluated {
+    fn from(why: Unfit) -> Self {
+        match why {
+            Unfit::Unreadable(why) => Self::Unreadable(why),
+            Unfit::Older(why) => Self::Older(why),
+        }
+    }
 }
 
 impl Unevaluated {
@@ -165,14 +175,13 @@ pub(crate) fn imports(
     let found = gens_files::look_up(root, &lookups)?;
     let host = host::serve(root, access)?;
     let dir = project_dir(root)?;
-    let needed = graph.iter().filter_map(|(_, found)| found.gens.as_ref());
     let generated: Vec<Generated> = generated::lookups(&found)?
         .into_iter()
         .chain([
             (host::HOST, host),
             (
                 MIN_VERSION,
-                generated::min_version(MinVersion::newest(oldest.iter().chain(needed)))?,
+                generated::min_version(graph.needed(oldest.as_ref()))?,
             ),
         ])
         .map(|(name, text)| Generated {
@@ -263,13 +272,7 @@ fn declared(
 ) -> Result<(BTreeMap<RegistryName, Registry>, Option<MinVersion>)> {
     let file = root.join(DECLARATION);
     let (registries, oldest) = project::declared(&file, drafts.get(&file), &gens_git::forges())?;
-    let oldest = oldest
-        .map(|oldest| oldest.parse::<MinVersion>())
-        .transpose()?;
-    if let Some(oldest) = &oldest {
-        oldest.admit(&graph::running()?)?;
-    }
-    Ok((registries, oldest))
+    Ok((registries, oldest.admit(&graph::running()?)?))
 }
 
 #[cfg(test)]

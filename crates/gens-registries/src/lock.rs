@@ -14,6 +14,23 @@ pub struct Pin {
     pub commit: Commit,
 }
 
+/// Which commit of a git registry says what the registry calls itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Naming {
+    /// The one pinned under its repository's name.
+    Pinned {
+        /// The registry, by its repository's name.
+        key: RegistryKey,
+        /// The commit.
+        commit: Commit,
+    },
+    /// The one its revision names now.
+    Current {
+        /// The registry, by its repository's name.
+        key: RegistryKey,
+    },
+}
+
 /// The pin of each git registry a project uses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lock(BTreeMap<RegistryKey, Pin>);
@@ -32,6 +49,16 @@ impl Lock {
             .get(key)
             .filter(|pin| pin.source == *source)
             .map(|pin| &pin.commit)
+    }
+
+    /// Where to read the name of a registry `gens.ncl` does not declare yet.
+    #[must_use]
+    pub fn naming(&self, source: &Source) -> Naming {
+        let key = RegistryKey::from(source.url.repository());
+        match self.commit(&key, source).cloned() {
+            Some(commit) => Naming::Pinned { key, commit },
+            None => Naming::Current { key },
+        }
     }
 
     /// Pins a registry.
@@ -60,9 +87,9 @@ impl<'a> IntoIterator for &'a Lock {
     }
 }
 
-impl FromIterator<(RegistryKey, Pin)> for Lock {
-    fn from_iter<I: IntoIterator<Item = (RegistryKey, Pin)>>(pins: I) -> Self {
-        Self(pins.into_iter().collect())
+impl From<BTreeMap<RegistryKey, Pin>> for Lock {
+    fn from(pins: BTreeMap<RegistryKey, Pin>) -> Self {
+        Self(pins)
     }
 }
 
@@ -102,9 +129,10 @@ impl Scope {
         names: BTreeSet<RegistryName>,
         declared: &BTreeMap<RegistryName, Registry>,
     ) -> Result<Self, NotGit> {
-        let stranger = names
-            .iter()
-            .find(|name| !matches!(declared.get(*name), Some(Registry::Git(_))));
+        let stranger = names.iter().find(|name| match declared.get(*name) {
+            Some(Registry::Git(_)) => false,
+            Some(Registry::Path(_)) | None => true,
+        });
         match stranger {
             Some(name) => Err(NotGit(name.clone())),
             None if names.is_empty() => Ok(Self::Every),
@@ -175,6 +203,34 @@ mod tests {
                 ["gens.ncl declares no git registry ", name].concat()
             );
         }
+    }
+
+    #[test]
+    fn a_registry_is_named_at_the_commit_pinned_for_its_source() {
+        let Some(Registry::Git(source)) = declared().remove("loqui") else {
+            panic!("loqui is a git registry");
+        };
+        let commit: Commit = "0".repeat(40).parse().unwrap();
+        let mut lock = Lock::default();
+        let key = RegistryKey::from("loqui");
+        assert_eq!(lock.naming(&source), Naming::Current { key: key.clone() });
+        let pin = Pin {
+            source: source.clone(),
+            commit: commit.clone(),
+        };
+        lock.insert(key.clone(), pin);
+        assert_eq!(
+            lock.naming(&source),
+            Naming::Pinned {
+                key: key.clone(),
+                commit
+            }
+        );
+        let tagged = Source {
+            revision: Revision::Tag("v1".to_string()),
+            ..source
+        };
+        assert_eq!(lock.naming(&tagged), Naming::Current { key });
     }
 
     #[test]

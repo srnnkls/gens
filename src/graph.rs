@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use gens_git::Store;
 use gens_nickel::{INDEX, MANIFEST, lock, manifest_in};
 use gens_registries::{
-    CORE, Contents, Dir, Entries, Graph, Inside, Moved, Pins, Project, Registry, RegistryKey,
-    RegistryName, Roots, Scope, Step,
+    CORE, Contents, Dir, Entries, Graph, Inside, Moved, Naming, Pins, Project, Registry,
+    RegistryKey, RegistryName, Roots, Scope, Step,
 };
 use semver::Version;
 
@@ -59,29 +59,30 @@ pub(crate) fn resolve(
         written: lock::read(root)?,
         pins,
     })?;
-    let resolved = loop {
+    loop {
         step = match step {
-            Step::Resolve(resolving) => {
-                let commit = store.current(resolving.key(), resolving.source())?;
-                Step::CheckOut(resolving.resolved(commit))
+            Step::Resolve { key, source, next } => next.resolved(store.current(&key, &source)?),
+            Step::CheckOut {
+                key,
+                url,
+                commit,
+                next,
+            } => next.checked_out(dir(&store.check_out(&key, &url, &commit)?)?)?,
+            Step::LookUp { commit, next } => {
+                let found = store.held(&commit);
+                next.looked_up(found.as_deref().map(dir).transpose()?)?
             }
-            Step::CheckOut(checkout) => {
-                let found = store.check_out(checkout.key(), checkout.url(), checkout.commit())?;
-                checkout.checked_out(dir(&found)?)?
+            Step::Read {
+                key,
+                dir: read,
+                next,
+            } => next.read(contents(&key, path(&read))?)?,
+            Step::Done { graph, lock } => {
+                store::change_lock(root, &lock)?;
+                return Ok(graph);
             }
-            Step::LookUp(lookup) => {
-                let found = store.held(lookup.commit());
-                lookup.looked_up(found.as_deref().map(dir).transpose()?)?
-            }
-            Step::Read(reading) => {
-                let contents = contents(reading.key(), path(reading.dir()))?;
-                reading.read(contents)?
-            }
-            Step::Done(resolved) => break resolved,
         };
-    };
-    store::change_lock(root, &resolved.lock)?;
-    Ok(resolved.graph)
+    }
 }
 
 /// What a registry's directory holds.
@@ -106,15 +107,18 @@ pub(crate) fn update(
     Ok(graph.moved(&before, &scope))
 }
 
-/// The name a registry's manifest gives it. A git registry is fetched at the commit pinned under
-/// its repository's name, else at the one its revision names now, without pinning it.
+/// The name a registry's manifest gives it. A git registry is fetched for it, without pinning it.
 pub(crate) fn name(root: &Path, registry: &Registry) -> Result<RegistryName> {
     let dir = match registry {
         Registry::Git(source) => {
-            let key = RegistryKey::from(source.url.repository());
             let store = Store::new(cache::store()?)?;
-            let pinned = lock::read(root)?.and_then(|lock| lock.commit(&key, source).cloned());
-            let commit = pinned.map_or_else(|| store.current(&key, source), Ok)?;
+            let (key, commit) = match lock::read(root)?.unwrap_or_default().naming(source) {
+                Naming::Pinned { key, commit } => (key, commit),
+                Naming::Current { key } => {
+                    let commit = store.current(&key, source)?;
+                    (key, commit)
+                }
+            };
             let checkout = store.check_out(&key, &source.url, &commit)?;
             source
                 .dir

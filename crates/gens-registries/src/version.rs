@@ -20,6 +20,29 @@ pub struct MinVersion {
 #[error("`gens = \"{0}\"` is not a version, as in \"0.3.0\"")]
 pub struct NotAVersion(String);
 
+/// The oldest gens a manifest asks for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Oldest {
+    /// None.
+    #[default]
+    Any,
+    /// A version.
+    Version(MinVersion),
+    /// A text that names none.
+    Unreadable(NotAVersion),
+}
+
+/// Why the running gens cannot use what a manifest describes.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Unfit {
+    /// The manifest names no version.
+    #[error(transparent)]
+    Unreadable(NotAVersion),
+    /// The gens is older than the one needed.
+    #[error(transparent)]
+    Older(NeedsNewer),
+}
+
 /// A gens older than the one needed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
@@ -46,12 +69,35 @@ impl FromStr for MinVersion {
     }
 }
 
-impl MinVersion {
-    /// Refuses a running gens older than this one.
+impl Oldest {
+    /// Reads the version a manifest names.
+    #[must_use]
+    pub fn read(text: &str) -> Self {
+        match text.parse() {
+            Ok(version) => Self::Version(version),
+            Err(why) => Self::Unreadable(why),
+        }
+    }
+
+    /// The version named, once the running gens is no older.
     ///
     /// # Errors
-    /// The running gens is older.
-    pub fn admit(&self, running: &Version) -> Result<(), NeedsNewer> {
+    /// The running gens is older, or the text names no version.
+    pub fn admit(self, running: &Version) -> Result<Option<MinVersion>, Unfit> {
+        match self {
+            Self::Any => Ok(None),
+            Self::Version(needed) => match needed.admit(running) {
+                Ok(()) => Ok(Some(needed)),
+                Err(why) => Err(Unfit::Older(why)),
+            },
+            Self::Unreadable(why) => Err(Unfit::Unreadable(why)),
+        }
+    }
+}
+
+impl MinVersion {
+    /// Refuses a running gens older than this one.
+    fn admit(&self, running: &Version) -> Result<(), NeedsNewer> {
         if *running < self.version {
             return Err(NeedsNewer {
                 needed: self.text.clone(),
@@ -62,7 +108,7 @@ impl MinVersion {
     }
 
     /// The newest of several minimums, the last one named among equals.
-    pub fn newest<'a>(minimums: impl IntoIterator<Item = &'a Self>) -> Option<&'a Self> {
+    pub(crate) fn newest<'a>(minimums: impl IntoIterator<Item = &'a Self>) -> Option<&'a Self> {
         minimums
             .into_iter()
             .max_by(|left, right| left.version.cmp(&right.version))

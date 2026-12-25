@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use gens_registries::{
-    Commit, Contents, Dir, GitUrl, Lock, LockChange, Manifest, Pin, Pins, Project, Registry,
-    RegistryName, Resolved, Revision, Roots, Scope, Source, Step, WalkError,
+    Commit, Contents, Dir, GitUrl, Graph, Lock, LockChange, Manifest, Oldest, Pin, Pins, Project,
+    Registry, RegistryName, Revision, Roots, Scope, Source, Step, WalkError,
 };
 
 const NOTHING: [&str; 0] = [];
@@ -56,18 +56,23 @@ fn named<const N: usize>(registries: [(&str, Registry); N]) -> BTreeMap<Registry
 }
 
 fn pinned<const N: usize>(pins: [(&str, Registry, &str); N]) -> Lock {
-    pins.into_iter()
-        .map(|(key, registry, id)| match registry {
-            Registry::Git(source) => (
-                key.into(),
-                Pin {
-                    source,
-                    commit: commit(id),
-                },
-            ),
-            Registry::Path(_) => panic!("{key} is no git registry"),
-        })
-        .collect()
+    let pins = pins.map(|(key, registry, id)| match registry {
+        Registry::Git(source) => (
+            key.into(),
+            Pin {
+                source,
+                commit: commit(id),
+            },
+        ),
+        Registry::Path(_) => panic!("{key} is no git registry"),
+    });
+    BTreeMap::from(pins).into()
+}
+
+#[derive(Debug)]
+struct Resolved {
+    graph: Graph,
+    lock: LockChange,
 }
 
 /// A project below `/work`, and what its registries answer.
@@ -147,26 +152,25 @@ impl World {
         loop {
             assert!(asked.len() < 100, "the walk does not end: {asked:?}");
             step = match step {
-                Step::Resolve(resolving) => {
-                    asked.push(format!("resolve {}", resolving.key()));
-                    let head = self.heads[resolving.source().url.repository()];
-                    Step::CheckOut(resolving.resolved(commit(head)))
+                Step::Resolve { key, source, next } => {
+                    asked.push(format!("resolve {key}"));
+                    next.resolved(commit(self.heads[source.url.repository()]))
                 }
-                Step::CheckOut(checking_out) => {
-                    let short = checking_out.commit().short();
-                    asked.push(format!("check out {} {short}", checking_out.key()));
-                    let checkout = Self::checkout(checking_out.commit());
-                    checking_out.checked_out(checkout)?
+                Step::CheckOut {
+                    key, commit, next, ..
+                } => {
+                    asked.push(format!("check out {key} {}", commit.short()));
+                    next.checked_out(Self::checkout(&commit))?
                 }
-                Step::LookUp(looking_up) => {
-                    asked.push(format!("look up {}", looking_up.commit().short()));
-                    let checkout = Self::checkout(looking_up.commit());
-                    looking_up.looked_up(self.checked_out.then_some(checkout))?
+                Step::LookUp { commit, next } => {
+                    asked.push(format!("look up {}", commit.short()));
+                    let checkout = Self::checkout(&commit);
+                    next.looked_up(self.checked_out.then_some(checkout))?
                 }
-                Step::Read(reading) => {
-                    asked.push(format!("read {}", reading.dir()));
-                    let place = reading.dir().to_string();
-                    reading.read(Contents {
+                Step::Read { dir, next, .. } => {
+                    asked.push(format!("read {dir}"));
+                    let place = dir.to_string();
+                    next.read(Contents {
                         manifest: self
                             .manifests
                             .get(place.as_str())
@@ -175,7 +179,7 @@ impl World {
                         has_index: true,
                     })?
                 }
-                Step::Done(resolved) => return Ok(resolved),
+                Step::Done { graph, lock } => return Ok(Resolved { graph, lock }),
             };
         }
     }
@@ -588,7 +592,7 @@ fn a_registry_names_the_gens_it_needs() {
     let needing = |version: &str| {
         let mut world = World::new([("a", path("../a"))]);
         let manifest = Manifest {
-            gens: Some(version.to_owned()),
+            gens: Oldest::read(version),
             ..Manifest::default()
         };
         world.manifests.insert("/a", manifest);
@@ -600,5 +604,8 @@ fn a_registry_names_the_gens_it_needs() {
         "registry a needs gens >= 0.5, and this is gens 0.4.0; \
          install it, e.g. mise use -g github:srnnkls/gens@0.5"
     );
-    assert!(matches!(needing("soon"), Err(WalkError::Minimum { .. })));
+    assert_eq!(
+        needing(" soon ").unwrap_err().to_string(),
+        "registry a: `gens = \"soon\"` is not a version, as in \"0.3.0\""
+    );
 }

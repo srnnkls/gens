@@ -115,8 +115,20 @@ impl PartialEq for LocalPath {
 
 impl Eq for LocalPath {}
 
-impl<'a> FromIterator<&'a [u8]> for Dir {
-    fn from_iter<I: IntoIterator<Item = &'a [u8]>>(steps: I) -> Self {
+impl TryFrom<&[u8]> for Dir {
+    type Error = NotAbsolute;
+
+    fn try_from(path: &[u8]) -> Result<Self, NotAbsolute> {
+        if path.starts_with(b"/") {
+            Ok(Self::of(steps(path)))
+        } else {
+            Err(NotAbsolute(String::from_utf8_lossy(path).into_owned()))
+        }
+    }
+}
+
+impl Dir {
+    fn of<'a>(steps: impl IntoIterator<Item = &'a [u8]>) -> Self {
         let mut path = Vec::new();
         for step in steps {
             path.push(b'/');
@@ -127,21 +139,7 @@ impl<'a> FromIterator<&'a [u8]> for Dir {
         }
         Self(path)
     }
-}
 
-impl TryFrom<&[u8]> for Dir {
-    type Error = NotAbsolute;
-
-    fn try_from(path: &[u8]) -> Result<Self, NotAbsolute> {
-        if path.starts_with(b"/") {
-            Ok(steps(path).collect())
-        } else {
-            Err(NotAbsolute(String::from_utf8_lossy(path).into_owned()))
-        }
-    }
-}
-
-impl Dir {
     /// The path's bytes, which need not be UTF-8.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
@@ -151,7 +149,7 @@ impl Dir {
     /// A directory inside this one.
     #[must_use]
     pub fn join(&self, inside: &Inside) -> Self {
-        steps(&self.0).chain(steps(inside.0.as_bytes())).collect()
+        Self::of(steps(&self.0).chain(steps(inside.0.as_bytes())))
     }
 
     /// The directory a file here names by its path, each `..` taking back the step before it.
@@ -166,7 +164,7 @@ impl Dir {
                 resolved.push(step);
             }
         }
-        resolved.into_iter().collect()
+        Self::of(resolved)
     }
 
     /// Whether `other` is this directory or lies in it.
@@ -223,7 +221,7 @@ mod tests {
         );
         assert_eq!(checkout.resolve(&"".into()), checkout);
         assert_eq!(checkout.resolve(&"/srv/../loqui".into()), dir("/loqui"));
-        assert_eq!(checkout.resolve(&"../../../../..".into()), dir("/"));
+        assert_eq!(checkout.resolve(&"../../../../..".into()).as_bytes(), b"/");
     }
 
     #[test]

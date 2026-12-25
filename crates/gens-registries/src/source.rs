@@ -177,9 +177,9 @@ pub struct NotAUrl {
     forges: Vec<String>,
 }
 
-impl FromIterator<(String, String)> for Forges {
-    fn from_iter<I: IntoIterator<Item = (String, String)>>(templates: I) -> Self {
-        Self(templates.into_iter().collect())
+impl From<BTreeMap<String, String>> for Forges {
+    fn from(templates: BTreeMap<String, String>) -> Self {
+        Self(templates)
     }
 }
 
@@ -269,10 +269,8 @@ mod tests {
     use super::*;
 
     fn forges() -> Forges {
-        [("hub", "https://hub.example/{path}.git")]
-            .map(|(name, template)| (name.to_owned(), template.to_owned()))
-            .into_iter()
-            .collect()
+        let hub = ("hub", "https://hub.example/{path}.git");
+        BTreeMap::from([hub].map(|(name, template)| (name.to_owned(), template.to_owned()))).into()
     }
 
     #[test]
