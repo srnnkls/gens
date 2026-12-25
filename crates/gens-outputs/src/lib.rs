@@ -34,6 +34,7 @@ mod text;
 mod trace;
 mod unit;
 mod value;
+mod writing;
 
 pub use address::{Address, Extent, MalformedAddress};
 pub use comment::{Comment, Slot, Within};
@@ -55,8 +56,7 @@ pub use plan::{Cause, Conflict, Outcome, Planned};
 pub use record::{Entry, NotAKey, Record, UnitKey};
 pub use state::{Acquired, Kept, State, Whence, Written, WrittenText, WrittenUnit, WrittenValues};
 pub use sync::{
-    Asked, Carried, Change, Ended, Found, LookingUp, Records, Settle, Stop, Sync, SyncError,
-    SyncStep, Writes, crowding, holds_nothing, refused,
+    Asked, Change, Found, LookingUp, Settle, Sync, SyncError, SyncStep, crowding, refused,
 };
 pub use taking::{Offer, TakeStep, Taken, Taking};
 pub use target::{Declared, Target, Unwritable};
@@ -70,3 +70,6 @@ pub use trace::{
 };
 pub use unit::{Container, Keys, Listed, MalformedUnit, Misnamed, UnitPath, UnitSite};
 pub use value::{Finite, HeldValue, Integer, Undeclarable, Unfit, Value};
+pub use writing::{
+    Attempt, Carried, Clearing, Ended, Stop, WriteStep, Writes, Writing, holds_nothing,
+};

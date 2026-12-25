@@ -9,9 +9,9 @@ use gens_editor::Refused;
 use gens_formats::{InMemory, Plan, Read};
 use gens_nickel::state;
 use gens_outputs::{
-    Asked, Change, Declaration, Ended, Found, HeldFile, HeldValues, Offset, PlannedText,
+    Asked, Attempt, Change, Declaration, Ended, Found, HeldFile, HeldValues, Offset, PlannedText,
     ProjectFile, Settle, State, Stop, Sync, SyncStep, TakeStep, Taken, Target, TextHash, TextStep,
-    TextWrite, Unwritable, WholeFile, Writes,
+    TextWrite, Unwritable, WholeFile, WriteStep, Writes,
 };
 use gens_registries::{Dir, Pins, RegistryName};
 
@@ -92,7 +92,7 @@ fn run(
                 let verdict = Verdict::Conflicted;
                 return Ok(Ok(Synced { changes, verdict }));
             }
-            SyncStep::Ready { changes, writes } => break (lined(changes), writes),
+            SyncStep::Ready { changes, next } => break (lined(changes), next),
         }
     };
     let verdict = match action {
@@ -237,18 +237,25 @@ pub(crate) fn refusals(
 /// Writes what a sync planned and records it, up to a write that fails; the inner error is one
 /// after which the state records other files.
 fn carry_out(root: &Path, plan: Plan, writes: Writes<'_>) -> Result<Result<(), Stop>> {
-    let Writes { texts, records } = writes;
-    let mut carried = plan.apply()?;
-    (carried.texts, carried.stopped) = write_texts(root, texts, carried.stopped);
-    for file in records.emptied(&carried) {
-        if let Err(why) = remove_empty(root, &file) {
-            carried.values.remove(&file);
-            carried
-                .stopped
-                .get_or_insert_with(|| Stop::at(file.clone(), &why));
+    let mut step = writes.carried(plan.apply()?)?;
+    let ended = loop {
+        step = match step {
+            WriteStep::Write {
+                file,
+                read,
+                write,
+                next,
+            } => {
+                let tried = write_text(root, &file, read, &write);
+                next.tried(&tried.unwrap_or_else(|why| Attempt::Failed(why.to_string())))?
+            }
+            WriteStep::Clear { file, next } => {
+                next.cleared(remove_empty(root, &file).map_err(|why| why.to_string()))?
+            }
+            WriteStep::Done { ended } => break ended,
         }
-    }
-    match records.ended(carried)? {
+    };
+    match ended {
         Ended::Done(state) => Ok(Ok(store::save(root, &state)?)),
         Ended::Stopped {
             stop,
@@ -264,6 +271,34 @@ fn carry_out(root: &Path, plan: Plan, writes: Writes<'_>) -> Result<Result<(), S
     }
 }
 
+/// Writes a file whole if it still holds what the plan `read`.
+fn write_text(
+    root: &Path,
+    file: &ProjectFile,
+    read: Option<TextHash>,
+    write: &TextWrite,
+) -> std::io::Result<Attempt> {
+    let path = paths::under(root, file);
+    if gens_files::read(&path)?.as_deref().map(TextHash::of) != read {
+        return Ok(Attempt::Changed);
+    }
+    let executable = match write {
+        TextWrite::Text { text, executable } => {
+            gens_files::replace(&path, text)?;
+            *executable
+        }
+        TextWrite::Execute => true,
+        TextWrite::Remove => {
+            gens_files::remove(root, &path)?;
+            false
+        }
+    };
+    Ok(match executable.then(|| gens_files::execute(&path)) {
+        Some(Err(why)) => Attempt::Unexecutable(why.to_string()),
+        Some(Ok(())) | None => Attempt::Written,
+    })
+}
+
 /// Removes a file that holds nothing.
 fn remove_empty(root: &Path, file: &ProjectFile) -> std::io::Result<()> {
     let path = paths::under(root, file);
@@ -273,63 +308,8 @@ fn remove_empty(root: &Path, file: &ProjectFile) -> std::io::Result<()> {
     }
 }
 
-/// Writes the planned files, each only if it still holds what was read, up to the first that
-/// fails, or none when the sync `stopped` before. Returns the files that hold what was planned,
-/// those that needed no write among them, and why the sync stopped.
-fn write_texts(
-    root: &Path,
-    planned: Vec<PlannedText>,
-    mut stopped: Option<Stop>,
-) -> (Vec<PlannedText>, Option<Stop>) {
-    let mut settled = Vec::with_capacity(planned.len());
-    for planned in planned {
-        let Some(write) = planned.decision.write() else {
-            settled.push(planned);
-            continue;
-        };
-        if stopped.is_some() {
-            continue;
-        }
-        match write_text(root, &planned, write) {
-            Ok(executable) => {
-                stopped = executable.err();
-                settled.push(planned);
-            }
-            Err(stop) => stopped = Some(stop),
-        }
-    }
-    (settled, stopped)
-}
-
-/// Writes one planned file's text and sets its execute bits, or removes the file; the inner
-/// error is one after which the file holds its text.
-fn write_text(
-    root: &Path,
-    planned: &PlannedText,
-    write: TextWrite<'_>,
-) -> std::result::Result<std::result::Result<(), Stop>, Stop> {
-    let file = &planned.file;
-    let path = paths::under(root, file);
-    let stop = |why: std::io::Error| Stop::at(file.clone(), &why);
-    let now = gens_files::read(&path).map_err(stop)?;
-    if now.as_deref().map(TextHash::of) != planned.read {
-        return Err(Stop::changed(file.clone()));
-    }
-    let execute = || gens_files::execute(&path).map_err(stop);
-    match write {
-        TextWrite::Text { text, executable } => {
-            gens_files::replace(&path, text).map_err(stop)?;
-            Ok(if executable { execute() } else { Ok(()) })
-        }
-        TextWrite::Execute => Ok(execute()),
-        TextWrite::Remove => gens_files::remove(root, &path).map(Ok).map_err(stop),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use gens_outputs::{Kept, Origin, Source, TextDecision, WrittenText, Wrote};
-
     use super::*;
 
     #[test]
@@ -338,28 +318,21 @@ mod tests {
         let file = ProjectFile::parse("notes.md")?;
         let path = paths::under(root.path(), &file);
         fs::write(&path, "mine")?;
-        let write = |read: &str| {
-            let planned = PlannedText {
-                file: file.clone(),
-                read: Some(TextHash::of(read.as_bytes())),
-                decision: TextDecision::Write {
-                    wrote: Wrote::Replaced,
-                    text: "package".to_owned(),
-                    executable: false,
-                    written: WrittenText {
-                        kept: Kept::Written(TextHash::of(b"package")),
-                        origin: Origin::new("kit".into(), "kit.notes".to_owned()),
-                        registry: None,
-                        source: Source::Registry,
-                    },
-                },
-            };
-            let (settled, stopped) = write_texts(root.path(), vec![planned], None);
-            (settled.len(), stopped)
+        let text = TextWrite::Text {
+            text: "package".to_owned(),
+            executable: false,
         };
-        assert_eq!(write("older"), (0, Some(Stop::changed(file.clone()))));
+        let write = |read: &str| {
+            write_text(
+                root.path(),
+                &file,
+                Some(TextHash::of(read.as_bytes())),
+                &text,
+            )
+        };
+        assert_eq!(write("older")?, Attempt::Changed);
         assert_eq!(fs::read_to_string(&path)?, "mine");
-        assert_eq!(write("mine"), (1, None));
+        assert_eq!(write("mine")?, Attempt::Written);
         assert_eq!(fs::read_to_string(&path)?, "package");
         Ok(())
     }
