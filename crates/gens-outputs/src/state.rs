@@ -1,6 +1,8 @@
 //! What gens wrote last into each of a project's files.
 
-use std::collections::{BTreeMap, BTreeSet, btree_map};
+use alloc::collections::{BTreeMap, BTreeSet, btree_map};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 use crate::comment::Comment;
 use crate::file::{DataFormat, ProjectFile};

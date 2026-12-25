@@ -1,9 +1,13 @@
 //! Where a unit lies in its file.
 
-use std::cmp::Ordering;
-use std::collections::BTreeMap;
-use std::fmt;
-use std::str::FromStr;
+use alloc::borrow::ToOwned as _;
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString as _};
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cmp::Ordering;
+use core::fmt;
+use core::str::FromStr;
 
 use crate::json;
 use crate::record::UnitKey;
@@ -467,6 +471,8 @@ pub enum Container {
 
 #[cfg(test)]
 mod tests {
+    use alloc::boxed::Box;
+
     use std::error::Error;
 
     use super::*;

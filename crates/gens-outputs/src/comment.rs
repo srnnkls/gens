@@ -1,5 +1,8 @@
 //! Comments gens writes beside values.
 
+use alloc::string::String;
+use alloc::vec::Vec;
+
 /// A comment in or beside a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {

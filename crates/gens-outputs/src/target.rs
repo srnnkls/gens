@@ -1,7 +1,7 @@
 //! What a declaration and the last state together ask of one file.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 
 use crate::comment::{Comment, Within};
 use crate::declaration::{ClaimedFile, ClaimedValues};
@@ -9,7 +9,6 @@ use crate::file::{DataFormat, ProjectFile};
 use crate::output::Policy;
 use crate::record::Record;
 use crate::state::{Written, WrittenValues};
-use crate::sync::SyncError;
 use crate::unit::{Container, Keys, UnitSite};
 use crate::value::{Undeclarable, Value};
 
@@ -38,6 +37,10 @@ pub struct Declared {
     /// The comments beside it.
     pub comments: Vec<Comment>,
 }
+
+/// A file that cannot hold what a package declares for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unwritable(pub ProjectFile);
 
 /// A file gens writes values into: those declared now, and those gens wrote last.
 #[derive(Debug, Clone, Copy)]
@@ -73,11 +76,11 @@ impl<'a> ValuesFile<'a> {
     }
 
     /// The values to plan in it: none where nothing is declared now, so those still gens's go.
-    pub(crate) fn target(self, root: &Path) -> Result<Target, SyncError> {
+    pub(crate) fn target(self) -> Result<Target, Unwritable> {
         let mut declared = self
             .claimed
             .map_or_else(|| Ok(BTreeMap::new()), whole)
-            .map_err(|_| SyncError::Undeclarable(self.file.under(root)))?;
+            .map_err(|_| Unwritable(self.file.clone()))?;
         if !self.format.holds_comments() {
             for declared in declared.values_mut() {
                 declared.comments.clear();

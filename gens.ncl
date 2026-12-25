@@ -34,7 +34,7 @@ let loqui = import loqui in
       gens-formats.dependencies.gens-outputs = {},
       gens-git.dependencies.gens-registries = {},
       gens-nickel.dependencies = { gens-editor = {}, gens-outputs = {}, gens-project = {}, gens-registries = {} },
-      gens-outputs.dependencies.gens-registries = {},
+      gens-outputs = { core = true, dependencies.gens-registries = {} },
       gens-project.dependencies = { gens-outputs = {}, gens-registries = {} },
       gens-registries.core = true,
     },

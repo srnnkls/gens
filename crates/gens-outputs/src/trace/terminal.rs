@@ -1,7 +1,12 @@
 //! A trace as the terminal shows it: the address and its value first, a labelled line per fact,
 //! aligned rows for several values; colored on a terminal.
 
-use std::fmt;
+use alloc::borrow::ToOwned as _;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::fmt;
 
 use crate::address::Extent;
 use crate::origin::Source;
@@ -160,8 +165,8 @@ impl Terminal<'_> {
             .max()
             .unwrap_or(0);
         for (key, held, said) in rows {
-            let key_pad = key_width - key.chars().count();
-            let held_pad = held_width - held.chars().count();
+            let key_pad = key_width.saturating_sub(key.chars().count());
+            let held_pad = held_width.saturating_sub(held.chars().count());
             if key_width == 0 {
                 writeln!(f, "  {held}{:held_pad$}  {said}", "")?;
             } else {

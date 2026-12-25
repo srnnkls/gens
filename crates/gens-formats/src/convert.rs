@@ -21,7 +21,7 @@ pub(crate) fn target_to_meros(root: &Path, target: &Target) -> Result<meros::Tar
         .collect();
     Ok(meros::Target {
         format: format(target.format),
-        file: target.file.under(root),
+        file: root.join(target.file.as_str()),
         schema: schema?,
         declaration: declaration?,
         record: record_to_meros(&target.record)?,

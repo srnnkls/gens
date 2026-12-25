@@ -92,9 +92,9 @@ fn sync<'a, const N: usize>(
     let root = Path::new(ROOT);
     let files: BTreeMap<ProjectFile, &str> = held.map(|(path, text)| (file(path), text)).into();
     let bytes = |file: &ProjectFile| files.get(file).map(|text| text.as_bytes());
-    let sync = Sync::new(root, declared, state, settle)?;
-    let (targets, refused) = sync.targets();
-    refused.map_or(Ok(()), Err)?;
+    let sync = Sync::new(declared, state, settle)?;
+    let (targets, unwritable) = sync.targets();
+    assert_eq!(unwritable, None);
     let (mut planned, mut taken, mut held) = (Vec::new(), Vec::new(), BTreeMap::new());
     for target in targets {
         let bytes = bytes(&target.file);

@@ -11,6 +11,7 @@ use gens_registries::{Dir, RegistryName};
 
 use crate::Result;
 use crate::change;
+use crate::paths;
 use crate::sync::{self, Action, Failed, Synced};
 
 /// Syncs; to keep the values gens did not write, writes those `gens.ncl` can keep into it as
@@ -53,7 +54,7 @@ fn held(root: &Path, changes: &[Change]) -> Result<Vec<Held>> {
 /// The value a project's file holds at an address; none at an element of a list, which no
 /// override names, and none for a value no package can declare.
 fn value(root: &Path, address: &Address) -> Result<Option<Term>> {
-    let file = address.file.under(root);
+    let file = paths::under(root, &address.file);
     let unit = match &address.extent {
         Extent::Whole => return Ok(Some(Term::Text(fs::read_to_string(file)?))),
         Extent::Unit(unit) => unit,

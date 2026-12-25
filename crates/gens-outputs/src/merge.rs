@@ -1,5 +1,7 @@
 //! Merges what a package changes in a text into a file the project edited.
 
+use alloc::string::String;
+
 /// A project's edits and a package's change of one text, together.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Merged {
@@ -25,6 +27,9 @@ pub(crate) fn marked(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use alloc::borrow::ToOwned as _;
+    use alloc::format;
+
     use super::*;
 
     const BASE: &str = "a\nb\nc\nd\ne\n";

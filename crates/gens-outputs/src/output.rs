@@ -1,7 +1,10 @@
 //! What one package output writes, and who set it.
 
-use std::collections::BTreeMap;
-use std::ops::Range;
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::ops::Range;
 
 use gens_registries::FilePath;
 

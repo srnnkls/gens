@@ -1,6 +1,8 @@
 //! JSON in the one form RFC 8785 gives a value.
 
-use std::fmt::Write as _;
+use alloc::borrow::ToOwned as _;
+use alloc::string::String;
+use core::fmt::Write as _;
 
 /// How deep the lists and objects of a value may lie in each other.
 const DEPTH: u8 = 127;

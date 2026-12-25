@@ -1,7 +1,9 @@
 //! What all package outputs declare together: every unit has exactly one output declaring it.
 
-use std::collections::BTreeMap;
-use std::ops::Range;
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+use core::ops::Range;
 
 use gens_registries::FilePath;
 
@@ -370,6 +372,11 @@ impl Declaration {
 
 #[cfg(test)]
 mod tests {
+    use alloc::borrow::ToOwned as _;
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::string::ToString as _;
+
     use std::error::Error;
 
     use super::*;

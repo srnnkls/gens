@@ -12,7 +12,7 @@ use gens_editor::{
     Question, Range, Record, Refused, Related, Session, Severity, Step, Tracing,
 };
 use gens_nickel::{data_at, state};
-use gens_outputs::{Declaration, HeldValue, ProjectFile};
+use gens_outputs::{Declaration, HeldValue};
 use gens_registries::{FilePath, Pins};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
@@ -342,7 +342,7 @@ fn recorded(path: &Path) -> Result<Option<Record>> {
         return Ok(None);
     };
     let state = state::load(&root)?;
-    let Ok(file) = ProjectFile::within(&root, path) else {
+    let Some(file) = paths::within(&root, path) else {
         return Ok(None);
     };
     let written = state.get(&file).cloned();

@@ -1,7 +1,7 @@
 //! Files inside the project.
 
-use std::fmt;
-use std::path::{Path, PathBuf};
+use alloc::string::String;
+use core::fmt;
 
 use gens_registries::{Below, Outside};
 
@@ -25,27 +25,10 @@ impl ProjectFile {
         below.map(Self).map_err(|Outside(path)| FileError(path))
     }
 
-    /// The project file an absolute path below `root` names.
-    ///
-    /// # Errors
-    ///
-    /// Fails for a path that does not lie below `root` as text.
-    pub fn within(root: &Path, file: &Path) -> Result<Self, FileError> {
-        let outside = || FileError(file.display().to_string());
-        let below = file.strip_prefix(root).ok().and_then(Path::to_str);
-        Self::parse(below.ok_or_else(outside)?)
-    }
-
     /// The path relative to the root.
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
-    }
-
-    /// The file's absolute path below `root`.
-    #[must_use]
-    pub fn under(&self, root: &Path) -> PathBuf {
-        root.join(self.as_str())
     }
 }
 

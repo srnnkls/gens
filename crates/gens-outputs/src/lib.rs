@@ -1,14 +1,13 @@
 //! What packages write into a project's files: values and whole files, where each comes from, what
 //! a sync makes of what the files hold, and what a trace tells of it.
 
-#![forbid(
-    unsafe_code,
-    clippy::disallowed_methods,
-    clippy::disallowed_types,
-    clippy::print_stdout,
-    clippy::print_stderr
-)]
-#![deny(clippy::wildcard_enum_match_arm)]
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(missing_debug_implementations)]
+
+extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 mod address;
 mod comment;
@@ -60,7 +59,7 @@ pub use sync::{
     crowding, holds_nothing, refused,
 };
 pub use taking::{Offer, TakeStep, Taken, Taking};
-pub use target::{Declared, Target};
+pub use target::{Declared, Target, Unwritable};
 pub use text::{
     LostText, PlannedText, TextChange, TextConflict, TextDecision, TextStep, TextWrite, WholeFile,
     Wrote,

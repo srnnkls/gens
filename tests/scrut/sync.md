@@ -722,6 +722,15 @@ ruff.toml#lint.per-file-ignores."tests/[ab]*.py": 1 value, as gens wrote it
   "S101"  from no registry entry
 ```
 
+The columns of a trace line up whatever letters a key or a value holds:
+
+```scrut
+$ mkdir lettered && echo '{ own.outputs."a.toml".t = { "größe" = "weiß", b = 1 } }' > lettered/gens.ncl && gens -C lettered sync > /dev/null && gens -C lettered trace 'a.toml#t'
+a.toml#t: 2 values, as gens wrote them
+  "größe"  = "weiß"  from no registry entry
+  b        = 1       from no registry entry
+```
+
 Text that is no address fails, saying how one is written:
 
 ```scrut

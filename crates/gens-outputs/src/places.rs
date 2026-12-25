@@ -1,6 +1,8 @@
 //! The directories a project's values are written in.
 
-use std::collections::BTreeMap;
+use alloc::borrow::ToOwned as _;
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString as _};
 
 use gens_registries::{CORE, Dir, FilePath, RegistryKey};
 

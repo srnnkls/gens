@@ -11,12 +11,13 @@ use gens_nickel::state;
 use gens_outputs::{
     Change, Decided, Declaration, Ended, Found, HeldFile, HeldValues, Offset, Planned, PlannedText,
     ProjectFile, Settle, State, Stop, Sync, TakeStep, Taken, Target, TextHash, TextStep, TextWrite,
-    UnitPath, WholeFile, Writes,
+    UnitPath, Unwritable, WholeFile, Writes,
 };
 use gens_registries::{Dir, Pins, RegistryName};
 
 use crate::Result;
 use crate::evaluation::{self, Drafts};
+use crate::paths;
 use crate::store;
 use crate::trace;
 
@@ -77,7 +78,7 @@ fn run(
     };
     let declaration = evaluation::declaration(root, registries, pins, &Drafts::new())?;
     let state = state::load(root)?;
-    let sync = Sync::new(root, &declaration, &state, settle)?;
+    let sync = Sync::new(&declaration, &state, settle)?;
     let (found, plan) = find(root, sync)?;
     let (changes, verdict) = match sync.decide(found)? {
         Decided::Conflicted { changes, recorded } => {
@@ -118,7 +119,7 @@ fn lined(changes: Vec<Change<Offset>>) -> Vec<Change> {
 /// Reads and plans the project's files, once the values the flags take are recorded.
 fn find(root: &Path, sync: Sync<'_>) -> Result<(Found, Plan)> {
     let settle = sync.settle();
-    let (mut targets, refused) = sync.targets();
+    let (mut targets, unwritable) = sync.targets();
     let mut taken = Vec::new();
     if *settle != Settle::Leave {
         let settled = targets.into_iter().map(|target| take(root, sync, target));
@@ -126,11 +127,11 @@ fn find(root: &Path, sync: Sync<'_>) -> Result<(Found, Plan)> {
     }
     let files = targets.iter().map(|target| &target.file);
     let absent = files
-        .filter(|file| fs::symlink_metadata(file.under(root)).is_err())
+        .filter(|file| fs::symlink_metadata(paths::under(root, file)).is_err())
         .cloned()
         .collect();
     let read = Read::files(root, &targets)?;
-    refused.map_or(Ok(()), Err)?;
+    unwritable.map_or(Ok(()), |unwritable| Err(invalid(root, &unwritable)))?;
     let plan = read.plan()?;
     let planned = plan.planned()?;
     let texts = sync.texts().map(|whole| plan_text(root, whole, settle));
@@ -149,9 +150,15 @@ fn find(root: &Path, sync: Sync<'_>) -> Result<(Found, Plan)> {
     Ok((found, plan))
 }
 
+/// What is wrong with a declaration for a file that cannot hold it.
+pub(crate) fn invalid(root: &Path, Unwritable(file): &Unwritable) -> String {
+    let path = paths::under(root, file);
+    format!("invalid declaration for {}", path.display())
+}
+
 /// Records in a target as gens's what the project's flags take of the values its file holds.
 fn take(root: &Path, sync: Sync<'_>, target: Target) -> Result<(Target, Taken)> {
-    let path = target.file.under(root);
+    let path = paths::under(root, &target.file);
     let bytes = gens_files::read(&path).map_err(|_| format!("cannot read {}", path.display()))?;
     let mut step = sync.take(target);
     loop {
@@ -187,14 +194,14 @@ fn plan_text(root: &Path, whole: WholeFile<'_>, settle: &Settle) -> Result<Plann
 
 /// The bytes a project's file holds, none when it is absent.
 fn held(root: &Path, file: &ProjectFile) -> Result<Option<Vec<u8>>> {
-    gens_files::read(&file.under(root)).map_err(|error| format!("{file}: {error}").into())
+    gens_files::read(&paths::under(root, file)).map_err(|error| format!("{file}: {error}").into())
 }
 
 /// What the project holds of a file.
 pub(crate) fn held_file(root: &Path, file: &ProjectFile) -> Result<Option<HeldFile>> {
     held(root, file)?
         .map(|bytes| {
-            let executable = gens_files::executes(&file.under(root))
+            let executable = gens_files::executes(&paths::under(root, file))
                 .map_err(|error| format!("{file}: {error}"))?;
             Ok(HeldFile { bytes, executable })
         })
@@ -212,7 +219,7 @@ pub(crate) fn refusals(
         if let Some(claimed) = declaration.values(file)
             && !claimed.refused.is_empty()
         {
-            let bytes = gens_files::read(&file.under(root)).ok().flatten();
+            let bytes = gens_files::read(&paths::under(root, file)).ok().flatten();
             let crowding = gens_outputs::crowding(claimed);
             let held = gens_formats::held(claimed.format, bytes.as_deref(), &crowding)?;
             let refused = gens_outputs::refused(claimed, state.values(file), &held)?;
@@ -258,7 +265,7 @@ fn carry_out(root: &Path, plan: Plan, writes: Writes<'_>) -> Result<Result<(), S
 
 /// Removes a file that holds nothing.
 fn remove_empty(root: &Path, file: &ProjectFile) -> std::io::Result<()> {
-    let path = file.under(root);
+    let path = paths::under(root, file);
     match gens_files::read(&path)? {
         Some(bytes) if gens_outputs::holds_nothing(&bytes) => gens_files::remove(root, &path),
         Some(_) | None => Ok(()),
@@ -301,7 +308,7 @@ fn write_text(
     write: TextWrite<'_>,
 ) -> std::result::Result<std::result::Result<(), Stop>, Stop> {
     let file = &planned.file;
-    let path = file.under(root);
+    let path = paths::under(root, file);
     let stop = |why: std::io::Error| Stop::at(file.clone(), &why);
     let now = gens_files::read(&path).map_err(stop)?;
     if now.as_deref().map(TextHash::of) != planned.read {
@@ -328,7 +335,7 @@ mod tests {
     fn a_text_is_written_only_over_what_the_plan_read() -> Result<()> {
         let root = tempfile::tempdir()?;
         let file = ProjectFile::parse("notes.md")?;
-        let path = file.under(root.path());
+        let path = paths::under(root.path(), &file);
         fs::write(&path, "mine")?;
         let write = |read: &str| {
             let planned = PlannedText {

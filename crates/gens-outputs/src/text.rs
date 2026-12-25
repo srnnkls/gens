@@ -3,6 +3,9 @@
 //! gens's, and removes it once no output writes it. Any other file is left alone and reported.
 //! A seeded file is gens's on the same terms until its first edit, which leaves it to the project.
 
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use crate::address::Address;
 use crate::declaration::{ClaimedFile, ClaimedText};
 use crate::file::ProjectFile;
@@ -447,6 +450,9 @@ fn declared(
 
 #[cfg(test)]
 mod tests {
+    use alloc::borrow::ToOwned as _;
+    use alloc::boxed::Box;
+
     use std::error::Error;
 
     use crate::fixture::{declaration, file, origin, text};

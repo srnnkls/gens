@@ -1,5 +1,7 @@
 //! What one package declares, for the tests.
 
+use alloc::borrow::ToOwned as _;
+
 use gens_registries::{Dir, FilePath};
 
 use crate::declaration::Declaration;

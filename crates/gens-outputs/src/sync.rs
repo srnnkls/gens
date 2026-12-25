@@ -1,9 +1,13 @@
 //! The sync workflow: declaration, last state and what the project's files hold in, the changes
 //! to the project and the state they leave out.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::path::{Path, PathBuf};
+use alloc::borrow::ToOwned as _;
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt;
 
 use gens_registries::FilePath;
 
@@ -17,7 +21,7 @@ use crate::plan::{Cause, Outcome, Planned};
 use crate::record::{Record, UnitKey};
 use crate::state::{Acquired, State, Whence, Written, WrittenUnit, WrittenValues};
 use crate::taking::{TakeStep, Taken};
-use crate::target::{self, Target, ValuesFile};
+use crate::target::{self, Target, Unwritable, ValuesFile};
 use crate::text::{PlannedText, TextChange, TextConflict, WholeFile, Wrote};
 use crate::trace::{Line, Offset, Reader, TextPart, UnitPart};
 use crate::unit::{Keys, MalformedUnit, UnitPath};
@@ -61,15 +65,11 @@ pub enum SyncError {
     /// The plan names something gens writes no value at.
     #[error(transparent)]
     Unit(#[from] MalformedUnit),
-    /// An output writes a value into a file that no package can declare.
-    #[error("invalid declaration for {}", .0.display())]
-    Undeclarable(PathBuf),
 }
 
 /// One sync: what the packages declare, what gens wrote last, and how it settles conflicts.
 #[derive(Debug, Clone, Copy)]
 pub struct Sync<'a> {
-    root: &'a Path,
     declaration: &'a Declaration,
     state: &'a State,
     settle: &'a Settle,
@@ -278,13 +278,12 @@ impl UnitChange {
 }
 
 impl<'a> Sync<'a> {
-    /// The sync of the project at `root`.
+    /// The sync of a project.
     ///
     /// # Errors
     ///
     /// Fails for a file an output now writes whole that gens wrote values into.
     pub fn new(
-        root: &'a Path,
         declaration: &'a Declaration,
         state: &'a State,
         settle: &'a Settle,
@@ -299,7 +298,6 @@ impl<'a> Sync<'a> {
             }
         }
         Ok(Self {
-            root,
             declaration,
             state,
             settle,
@@ -312,17 +310,17 @@ impl<'a> Sync<'a> {
         self.settle
     }
 
-    /// The values to plan, per file, up to the first file a value is declared for that cannot be
-    /// written, and that error.
+    /// The values to plan, per file, up to the first file that cannot hold what is declared for it,
+    /// and that file.
     #[must_use]
-    pub fn targets(&self) -> (Vec<Target>, Option<SyncError>) {
+    pub fn targets(&self) -> (Vec<Target>, Option<Unwritable>) {
         let mut targets = Vec::new();
         for file in self.files() {
             let (declared, written) = (self.declaration.file(file), self.state.get(file));
             let Some(values) = ValuesFile::of(file, declared, written) else {
                 continue;
             };
-            match values.target(self.root) {
+            match values.target() {
                 Ok(target) => targets.push(target),
                 Err(refused) => return (targets, Some(refused)),
             }
