@@ -1060,7 +1060,9 @@ mod tests {
         Ok(records.ended(Carried {
             values,
             texts: texts
-                .filter(|planned| planned.decision.leaves() || carried.contains(&planned.file))
+                .filter(|planned| {
+                    planned.decision.write().is_none() || carried.contains(&planned.file)
+                })
                 .collect(),
             stopped,
         })?)

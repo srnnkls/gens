@@ -14,10 +14,6 @@ let loqui = import loqui in
     glob = ["src/**/*.rs", "core/**", "crates/**", "registry/**", "tests/scrut/**", "Cargo.lock"],
     check = "mise run test:scrut",
   },
-  hk.layers.gens-registries.heavy.core-target = {
-    glob = ["crates/gens-registries/**", "Cargo.toml", "Cargo.lock"],
-    check = "rustup target add wasm32v1-none && cargo build -p gens-registries --target wasm32v1-none",
-  },
 }
 & loqui.ci
 & {
@@ -39,7 +35,7 @@ let loqui = import loqui in
       gens-nickel.dependencies = { gens-editor = {}, gens-outputs = {}, gens-project = {}, gens-registries = {} },
       gens-outputs.dependencies.gens-registries = {},
       gens-project.dependencies = { gens-outputs = {}, gens-registries = {} },
-      gens-registries = {},
+      gens-registries.core = true,
     },
   },
   cargo-deny = {

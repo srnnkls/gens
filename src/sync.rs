@@ -9,7 +9,7 @@ use gens_editor::Refused;
 use gens_nickel::state;
 use gens_outputs::{
     Change, Decided, Declaration, Ended, Found, HeldFile, Offset, PlannedText, ProjectFile, Settle,
-    State, Stop, Sync, TextDecision, TextHash, TextStep, WholeFile, Writes,
+    State, Stop, Sync, TextHash, TextStep, TextWrite, WholeFile, Writes,
 };
 use gens_registries::{Dir, Pins, RegistryName};
 use meros::{Force, Plan, ReadError};
@@ -263,42 +263,84 @@ fn write_texts(
 ) -> (Vec<PlannedText>, Option<Stop>) {
     let mut settled = Vec::with_capacity(planned.len());
     for planned in planned {
-        if planned.decision.leaves() {
+        let Some(write) = planned.decision.write() else {
             settled.push(planned);
             continue;
-        }
+        };
         if stopped.is_some() {
             continue;
         }
-        if let Err(stop) = write_text(root, &planned) {
-            stopped = Some(stop);
-            continue;
+        match write_text(root, &planned, write) {
+            Ok(executable) => {
+                stopped = executable.err();
+                settled.push(planned);
+            }
+            Err(stop) => stopped = Some(stop),
         }
-        if planned.decision.executes()
-            && let Err(why) = gens_files::execute(&planned.file.under(root))
-        {
-            stopped = Some(Stop::at(planned.file.clone(), &why));
-        }
-        settled.push(planned);
     }
     (settled, stopped)
 }
 
-/// Writes one planned file's text, or removes the file.
-fn write_text(root: &Path, planned: &PlannedText) -> std::result::Result<(), Stop> {
-    let file = || planned.file.clone();
-    let path = planned.file.under(root);
-    let now = gens_files::read(&path).map_err(|why| Stop::at(file(), &why))?;
+/// Writes one planned file's text and sets its execute bits, or removes the file; the inner
+/// error is one after which the file holds its text.
+fn write_text(
+    root: &Path,
+    planned: &PlannedText,
+    write: TextWrite<'_>,
+) -> std::result::Result<std::result::Result<(), Stop>, Stop> {
+    let file = &planned.file;
+    let path = file.under(root);
+    let stop = |why: std::io::Error| Stop::at(file.clone(), &why);
+    let now = gens_files::read(&path).map_err(stop)?;
     if now.as_deref().map(TextHash::of) != planned.read {
-        return Err(Stop::changed(file()));
+        return Err(Stop::changed(file.clone()));
     }
-    let written = match &planned.decision {
-        TextDecision::Write { text, .. } => gens_files::replace(&path, text),
-        TextDecision::Remove => gens_files::remove(root, &path),
-        TextDecision::Leave(_)
-        | TextDecision::Execute(_)
-        | TextDecision::Release
-        | TextDecision::Conflict(_) => Ok(()),
-    };
-    written.map_err(|why| Stop::at(file(), &why))
+    let execute = || gens_files::execute(&path).map_err(stop);
+    match write {
+        TextWrite::Text { text, executable } => {
+            gens_files::replace(&path, text).map_err(stop)?;
+            Ok(if executable { execute() } else { Ok(()) })
+        }
+        TextWrite::Execute => Ok(execute()),
+        TextWrite::Remove => gens_files::remove(root, &path).map(Ok).map_err(stop),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gens_outputs::{Kept, Origin, Source, TextDecision, WrittenText, Wrote};
+
+    use super::*;
+
+    #[test]
+    fn a_text_is_written_only_over_what_the_plan_read() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let file = ProjectFile::parse("notes.md")?;
+        let path = file.under(root.path());
+        fs::write(&path, "mine")?;
+        let write = |read: &str| {
+            let planned = PlannedText {
+                file: file.clone(),
+                read: Some(TextHash::of(read.as_bytes())),
+                decision: TextDecision::Write {
+                    wrote: Wrote::Replaced,
+                    text: "package".to_owned(),
+                    executable: false,
+                    written: WrittenText {
+                        kept: Kept::Written(TextHash::of(b"package")),
+                        origin: Origin::new("kit".into(), "kit.notes".to_owned()),
+                        registry: None,
+                        source: Source::Registry,
+                    },
+                },
+            };
+            let (settled, stopped) = write_texts(root.path(), vec![planned], None);
+            (settled.len(), stopped)
+        };
+        assert_eq!(write("older"), (0, Some(Stop::changed(file.clone()))));
+        assert_eq!(fs::read_to_string(&path)?, "mine");
+        assert_eq!(write("mine"), (1, None));
+        assert_eq!(fs::read_to_string(&path)?, "package");
+        Ok(())
+    }
 }

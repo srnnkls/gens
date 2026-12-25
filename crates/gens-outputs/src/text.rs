@@ -97,6 +97,22 @@ pub enum TextDecision {
     Conflict(TextConflict),
 }
 
+/// What there is to do to a file written whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextWrite<'a> {
+    /// Give it a text.
+    Text {
+        /// The text.
+        text: &'a str,
+        /// Whether the file gets the execute bits after it.
+        executable: bool,
+    },
+    /// Set its execute bits.
+    Execute,
+    /// Remove it.
+    Remove,
+}
+
 /// What a sync does to a file written whole, when it does anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextChange {
@@ -153,19 +169,19 @@ impl TextDecision {
         })
     }
 
-    /// Whether the sync leaves the file as it is.
+    /// What there is to do to the file, none where the sync leaves it as it is.
     #[must_use]
-    pub fn leaves(&self) -> bool {
-        matches!(self, Self::Leave(_) | Self::Release | Self::Conflict(_))
-    }
-
-    /// Whether the sync sets the file's execute bits.
-    #[must_use]
-    pub fn executes(&self) -> bool {
+    pub fn write(&self) -> Option<TextWrite<'_>> {
         match self {
-            Self::Write { executable, .. } => *executable,
-            Self::Execute(_) => true,
-            Self::Leave(_) | Self::Remove | Self::Release | Self::Conflict(_) => false,
+            Self::Write {
+                text, executable, ..
+            } => Some(TextWrite::Text {
+                text,
+                executable: *executable,
+            }),
+            Self::Execute(_) => Some(TextWrite::Execute),
+            Self::Remove => Some(TextWrite::Remove),
+            Self::Leave(_) | Self::Release | Self::Conflict(_) => None,
         }
     }
 
@@ -178,7 +194,7 @@ impl TextDecision {
         }
     }
 
-    fn write(claimed: &ClaimedText, wrote: Wrote, text: String, kept: Kept) -> Self {
+    fn writing(claimed: &ClaimedText, wrote: Wrote, text: String, kept: Kept) -> Self {
         Self::Write {
             wrote,
             text,
@@ -342,9 +358,9 @@ impl Edits<'_> {
             Merged::Clean(merged) if merged == *held => {
                 TextDecision::hold(claimed, kept, self.bare)
             }
-            Merged::Clean(merged) => TextDecision::write(claimed, Wrote::Merged, merged, kept),
+            Merged::Clean(merged) => TextDecision::writing(claimed, Wrote::Merged, merged, kept),
             Merged::Overlapping(merged) if self.marks => {
-                TextDecision::write(claimed, Wrote::Marked, merged, kept)
+                TextDecision::writing(claimed, Wrote::Marked, merged, kept)
             }
             Merged::Overlapping(_) => TextDecision::Conflict(TextConflict::Overlapping),
         })
@@ -366,7 +382,7 @@ fn declared(
     let desired = TextHash::of(claimed.text.body.as_bytes());
     let write = |wrote, kept| {
         let text = claimed.text.body.clone();
-        TextDecision::write(claimed, wrote, text, kept)
+        TextDecision::writing(claimed, wrote, text, kept)
     };
     let mine = recorded.is_some_and(|recorded| read == Some(recorded.hash()));
     if claimed.text.policy == Policy::CreateOnly {

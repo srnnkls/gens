@@ -7,7 +7,7 @@ jactionlint = "2.7.1"
 release-plz = "0.4.3"
 shellcheck = "0.11.0"
 uv = "0.13.9"
-rust = { components = ["clippy", "rustfmt"], version = "1.100.1" }
+rust = { components = ["clippy", "rustfmt"], version = "1.100.1", targets = ["wasm32v1-none"] }
 "github:noirbizarre/gh-settings" = "0.3.0"
 
 [tasks."test:scrut"]

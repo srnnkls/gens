@@ -63,8 +63,16 @@ impl Unevaluated {
     /// What Nickel reported, with its places.
     pub(crate) fn report(&self) -> Option<&Report> {
         match self {
-            Self::Nickel(Error::Reported(report)) => Some(report),
-            _ => None,
+            Self::Nickel(error) => error.report(),
+            Self::Unreadable(_)
+            | Self::Older(_)
+            | Self::Lookup(_)
+            | Self::Files(_)
+            | Self::Unlisted(_)
+            | Self::Unprintable(_)
+            | Self::NotMerged(_)
+            | Self::Overlap(_)
+            | Self::Around(_) => None,
         }
     }
 }
@@ -237,19 +245,15 @@ fn load(
     access: Access,
     drafts: &Drafts,
 ) -> Result<(Graph, BTreeSet<String>, Loaded)> {
-    let Imports {
-        mut nickel,
-        graph,
-        read,
-        ..
-    } = imports(root, overrides, pins, access, drafts)?;
-    for (key, found) in &graph {
-        if graph.declares(key) {
+    let mut imports = imports(root, overrides, pins, access, drafts)?;
+    for (key, found) in &imports.graph {
+        if imports.graph.declares(key) {
             let dir = graph::path(&found.dir);
-            keep_marks(&mut nickel, key.as_str(), dir, &sources(dir)?)?;
+            keep_marks(&mut imports.nickel, key.as_str(), dir, &sources(dir)?)?;
         }
     }
-    Ok((graph, read, Loaded::new(nickel, root)?))
+    let loaded = Loaded::new(imports.nickel, root)?;
+    Ok((imports.graph, imports.read, loaded))
 }
 
 /// What `gens init` has to fill.
