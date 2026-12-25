@@ -5,6 +5,62 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.5](https://github.com/srnnkls/gens/compare/v0.4.4...v0.4.5) - 2026-12-25
+
+### Features
+
+- Merge a package's changes into an edited file with gens sync --merge ([#57](https://github.com/srnnkls/gens/pull/57))
+
+### Bug Fixes
+
+- Keep in .gens/state.ncl only what gens reads ([#105](https://github.com/srnnkls/gens/pull/105))
+- Refuse a gens.Init default beyond the range of a float ([#103](https://github.com/srnnkls/gens/pull/103))
+- Refresh a value named twice, or inside another one named, once ([#97](https://github.com/srnnkls/gens/pull/97))
+- Leave a file's date to --replace, which --keep turned into a string ([#86](https://github.com/srnnkls/gens/pull/86))
+- Call a deleted value or file deleted while gens.ncl does not evaluate ([#81](https://github.com/srnnkls/gens/pull/81))
+- Sync a git registry whose directory is written two ways ([#74](https://github.com/srnnkls/gens/pull/74))
+- Say that `gens` is a version when gens.ncl gives it a number ([#73](https://github.com/srnnkls/gens/pull/73))
+- Keep a .jsonc file's values and names with a dot in gens.ncl ([#71](https://github.com/srnnkls/gens/pull/71))
+- Hover by the unsaved text of a file written whole ([#70](https://github.com/srnnkls/gens/pull/70))
+- Fetch a git registry that another registry declares ([#68](https://github.com/srnnkls/gens/pull/68))
+
+### Refactor
+
+- Read git's settings in gens-git and write gens.host in gens-nickel ([#102](https://github.com/srnnkls/gens/pull/102))
+- Make gens-editor a core without the standard library ([#101](https://github.com/srnnkls/gens/pull/101))
+- Name what an editor's session waits for as a field of its step ([#100](https://github.com/srnnkls/gens/pull/100))
+- Find the keys at a position of a data file in gens-formats ([#99](https://github.com/srnnkls/gens/pull/99))
+- Make gens-project a core without the standard library ([#98](https://github.com/srnnkls/gens/pull/98))
+- Name what gens init asks for as a field of its step ([#96](https://github.com/srnnkls/gens/pull/96))
+- Match the patterns packages look up in gens-files ([#95](https://github.com/srnnkls/gens/pull/95))
+- Keep the numbers of a value in gens.ncl without serde_json ([#94](https://github.com/srnnkls/gens/pull/94))
+- Decide in the core what a sync writes next and what it records ([#93](https://github.com/srnnkls/gens/pull/93))
+- Name what a sync looks up as a field of its step ([#92](https://github.com/srnnkls/gens/pull/92))
+- Tell the --keep flag from what it set to keep ([#90](https://github.com/srnnkls/gens/pull/90))
+- Make gens-outputs a core without the standard library ([#89](https://github.com/srnnkls/gens/pull/89))
+- Plan and write data files in a crate of their own ([#88](https://github.com/srnnkls/gens/pull/88))
+- Record what gens wrote in types of its own ([#87](https://github.com/srnnkls/gens/pull/87))
+- Give declared and held values types of gens's own ([#85](https://github.com/srnnkls/gens/pull/85))
+- Read and write the addresses of values in gens-outputs itself ([#84](https://github.com/srnnkls/gens/pull/84))
+- Hold a project's file by its path as text ([#83](https://github.com/srnnkls/gens/pull/83))
+- Give the cores a type of their own for a file of this machine ([#82](https://github.com/srnnkls/gens/pull/82))
+- Record each written value once, with where it came from ([#80](https://github.com/srnnkls/gens/pull/80))
+- Name the variants of gens's own enums where a match hid them ([#79](https://github.com/srnnkls/gens/pull/79))
+- Give a traced unit and a traced file each their own type ([#78](https://github.com/srnnkls/gens/pull/78))
+- Hold gens-registries to the rules of a pure crate ([#76](https://github.com/srnnkls/gens/pull/76))
+- Give Nickel a crate of its own ([#72](https://github.com/srnnkls/gens/pull/72))
+- Tell values and whole files apart in every type ([#69](https://github.com/srnnkls/gens/pull/69))
+
+### Testing
+
+- Keep a file that holds something of the project's, and name the first failure ([#104](https://github.com/srnnkls/gens/pull/104))
+
+### Miscellaneous Tasks
+
+- Check gens-registries as a core with loqui's gate ([#77](https://github.com/srnnkls/gens/pull/77))
+- Make the repository a workspace that denies I/O outside the binary ([#67](https://github.com/srnnkls/gens/pull/67))
+
+
 ## [0.4.4](https://github.com/srnnkls/gens/compare/v0.4.3...v0.4.4) - 2026-12-23
 
 ### Bug Fixes
