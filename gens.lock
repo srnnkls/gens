@@ -3,7 +3,7 @@
   registries = {
     loqui = {
       git = "https://github.com/srnnkls/loqui.git",
-      commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+      commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
     },
   },
 }
