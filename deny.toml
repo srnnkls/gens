@@ -37,7 +37,7 @@ wrappers = ["gens"]
 
 [[bans.deny]]
 crate = "gens-editor"
-wrappers = ["gens", "gens-nickel"]
+wrappers = ["gens", "gens-formats", "gens-nickel"]
 
 [[bans.deny]]
 crate = "gens-formats"

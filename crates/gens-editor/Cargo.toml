@@ -12,9 +12,6 @@ publish.workspace = true
 gens-outputs.workspace = true
 gens-project.workspace = true
 gens-registries.workspace = true
-jsonc-parser = "0.33.2"
-saphyr-parser = "0.4.1"
-toml_edit.workspace = true
 
 [lints]
 workspace = true

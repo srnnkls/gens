@@ -281,6 +281,12 @@ impl Server<'_> {
                     let record = recorded(paths::of_file(looking_up.file()));
                     looking_up.looked_up(record.map_err(|why| why.to_string()))
                 }
+                Step::Locate {
+                    format,
+                    text,
+                    offset,
+                    next,
+                } => next.located(gens_formats::keys_at(format, &text, offset)),
                 Step::List(listing) => {
                     let held = held(&listing);
                     listing.held(held.as_ref())

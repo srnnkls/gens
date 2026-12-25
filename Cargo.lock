@@ -935,9 +935,6 @@ dependencies = [
  "gens-outputs",
  "gens-project",
  "gens-registries",
- "jsonc-parser",
- "saphyr-parser 0.4.1",
- "toml_edit",
 ]
 
 [[package]]
@@ -956,9 +953,13 @@ dependencies = [
 name = "gens-formats"
 version = "0.4.4"
 dependencies = [
+ "gens-editor",
  "gens-outputs",
+ "jsonc-parser",
  "meros",
+ "saphyr-parser 0.4.1",
  "thiserror",
+ "toml_edit",
 ]
 
 [[package]]

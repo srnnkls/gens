@@ -690,7 +690,7 @@
         "advisories.yanked" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
         "bans.allow-wildcard-paths" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "bans.deny[crate=\"gens\"]" = { owned = "8909507c0bd9995d2988cf65369f8224956c8cd25bbffc9a47d298365705019c" },
-        "bans.deny[crate=\"gens-editor\"]" = { owned = "5a0c73e97bfd312833bf54a88fe086fb5ffc7c5350636131c3f336dfa5f376f0" },
+        "bans.deny[crate=\"gens-editor\"]" = { owned = "f76860f9f2172ca4853fc3f1ffd9943dbf1c61baba603de03ffbf261a4c4e039" },
         "bans.deny[crate=\"gens-files\"]" = { owned = "13e6f85f2d2bfb96a4d6f2266c248af9d7d8a349ebbf02f556a4f5aaae770a37" },
         "bans.deny[crate=\"gens-formats\"]" = { owned = "4b6f773a31438ab03d32e480ad6398de640a29049b35e3c69155cba79b71e952" },
         "bans.deny[crate=\"gens-git\"]" = { owned = "bb296e3ba6a86f60df51bfb591a5422e1ef59ec6a541fd99676e523a611c8543" },
