@@ -2,8 +2,6 @@
 //! from `gens.lock` and from git.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use gens_git::Store;
@@ -17,19 +15,10 @@ use semver::Version;
 use crate::Result;
 use crate::cache;
 use crate::corelib;
+use crate::paths::{dir, of_dir};
 use crate::store;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// An absolute path as a registry's directory.
-pub(crate) fn dir(path: &Path) -> Result<Dir> {
-    Ok(path.as_os_str().as_bytes().try_into()?)
-}
-
-/// The path of a registry's directory.
-pub(crate) fn path(dir: &Dir) -> &Path {
-    Path::new(OsStr::from_bytes(dir.as_bytes()))
-}
 
 /// The running gens.
 pub(crate) fn running() -> Result<Version> {
@@ -76,7 +65,7 @@ pub(crate) fn resolve(
                 key,
                 dir: read,
                 next,
-            } => next.read(contents(&key, path(&read))?)?,
+            } => next.read(contents(&key, of_dir(&read))?)?,
             Step::Done { graph, lock } => {
                 store::change_lock(root, &lock)?;
                 return Ok(graph);
@@ -143,13 +132,13 @@ pub(crate) type Packages = BTreeMap<(PathBuf, String), PathBuf>;
 pub(crate) fn package_map(graph: &Graph) -> (BTreeMap<String, PathBuf>, Packages) {
     let top_level = graph
         .top_level()
-        .map(|(key, dir)| (key.to_string(), path(dir).to_owned()))
+        .map(|(key, dir)| (key.to_string(), of_dir(dir).to_owned()))
         .collect();
     let packages = graph
         .imports()
         .map(|import| {
-            let importing = (path(import.from).to_owned(), import.name.to_string());
-            (importing, path(import.to).to_owned())
+            let importing = (of_dir(import.from).to_owned(), import.name.to_string());
+            (importing, of_dir(import.to).to_owned())
         })
         .collect();
     (top_level, packages)
@@ -161,7 +150,7 @@ pub(crate) fn indexed(graph: &Graph) -> BTreeMap<&Path, &BTreeMap<String, Inside
     graph
         .iter()
         .filter_map(|(_, found)| match &found.entries {
-            Entries::Packages(entries) => Some((path(&found.dir), entries)),
+            Entries::Packages(entries) => Some((of_dir(&found.dir), entries)),
             Entries::Index => None,
         })
         .collect()

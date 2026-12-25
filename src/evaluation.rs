@@ -14,13 +14,14 @@ use gens_nickel::{
 use gens_outputs::{Declaration, NotMerged, Overlap, Packages, Places, Proposals, Provenance};
 use gens_project::{BadLookup, DECLARATION, FILES, GLOB, Lookups, PATHS};
 use gens_registries::{
-    Dir, Graph, MIN_VERSION, MinVersion, NeedsNewer, NotAVersion, Pins, Registry, RegistryName,
-    Unfit,
+    Dir, FilePath, Graph, MIN_VERSION, MinVersion, NeedsNewer, NotAVersion, Pins, Registry,
+    RegistryName, Unfit,
 };
 
 use crate::cache;
 use crate::graph;
 use crate::host::{self, Access};
+use crate::paths;
 
 type Result<T, E = Unevaluated> = std::result::Result<T, E>;
 
@@ -94,16 +95,16 @@ pub(crate) fn declaration(
         return Err(Error::from(unread).into());
     }
     let generated = project_dir(root)?;
-    let core = graph::path(graph.core());
+    let core = paths::of_dir(graph.core());
     let (packages, evaluated) = loaded.packages(core, generated.join("absent"))?;
     let packages = Packages::try_from(packages)?;
     let registries = graph
         .iter()
         .filter(|(key, _)| graph.declares(key))
-        .map(|(key, found)| (key.as_str().into(), graph::path(&found.dir).to_owned()))
+        .map(|(key, found)| (key.as_str().into(), paths::of_dir(&found.dir).to_owned()))
         .collect();
     let file = root.join(DECLARATION);
-    let merged = project::merged(&file, drafts.get(&file))?;
+    let merged = project::merged(&file, drafts.get(&paths::file(&file)?))?;
     let (outputs, providers) = evaluated.proposals(&registries, &merged)?;
     let provided = providers.into_iter().map(|(package, registry)| {
         let found = graph.get(registry.as_str());
@@ -114,13 +115,14 @@ pub(crate) fn declaration(
         outputs,
         registries: provided.collect(),
     };
+    let written = [FILES, GLOB, PATHS, host::HOST, MIN_VERSION]
+        .map(|name| Ok((name.to_owned(), paths::dir(&generated.join(name))?)));
     let places = Places::new(
-        root.to_owned(),
+        paths::dir(root)?,
         graph
             .iter()
-            .map(|(key, found)| (key.clone(), graph::path(&found.dir).to_owned())),
-        [FILES, GLOB, PATHS, host::HOST, MIN_VERSION]
-            .map(|name| (name.to_owned(), generated.join(name))),
+            .map(|(key, found)| (key.clone(), found.dir.clone())),
+        written.into_iter().collect::<Result<Vec<_>>>()?,
     );
     Ok(packages.declared(&proposals, places)?)
 }
@@ -132,7 +134,7 @@ fn named_by_another(root: &Path) -> bool {
 }
 
 /// The unsaved text of the Nickel files an editor holds, by path.
-pub(crate) type Drafts = BTreeMap<PathBuf, String>;
+pub(crate) type Drafts = BTreeMap<FilePath, String>;
 
 /// A Nickel context resolving the project's imports as gens does, with what it was given: the
 /// registries and their indexes, the package map, and the packages serving the project's files
@@ -170,14 +172,14 @@ pub(crate) fn imports(
     let graph = graph::resolve(root, declared, overrides.clone(), pins)?;
     let mut nickel = Nickel::default();
     for (path, text) in drafts {
-        nickel.source(path, text.clone());
+        nickel.source(paths::of_file(path), text.clone());
     }
     for (dir, entries) in graph::indexed(&graph) {
         nickel.source(&dir.join(INDEX), generated::index(entries)?);
     }
     let mut sources = vec![root.join(DECLARATION)];
     for (_, found) in &graph {
-        sources.extend(self::sources(graph::path(&found.dir))?);
+        sources.extend(self::sources(paths::of_dir(&found.dir))?);
     }
     let lookups = Lookups::try_from(lookup_names(&mut nickel, &sources)?)?;
     let found = gens_files::look_up(root, &lookups)?;
@@ -199,7 +201,7 @@ pub(crate) fn imports(
         })
         .collect();
     let (mut top_level, mut packages) = graph::package_map(&graph);
-    let core = graph::path(graph.core()).to_owned();
+    let core = paths::of_dir(graph.core()).to_owned();
     for package in &generated {
         nickel.source(&package.dir.join(INDEX), package.text.clone());
         top_level.insert(package.name.to_owned(), package.dir.clone());
@@ -248,7 +250,7 @@ fn load(
     let mut imports = imports(root, overrides, pins, access, drafts)?;
     for (key, found) in &imports.graph {
         if imports.graph.declares(key) {
-            let dir = graph::path(&found.dir);
+            let dir = paths::of_dir(&found.dir);
             keep_marks(&mut imports.nickel, key.as_str(), dir, &sources(dir)?)?;
         }
     }
@@ -275,7 +277,8 @@ fn declared(
     drafts: &Drafts,
 ) -> Result<(BTreeMap<RegistryName, Registry>, Option<MinVersion>)> {
     let file = root.join(DECLARATION);
-    let (registries, oldest) = project::declared(&file, drafts.get(&file), &gens_git::forges())?;
+    let (registries, oldest) =
+        project::declared(&file, drafts.get(&paths::file(&file)?), &gens_git::forges())?;
     Ok((registries, oldest.admit(&graph::running()?)?))
 }
 
@@ -310,7 +313,7 @@ mod tests {
         let file = dir.path().join(DECLARATION);
         fs::write(&file, r#"{ registries.saved.path = "." }"#)?;
         let draft = r#"{ registries.unsaved.path = "." }"#.to_owned();
-        let (registries, _) = declared(dir.path(), &Drafts::from([(file, draft)]))?;
+        let (registries, _) = declared(dir.path(), &Drafts::from([(paths::file(&file)?, draft)]))?;
         assert_eq!(
             registries.into_keys().collect::<Vec<_>>(),
             ["unsaved".into()]

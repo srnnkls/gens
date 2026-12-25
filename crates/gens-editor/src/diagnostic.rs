@@ -1,9 +1,9 @@
 //! Where an editor shows the errors of evaluating a project.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 use gens_outputs::{Definition, ProjectFile, UnitPath};
+use gens_registries::FilePath;
 
 use crate::position::{Encoding, Lines, Place, Range};
 use crate::report::{Finding, Label, Raised, Report, Role, Severity, SourceFile};
@@ -60,15 +60,15 @@ pub struct Refused {
 }
 
 /// Diagnostics by the file they are shown in.
-pub(crate) type Placed = BTreeMap<PathBuf, Vec<Diagnostic>>;
+pub(crate) type Placed = BTreeMap<FilePath, Vec<Diagnostic>>;
 
 /// Places the errors of one evaluation of a project. Nickel's language server reports the parse
 /// and type errors of `gens.ncl` itself and of every open file; gens reports the rest, at the
 /// places they point at, and atop `gens.ncl` when none of those is `gens.ncl` or open.
 pub(crate) struct Placing<'d> {
-    pub(crate) declaration: &'d Path,
+    pub(crate) declaration: &'d FilePath,
     /// The unsaved text of the Nickel files the editor holds.
-    pub(crate) drafts: &'d BTreeMap<PathBuf, String>,
+    pub(crate) drafts: &'d BTreeMap<FilePath, String>,
     pub(crate) encoding: Encoding,
 }
 
@@ -176,12 +176,12 @@ impl Placing<'_> {
     }
 
     /// Whether a diagnostic shown in a file is in sight: the file is `gens.ncl` or open.
-    fn shown(&self, path: &Path) -> bool {
+    fn shown(&self, path: &FilePath) -> bool {
         path == self.declaration || self.drafts.contains_key(path)
     }
 
     fn atop(&self, placed: &mut Placed, message: String, related: Vec<Related>) {
-        let atop = placed.entry(self.declaration.to_owned()).or_default();
+        let atop = placed.entry(self.declaration.clone()).or_default();
         atop.push(error(Range::default(), message, related));
     }
 }
@@ -198,6 +198,7 @@ fn error(range: Range, message: String, related: Vec<Related>) -> Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixture::source;
     use crate::position::Position;
 
     const DECLARED: &str = "/project/gens.ncl";
@@ -209,7 +210,7 @@ mod tests {
         Label {
             role,
             file: SourceFile {
-                path: path.into(),
+                path: source(path),
                 text: text.into(),
             },
             span: start..start + marker.len(),
@@ -232,9 +233,9 @@ mod tests {
     }
 
     fn placed(encoding: Encoding, open: &[&str], failure: &Failure) -> Placed {
-        let drafts = open.iter().map(|file| (file.into(), String::new()));
+        let drafts = open.iter().map(|file| (source(file), String::new()));
         let placing = Placing {
-            declaration: Path::new(DECLARED),
+            declaration: &source(DECLARED),
             drafts: &drafts.collect(),
             encoding,
         };
@@ -265,7 +266,7 @@ mod tests {
         let failure = report(Raised::Evaluating, "no number", labels);
         for (encoding, from) in [(Encoding::Utf16, 9), (Encoding::Utf8, 11)] {
             let there = message(range(1, from, from + 5), Severity::Error, "no number");
-            let expected = Placed::from([(DECLARED.into(), vec![there])]);
+            let expected = Placed::from([(source(DECLARED), vec![there])]);
             assert_eq!(placed(encoding, &[], &failure), expected);
         }
     }
@@ -282,7 +283,7 @@ mod tests {
             message(range(0, 9, 10), Severity::Error, "no string"),
             message(range(0, 6, 7), Severity::Hint, "defined here"),
         ];
-        let expected = Placed::from([(DECLARED.into(), there)]);
+        let expected = Placed::from([(source(DECLARED), there)]);
         assert_eq!(placed(Encoding::Utf16, &[], &failure), expected);
     }
 
@@ -291,7 +292,7 @@ mod tests {
         let labels = vec![label(Role::Primary, (DECLARED, "{ a }", "a"), "used here")];
         let failure = report(Raised::Evaluating, "", labels);
         let there = vec![message(range(0, 2, 3), Severity::Hint, "used here")];
-        let expected = Placed::from([(DECLARED.into(), there)]);
+        let expected = Placed::from([(source(DECLARED), there)]);
         assert_eq!(placed(Encoding::Utf16, &[], &failure), expected);
     }
 
@@ -301,20 +302,20 @@ mod tests {
         let failure = report(Raised::Evaluating, "no number", labels);
         let there = message(range(0, 10, 11), Severity::Error, "no number");
         let open = placed(Encoding::Utf16, &[OTHER], &failure);
-        let expected = Placed::from([(OTHER.into(), vec![there.clone()])]);
+        let expected = Placed::from([(source(OTHER), vec![there.clone()])]);
         assert_eq!(open, expected);
         let atop = Diagnostic {
             range: Range::default(),
             related: vec![Related {
                 place: Place {
-                    file: OTHER.into(),
+                    file: source(OTHER),
                     range: there.range,
                 },
                 message: String::new(),
             }],
             ..there.clone()
         };
-        let expected = [(OTHER.into(), vec![there]), (DECLARED.into(), vec![atop])];
+        let expected = [(source(OTHER), vec![there]), (source(DECLARED), vec![atop])];
         let closed = placed(Encoding::Utf16, &[], &failure);
         assert_eq!(closed, Placed::from(expected));
     }
@@ -332,9 +333,9 @@ mod tests {
         let failure = report(Raised::Loading, "unclosed", labels);
         let placed = placed(Encoding::Utf16, &[OTHER], &failure);
         let [(file, atop)] = Vec::from_iter(placed).try_into().unwrap();
-        assert_eq!(file, Path::new(DECLARED));
+        assert_eq!(file, source(DECLARED));
         assert_eq!(atop[0].range, Range::default());
-        assert_eq!(atop[0].related[0].place.file, Path::new(OTHER));
+        assert_eq!(atop[0].related[0].place.file, source(OTHER));
     }
 
     #[test]
@@ -348,7 +349,7 @@ mod tests {
             (Failure::Said("no registry".to_owned()), "no registry"),
         ] {
             let atop = message(Range::default(), Severity::Error, said);
-            let expected = Placed::from([(DECLARED.into(), vec![atop])]);
+            let expected = Placed::from([(source(DECLARED), vec![atop])]);
             assert_eq!(placed(Encoding::Utf16, &[], &failure), expected);
         }
     }

@@ -23,7 +23,7 @@ pub use graph::{Found, Graph, Import};
 pub use lock::{Lock, Moved, Naming, NotGit, Pin, Pins, Scope};
 pub use manifest::{Contents, Entries, Manifest};
 pub use name::{CORE, GENERATED, MIN_VERSION, RegistryKey, RegistryName, Reserved};
-pub use path::{Dir, Inside, LocalPath, NotAbsolute, Outside};
+pub use path::{Dir, FilePath, Inside, LocalPath, NoFile, NotAbsolute, Outside};
 pub use source::{
     Fields, Forges, GitUrl, NotARegistry, NotARevision, NotAUrl, Registry, Revision, Source,
 };

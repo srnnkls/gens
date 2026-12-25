@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use gens_registries::{Dir, FilePath};
 use meros::{Declared, Policy, Value};
 
 use crate::declaration::Declaration;
@@ -19,13 +20,26 @@ pub(crate) fn origin() -> Origin {
     Origin::new("rust".into(), "rust.lints".to_owned())
 }
 
+pub(crate) fn dir(path: &str) -> Dir {
+    path.as_bytes().try_into().unwrap()
+}
+
+/// A file values are written in.
+pub(crate) fn source(path: &str) -> FilePath {
+    path.as_bytes().try_into().unwrap()
+}
+
+pub(crate) fn places() -> Places {
+    Places::new(dir("/project"), [], [])
+}
+
 pub(crate) fn declaration<const N: usize>(files: [(&str, OutputFile); N]) -> Declaration {
     let output = Output {
         origin: origin(),
         reach: Reach::Direct,
         files: files.map(|(path, declared)| (file(path), declared)).into(),
     };
-    Declaration::combine([output.claims(None)], Places::default()).unwrap()
+    Declaration::combine([output.claims(None)], places()).unwrap()
 }
 
 /// A file written whole.

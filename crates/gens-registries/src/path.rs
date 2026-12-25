@@ -24,10 +24,28 @@ pub struct LocalPath(String);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dir(Vec<u8>);
 
+/// A file of this machine, by its absolute path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilePath(Vec<u8>);
+
 /// A path that depends on the directory it is read in.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("`{0}` is no absolute path")]
 pub struct NotAbsolute(String);
+
+/// A path that is not absolute or names no file.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{0}` is no absolute path of a file")]
+pub struct NoFile(String);
+
+fn joined<'a>(steps: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
+    let mut path = Vec::new();
+    for step in steps {
+        path.push(b'/');
+        path.extend_from_slice(step);
+    }
+    path
+}
 
 fn steps(path: &[u8]) -> impl Iterator<Item = &[u8]> {
     path.split(|byte| *byte == b'/')
@@ -129,15 +147,18 @@ impl TryFrom<&[u8]> for Dir {
 
 impl Dir {
     fn of<'a>(steps: impl IntoIterator<Item = &'a [u8]>) -> Self {
-        let mut path = Vec::new();
-        for step in steps {
-            path.push(b'/');
-            path.extend_from_slice(step);
-        }
+        let mut path = joined(steps);
         if path.is_empty() {
             path.push(b'/');
         }
         Self(path)
+    }
+
+    fn below<'p>(&self, path: &'p [u8]) -> Option<impl Iterator<Item = &'p [u8]>> {
+        let mut below = steps(path);
+        steps(&self.0)
+            .all(|step| below.next() == Some(step))
+            .then_some(below)
     }
 
     /// The path's bytes, which need not be UTF-8.
@@ -170,8 +191,105 @@ impl Dir {
     /// Whether `other` is this directory or lies in it.
     #[must_use]
     pub fn holds(&self, other: &Self) -> bool {
-        let mut below = steps(&other.0);
-        steps(&self.0).all(|step| below.next() == Some(step))
+        self.below(&other.0).is_some()
+    }
+
+    /// The file `name` in this directory.
+    #[must_use]
+    pub fn file(&self, name: &str) -> FilePath {
+        FilePath(joined(steps(&self.0).chain([name.as_bytes()])))
+    }
+
+    /// Whether a file lies in this directory or below it.
+    #[must_use]
+    pub fn contains(&self, file: &FilePath) -> bool {
+        self.below(&file.0).is_some()
+    }
+}
+
+impl Ord for Dir {
+    fn cmp(&self, other: &Self) -> Ordering {
+        steps(&self.0).cmp(steps(&other.0))
+    }
+}
+
+impl PartialOrd for Dir {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl TryFrom<&[u8]> for FilePath {
+    type Error = NoFile;
+
+    fn try_from(path: &[u8]) -> Result<Self, NoFile> {
+        let named = steps(path).last().is_some_and(|name| name != b"..");
+        if path.starts_with(b"/") && named {
+            Ok(Self(joined(steps(path))))
+        } else {
+            Err(NoFile(String::from_utf8_lossy(path).into_owned()))
+        }
+    }
+}
+
+impl FilePath {
+    fn name(&self) -> Option<&[u8]> {
+        steps(&self.0).last()
+    }
+
+    /// The path's bytes, which need not be UTF-8.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// The directory it lies in.
+    #[must_use]
+    pub fn dir(&self) -> Dir {
+        let mut above: Vec<&[u8]> = steps(&self.0).collect();
+        above.pop();
+        Dir::of(above)
+    }
+
+    /// Whether it is called `name`.
+    #[must_use]
+    pub fn is_named(&self, name: &str) -> bool {
+        self.name() == Some(name.as_bytes())
+    }
+
+    /// Whether `extension` follows its name, as in `a.ncl`.
+    #[must_use]
+    pub fn has_extension(&self, extension: &str) -> bool {
+        let stem = self
+            .name()
+            .and_then(|name| name.strip_suffix(extension.as_bytes())?.strip_suffix(b"."));
+        stem.is_some_and(|stem| !stem.is_empty())
+    }
+
+    /// The path leading to it from a directory above it, as text.
+    #[must_use]
+    pub fn below(&self, dir: &Dir) -> Option<String> {
+        let path = joined(dir.below(&self.0)?);
+        let path = path.strip_prefix(b"/").unwrap_or(&path);
+        Some(String::from_utf8_lossy(path).into_owned())
+    }
+}
+
+impl Ord for FilePath {
+    fn cmp(&self, other: &Self) -> Ordering {
+        steps(&self.0).cmp(steps(&other.0))
+    }
+}
+
+impl PartialOrd for FilePath {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl fmt::Display for FilePath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&String::from_utf8_lossy(&self.0))
     }
 }
 
@@ -183,6 +301,8 @@ impl fmt::Display for Dir {
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::ToString as _;
+
     use super::*;
 
     fn dir(path: &str) -> Dir {
@@ -238,5 +358,70 @@ mod tests {
         let odd = Dir::try_from(&b"/srv/\xff"[..]).unwrap();
         let inside = Inside::try_from("core".to_owned()).unwrap();
         assert_eq!(odd.join(&inside).as_bytes(), b"/srv/\xff/core");
+    }
+
+    fn file(path: &str) -> FilePath {
+        path.as_bytes().try_into().unwrap()
+    }
+
+    #[test]
+    fn a_path_names_a_file_when_it_is_absolute_and_ends_in_a_name() {
+        for path in ["", "/", "/.", "main.ncl", "/srv/.."] {
+            assert!(FilePath::try_from(path.as_bytes()).is_err(), "{path}");
+        }
+        let main = file("/srv//loqui/./main.ncl");
+        assert_eq!(main.to_string(), "/srv/loqui/main.ncl");
+        assert_eq!(main.dir(), dir("/srv/loqui"));
+        assert_eq!(dir("/srv/loqui").file("main.ncl"), main);
+        assert_eq!(file("/main.ncl"), dir("/").file("main.ncl"));
+    }
+
+    #[test]
+    fn a_file_keeps_a_name_that_is_not_utf_8() {
+        let path = b"/srv/\xff/\xfe.ncl";
+        let file = FilePath::try_from(path.as_slice()).unwrap();
+        assert_eq!(file.as_bytes(), path);
+        assert!(file.has_extension("ncl"));
+        assert_eq!(file.to_string(), "/srv/\u{fffd}/\u{fffd}.ncl");
+        assert_eq!(file.below(&dir("/srv")).unwrap(), "\u{fffd}/\u{fffd}.ncl");
+        assert_ne!(file, self::file("/srv/\u{fffd}/\u{fffd}.ncl"));
+    }
+
+    #[test]
+    fn a_file_has_an_extension_after_its_name_alone() {
+        for (path, nickel) in [
+            ("/a.ncl", true),
+            ("/a.b.ncl", true),
+            ("/.ncl", false),
+            ("/ncl", false),
+            ("/a.ncl/b", false),
+            ("/a.NCL", false),
+        ] {
+            assert_eq!(file(path).has_extension("ncl"), nickel, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_file_is_below_the_directories_its_path_passes() {
+        let main = file("/srv/loqui/rust/main.ncl");
+        for (above, below) in [
+            ("/", Some("srv/loqui/rust/main.ncl")),
+            ("/srv/loqui", Some("rust/main.ncl")),
+            ("/srv/loqui/rust", Some("main.ncl")),
+            ("/srv/lo", None),
+        ] {
+            assert_eq!(main.below(&dir(above)).as_deref(), below, "{above}");
+            assert_eq!(dir(above).contains(&main), below.is_some(), "{above}");
+        }
+    }
+
+    #[test]
+    fn files_sort_by_the_names_on_their_paths() {
+        let mut files = ["/a.ncl", "/a-b/x.ncl", "/a/x.ncl"].map(file);
+        files.sort();
+        assert_eq!(
+            files.map(|file| file.to_string()),
+            ["/a/x.ncl", "/a-b/x.ncl", "/a.ncl"]
+        );
     }
 }

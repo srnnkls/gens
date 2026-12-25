@@ -29,7 +29,7 @@ let loqui = import loqui in
     },
     crates = {
       gens.dependencies = { gens-editor = {}, gens-files = {}, gens-git = {}, gens-nickel = {}, gens-outputs = {}, gens-project = {}, gens-registries = {} },
-      gens-editor.dependencies = { gens-outputs = {}, gens-project = {} },
+      gens-editor.dependencies = { gens-outputs = {}, gens-project = {}, gens-registries = {} },
       gens-files.dependencies.gens-project = {},
       gens-git.dependencies.gens-registries = {},
       gens-nickel.dependencies = { gens-editor = {}, gens-outputs = {}, gens-project = {}, gens-registries = {} },

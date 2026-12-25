@@ -13,7 +13,7 @@ wrappers = ["gens"]
 
 [[bans.deny]]
 crate = "gens-registries"
-wrappers = ["gens", "gens-git", "gens-nickel", "gens-outputs", "gens-project"]
+wrappers = ["gens", "gens-editor", "gens-git", "gens-nickel", "gens-outputs", "gens-project"]
 
 [[bans.deny]]
 crate = "gens-git"

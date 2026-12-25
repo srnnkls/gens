@@ -11,6 +11,8 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod diagnostic;
+#[cfg(test)]
+mod fixture;
 mod locate;
 mod position;
 mod report;

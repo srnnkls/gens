@@ -3,8 +3,9 @@
 
 use std::fmt;
 use std::ops::Range;
-use std::path::PathBuf;
 use std::sync::Arc;
+
+use gens_registries::FilePath;
 
 /// An error with the places it points at.
 #[derive(Clone, PartialEq, Eq)]
@@ -81,7 +82,7 @@ pub enum Role {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceFile {
     /// Where it lies.
-    pub path: PathBuf,
+    pub path: FilePath,
     /// What it held.
     pub text: Arc<str>,
 }

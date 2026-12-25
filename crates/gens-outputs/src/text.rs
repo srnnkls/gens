@@ -449,7 +449,6 @@ fn declared(
 mod tests {
     use std::error::Error;
 
-    use crate::declaration::Declaration;
     use crate::fixture::{declaration, file, origin, text};
     use crate::origin::Source;
     use crate::state::State;
@@ -481,7 +480,7 @@ mod tests {
         let file = file("run.sh");
         let declaration = match declared {
             Some((body, policy)) => declaration([("run.sh", text(body, policy))]),
-            None => Declaration::default(),
+            None => declaration([]),
         };
         let mut state = State::default();
         if let Some(kept) = recorded {

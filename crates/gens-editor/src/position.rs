@@ -1,7 +1,8 @@
 //! Places in a text as an editor counts them: lines, and characters within a line.
 
 use std::ops;
-use std::path::PathBuf;
+
+use gens_registries::FilePath;
 
 /// How positions count characters within a line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +44,7 @@ pub struct Range {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     /// The file.
-    pub file: PathBuf,
+    pub file: FilePath,
     /// The range in it.
     pub range: Range,
 }

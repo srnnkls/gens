@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::path::PathBuf;
 
+use gens_registries::FilePath;
 use meros::{Declared, Policy, Value};
 
 use crate::declaration::{Claim, ClaimedFile, ClaimedText, ClaimedValues, Claims};
@@ -76,7 +76,7 @@ pub struct Text {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Definition {
     /// The file it is written in.
-    pub file: PathBuf,
+    pub file: FilePath,
     /// The bytes it is written at.
     pub span: Range<usize>,
 }

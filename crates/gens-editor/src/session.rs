@@ -4,13 +4,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops;
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 use std::vec::IntoIter;
 
 use gens_outputs::{Address, Basis, Declaration, Definition, Keys, ProjectFile, Written};
 use gens_project::DECLARATION;
+use gens_registries::{Dir, FilePath};
 
 use crate::diagnostic::{Diagnostic, Failure, Placed, Placing, Refused};
 use crate::position::{Encoding, Lines, Place, Position, Range};
@@ -20,14 +20,14 @@ use crate::written::{Here, InList, Search, here};
 const PAUSE: Duration = Duration::from_millis(400);
 
 /// The unsaved text of the Nickel files an editor holds, by path.
-type Drafts = BTreeMap<PathBuf, String>;
+type Drafts = BTreeMap<FilePath, String>;
 
 /// The documents an editor holds and the projects they belong to. It counts time from its start.
 #[derive(Debug)]
 pub struct Session {
     encoding: Encoding,
-    documents: BTreeMap<PathBuf, String>,
-    projects: BTreeMap<PathBuf, Project>,
+    documents: BTreeMap<FilePath, String>,
+    projects: BTreeMap<Dir, Project>,
     changed: Option<Changed>,
 }
 
@@ -35,7 +35,7 @@ pub struct Session {
 #[derive(Debug)]
 struct Changed {
     due: Duration,
-    projects: BTreeSet<PathBuf>,
+    projects: BTreeSet<Dir>,
 }
 
 #[derive(Debug, Default)]
@@ -43,7 +43,7 @@ struct Project {
     /// None until something asks for it, and after a change.
     evaluated: Option<Rc<Evaluated>>,
     /// The files diagnostics were last published for.
-    published: BTreeSet<PathBuf>,
+    published: BTreeSet<FilePath>,
 }
 
 #[derive(Debug)]
@@ -106,7 +106,7 @@ pub enum Step {
 #[derive(Debug)]
 pub struct Evaluating {
     session: Session,
-    root: PathBuf,
+    root: Dir,
     drafts: Drafts,
     then: Then,
 }
@@ -129,7 +129,7 @@ pub enum Evaluation {
 #[derive(Debug)]
 enum Then {
     /// Its diagnostics, before those of the projects after it.
-    Publish(IntoIter<PathBuf>),
+    Publish(IntoIter<Dir>),
     /// The trace of what gens wrote at a position.
     Trace(Located),
     /// The places the values gens wrote at a position are set at, or their defaults'.
@@ -155,10 +155,10 @@ struct Located {
 /// The traces of what gens writes from a position in a Nickel file, project by project.
 #[derive(Debug)]
 struct Survey {
-    file: PathBuf,
+    file: FilePath,
     offset: usize,
     line: ops::Range<usize>,
-    roots: IntoIter<PathBuf>,
+    roots: IntoIter<Dir>,
     traced: Vec<String>,
 }
 
@@ -166,7 +166,7 @@ struct Survey {
 #[derive(Debug)]
 pub struct Reading {
     session: Session,
-    file: PathBuf,
+    file: FilePath,
     by: Reader,
 }
 
@@ -193,7 +193,7 @@ enum Reader {
 /// The refusals of a project left to place.
 #[derive(Debug)]
 struct Refusals {
-    root: PathBuf,
+    root: Dir,
     drafts: Drafts,
     declaration: Declaration,
     left: IntoIter<Refused>,
@@ -205,15 +205,15 @@ struct Refusals {
 #[derive(Debug)]
 pub struct Publishing {
     session: Session,
-    diagnostics: Vec<(PathBuf, Vec<Diagnostic>)>,
-    rest: IntoIter<PathBuf>,
+    diagnostics: Vec<(FilePath, Vec<Diagnostic>)>,
+    rest: IntoIter<Dir>,
 }
 
 /// A question about a position.
 #[derive(Debug)]
 struct Asked {
     question: Question,
-    file: PathBuf,
+    file: FilePath,
     position: Position,
 }
 
@@ -228,7 +228,7 @@ pub struct LookingUp {
 #[derive(Debug)]
 pub struct Record {
     /// The root of the project the file belongs to.
-    pub root: PathBuf,
+    pub root: Dir,
     /// The file in it.
     pub file: ProjectFile,
     /// What gens wrote.
@@ -240,7 +240,7 @@ pub struct Record {
 pub struct Listing {
     session: Session,
     asked: Asked,
-    root: PathBuf,
+    root: Dir,
     text: String,
     list: InList,
 }
@@ -249,7 +249,7 @@ pub struct Listing {
 #[derive(Debug)]
 pub struct Tracing {
     session: Session,
-    root: PathBuf,
+    root: Dir,
     evaluated: Rc<Evaluated>,
     drafts: Drafts,
     address: Address,
@@ -295,7 +295,7 @@ impl Session {
 
     /// The editor opened a document.
     #[must_use]
-    pub fn opened(mut self, file: PathBuf, text: String) -> Step {
+    pub fn opened(mut self, file: FilePath, text: String) -> Step {
         let root = declared_by(&file);
         self.documents.insert(file, text);
         self.publish(root)
@@ -303,7 +303,7 @@ impl Session {
 
     /// The editor changed a document `now`.
     #[must_use]
-    pub fn changed(mut self, file: &Path, text: String, now: Duration) -> Self {
+    pub fn changed(mut self, file: &FilePath, text: String, now: Duration) -> Self {
         self.documents.insert(file.to_owned(), text);
         self.touched(file, now);
         self
@@ -311,7 +311,7 @@ impl Session {
 
     /// The editor closed a document `now`.
     #[must_use]
-    pub fn closed(mut self, file: &Path, now: Duration) -> Self {
+    pub fn closed(mut self, file: &FilePath, now: Duration) -> Self {
         if self.documents.remove(file).is_some() {
             self.touched(file, now);
         }
@@ -320,19 +320,19 @@ impl Session {
 
     /// The editor saved a document.
     #[must_use]
-    pub fn saved(mut self, file: &Path) -> Step {
+    pub fn saved(mut self, file: &FilePath) -> Step {
         for (root, project) in &mut self.projects {
-            if file.starts_with(root) {
+            if root.contains(file) {
                 project.evaluated = None;
             }
         }
         let open = self.open().into_iter();
-        self.publish(open.filter(|root| file.starts_with(root)))
+        self.publish(open.filter(|root| root.contains(file)))
     }
 
     /// The editor asks about a position in a file.
     #[must_use]
-    pub fn asked(self, question: Question, file: PathBuf, position: Position) -> Step {
+    pub fn asked(self, question: Question, file: FilePath, position: Position) -> Step {
         Step::LookUp(LookingUp {
             session: self,
             asked: Asked {
@@ -344,15 +344,15 @@ impl Session {
     }
 
     /// The projects whose `gens.ncl` is open.
-    fn open(&self) -> BTreeSet<PathBuf> {
-        let declared = self.documents.keys().filter_map(|file| declared_by(file));
+    fn open(&self) -> BTreeSet<Dir> {
+        let declared = self.documents.keys().filter_map(declared_by);
         declared.collect()
     }
 
     /// Marks the projects a changed Nickel document may feed as not evaluated: a `gens.ncl`'s own
     /// project, and for any other Nickel file every project known; those with an open `gens.ncl`
     /// are evaluated again after a pause.
-    fn touched(&mut self, file: &Path, now: Duration) {
+    fn touched(&mut self, file: &FilePath, now: Duration) {
         if !is_nickel(file) {
             return;
         }
@@ -383,7 +383,7 @@ impl Session {
 
     /// Goes on with a project evaluated as a check evaluates it, with its open Nickel documents
     /// as the editor holds them; once until a change.
-    fn evaluated(self, root: PathBuf, then: Then) -> Step {
+    fn evaluated(self, root: Dir, then: Then) -> Step {
         let project = self.projects.get(&root);
         match project.and_then(|project| project.evaluated.clone()) {
             Some(evaluated) => self.go_on(root, evaluated, then),
@@ -396,14 +396,14 @@ impl Session {
         }
     }
 
-    fn keep(mut self, root: PathBuf, evaluated: Evaluated, then: Then) -> Step {
+    fn keep(mut self, root: Dir, evaluated: Evaluated, then: Then) -> Step {
         let evaluated = Rc::new(evaluated);
         let project = self.projects.entry(root.clone()).or_default();
         project.evaluated = Some(Rc::clone(&evaluated));
         self.go_on(root, evaluated, then)
     }
 
-    fn go_on(self, root: PathBuf, evaluated: Rc<Evaluated>, then: Then) -> Step {
+    fn go_on(self, root: Dir, evaluated: Rc<Evaluated>, then: Then) -> Step {
         match then {
             Then::Publish(rest) => self.published(&root, &evaluated.errors, rest),
             Then::Trace(Located { here, range, text }) => Step::Trace(Tracing {
@@ -442,7 +442,7 @@ impl Session {
     }
 
     /// Publishes the errors evaluating some projects gives, one project after the other.
-    fn publish(self, roots: impl IntoIterator<Item = PathBuf>) -> Step {
+    fn publish(self, roots: impl IntoIterator<Item = Dir>) -> Step {
         let mut roots = roots.into_iter().collect::<Vec<_>>().into_iter();
         match roots.next() {
             Some(root) => self.evaluated(root, Then::Publish(roots)),
@@ -451,9 +451,9 @@ impl Session {
     }
 
     /// Publishes a project's errors, and clears those published before in other files.
-    fn published(mut self, root: &Path, errors: &Placed, rest: IntoIter<PathBuf>) -> Step {
+    fn published(mut self, root: &Dir, errors: &Placed, rest: IntoIter<Dir>) -> Step {
         let mut errors = errors.clone();
-        errors.entry(root.join(DECLARATION)).or_default();
+        errors.entry(root.file(DECLARATION)).or_default();
         let project = self.projects.entry(root.to_owned()).or_default();
         let files = errors.keys().cloned().collect();
         let before = std::mem::replace(&mut project.published, files);
@@ -467,7 +467,7 @@ impl Session {
     }
 
     /// Finds what gens wrote at the position asked about.
-    fn searched(self, asked: Asked, root: PathBuf, text: String, search: Search) -> Step {
+    fn searched(self, asked: Asked, root: Dir, text: String, search: Search) -> Step {
         let here = match search {
             Search::List(list) => {
                 return Step::List(Listing {
@@ -519,7 +519,7 @@ impl Session {
         let end = text[offset..]
             .find('\n')
             .map_or(text.len(), |at| offset + at);
-        let mut roots: BTreeSet<PathBuf> = self.projects.keys().cloned().collect();
+        let mut roots: BTreeSet<Dir> = self.projects.keys().cloned().collect();
         roots.extend(declared_by(&asked.file));
         self.surveying(Survey {
             file: asked.file,
@@ -544,7 +544,7 @@ impl Session {
 
     fn surveyed(
         self,
-        root: PathBuf,
+        root: Dir,
         evaluated: Rc<Evaluated>,
         mut written: IntoIter<Address>,
         survey: Survey,
@@ -634,7 +634,7 @@ impl Session {
 impl Refusals {
     fn place(&mut self, refused: Refused, at: Option<(&Definition, &str)>, encoding: Encoding) {
         let placing = Placing {
-            declaration: &self.root.join(DECLARATION),
+            declaration: &self.root.file(DECLARATION),
             drafts: &self.drafts,
             encoding,
         };
@@ -645,13 +645,13 @@ impl Refusals {
 impl Evaluating {
     /// The project's root.
     #[must_use]
-    pub fn root(&self) -> &Path {
+    pub fn root(&self) -> &Dir {
         &self.root
     }
 
     /// The unsaved text of the Nickel files the editor holds.
     #[must_use]
-    pub fn drafts(&self) -> &BTreeMap<PathBuf, String> {
+    pub fn drafts(&self) -> &BTreeMap<FilePath, String> {
         &self.drafts
     }
 
@@ -678,7 +678,7 @@ impl Evaluating {
             }),
             Evaluation::Failed(failure) => {
                 let placing = Placing {
-                    declaration: &root.join(DECLARATION),
+                    declaration: &root.file(DECLARATION),
                     drafts: &drafts,
                     encoding: session.encoding,
                 };
@@ -696,7 +696,7 @@ impl Evaluating {
 impl Reading {
     /// The file.
     #[must_use]
-    pub fn file(&self) -> &Path {
+    pub fn file(&self) -> &FilePath {
         &self.file
     }
 
@@ -740,7 +740,7 @@ impl Reading {
 impl Publishing {
     /// The diagnostics of each file; none for a file that has none any more.
     #[must_use]
-    pub fn diagnostics(&self) -> &[(PathBuf, Vec<Diagnostic>)] {
+    pub fn diagnostics(&self) -> &[(FilePath, Vec<Diagnostic>)] {
         &self.diagnostics
     }
 
@@ -754,7 +754,7 @@ impl Publishing {
 impl LookingUp {
     /// The file.
     #[must_use]
-    pub fn file(&self) -> &Path {
+    pub fn file(&self) -> &FilePath {
         &self.asked.file
     }
 
@@ -794,7 +794,7 @@ impl Record {
 impl Listing {
     /// The file.
     #[must_use]
-    pub fn file(&self) -> &Path {
+    pub fn file(&self) -> &FilePath {
         &self.asked.file
     }
 
@@ -827,7 +827,7 @@ impl Listing {
 impl Tracing {
     /// The project's root.
     #[must_use]
-    pub fn root(&self) -> &Path {
+    pub fn root(&self) -> &Dir {
         &self.root
     }
 
@@ -857,7 +857,7 @@ impl Tracing {
 
     /// The unsaved text of the Nickel files the editor holds.
     #[must_use]
-    pub fn drafts(&self) -> &BTreeMap<PathBuf, String> {
+    pub fn drafts(&self) -> &BTreeMap<FilePath, String> {
         &self.drafts
     }
 
@@ -903,14 +903,13 @@ fn place(defined: &Definition, text: &str, encoding: Encoding) -> Place {
     }
 }
 
-fn is_nickel(file: &Path) -> bool {
-    file.extension().is_some_and(|extension| extension == "ncl")
+fn is_nickel(file: &FilePath) -> bool {
+    file.has_extension("ncl")
 }
 
 /// The root of the project whose `gens.ncl` a file is.
-fn declared_by(file: &Path) -> Option<PathBuf> {
-    let declares = file.file_name().is_some_and(|name| name == DECLARATION);
-    file.parent().filter(|_| declares).map(Path::to_owned)
+fn declared_by(file: &FilePath) -> Option<Dir> {
+    file.is_named(DECLARATION).then(|| file.dir())
 }
 
 #[cfg(test)]
@@ -921,6 +920,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::fixture::{dir, source};
 
     const DECLARED: &str = "/project/gens.ncl";
     const PACKAGE: &str = "/registry/main.ncl";
@@ -930,7 +930,7 @@ mod tests {
     }
 
     fn opened(file: &str, text: &str) -> Step {
-        Session::new(Encoding::Utf16).opened(file.into(), text.to_owned())
+        Session::new(Encoding::Utf16).opened(source(file), text.to_owned())
     }
 
     fn evaluates(step: Step) -> Evaluating {
@@ -960,7 +960,7 @@ mod tests {
             panic!("publishes nothing: {step:?}");
         };
         let counted = publishing.diagnostics().iter().map(|(file, diagnostics)| {
-            let file = file.display().to_string();
+            let file = file.to_string();
             (file, diagnostics.len())
         });
         (counted.collect(), publishing.published())
@@ -977,7 +977,8 @@ mod tests {
             reach: Reach::Direct,
             files: BTreeMap::from([(ProjectFile::parse(file).unwrap(), written)]),
         };
-        let declaration = Declaration::combine([output.claims(None)], Places::default());
+        let declaration =
+            Declaration::combine([output.claims(None)], Places::new(dir("/project"), [], []));
         Evaluation::Declared {
             declaration: declaration.unwrap(),
             refused: Vec::new(),
@@ -986,7 +987,7 @@ mod tests {
 
     fn at(file: &str, span: ops::Range<usize>) -> Definition {
         Definition {
-            file: file.into(),
+            file: source(file),
             span,
         }
     }
@@ -1035,7 +1036,7 @@ mod tests {
             source: Source::Project,
         });
         looking_up.looked_up(Ok(Some(Record {
-            root: "/project".into(),
+            root: dir("/project"),
             file: ProjectFile::parse(file).unwrap(),
             written,
         })))
@@ -1050,13 +1051,13 @@ mod tests {
         let evaluated = evaluates(opened(DECLARED, "1")).evaluated(failed("no"));
         let session = waits(publishes(evaluated).1);
         assert_eq!(session.due(), None);
-        let session = session.changed(Path::new(DECLARED), "2".to_owned(), ms(1000));
+        let session = session.changed(&source(DECLARED), "2".to_owned(), ms(1000));
         assert_eq!(session.due(), Some(ms(1400)));
-        let session = session.changed(Path::new(DECLARED), "3".to_owned(), ms(1300));
+        let session = session.changed(&source(DECLARED), "3".to_owned(), ms(1300));
         assert_eq!(session.due(), Some(ms(1700)));
         let evaluating = evaluates(session.paused());
-        assert_eq!(evaluating.root(), Path::new("/project"));
-        let held = Drafts::from([(DECLARED.into(), "3".to_owned())]);
+        assert_eq!(evaluating.root(), &dir("/project"));
+        let held = Drafts::from([(source(DECLARED), "3".to_owned())]);
         assert_eq!(*evaluating.drafts(), held);
         let session = waits(publishes(evaluating.evaluated(failed("no"))).1);
         assert_eq!(session.due(), None);
@@ -1066,23 +1067,23 @@ mod tests {
     #[test]
     fn a_change_evaluates_the_open_projects_it_may_feed() {
         let open = |session: Session, file: &str| {
-            let evaluating = evaluates(session.opened(file.into(), String::new()));
+            let evaluating = evaluates(session.opened(source(file), String::new()));
             waits(publishes(evaluating.evaluated(failed("no"))).1)
         };
         let session = open(Session::new(Encoding::Utf16), "/a/gens.ncl");
         let session = open(session, "/b/gens.ncl");
         let change = |session: Session, file: &str| {
-            session.changed(Path::new(file), String::new(), Duration::ZERO)
+            session.changed(&source(file), String::new(), Duration::ZERO)
         };
         let session = change(session, "/a/Cargo.toml");
         assert_eq!(session.due(), None);
         let evaluating = evaluates(change(session, "/b/gens.ncl").paused());
-        assert_eq!(evaluating.root(), Path::new("/b"));
+        assert_eq!(evaluating.root(), &dir("/b"));
         let session = waits(publishes(evaluating.evaluated(failed("no"))).1);
         let first = evaluates(change(session, PACKAGE).paused());
-        assert_eq!(first.root(), Path::new("/a"));
+        assert_eq!(first.root(), &dir("/a"));
         let (_, second) = publishes(first.evaluated(failed("no")));
-        assert_eq!(evaluates(second).root(), Path::new("/b"));
+        assert_eq!(evaluates(second).root(), &dir("/b"));
     }
 
     #[test]
@@ -1091,28 +1092,28 @@ mod tests {
         let session = ["/a/gens.ncl", "/b/gens.ncl"]
             .iter()
             .fold(session, |session, file| {
-                let evaluating = evaluates(session.opened(file.into(), String::new()));
+                let evaluating = evaluates(session.opened(source(file), String::new()));
                 let session = waits(publishes(evaluating.evaluated(failed("no"))).1);
-                session.changed(Path::new(file), "1".to_owned(), ms(0))
+                session.changed(&source(file), "1".to_owned(), ms(0))
             });
         let first = evaluates(session.paused());
-        assert_eq!(first.root(), Path::new("/a"));
+        assert_eq!(first.root(), &dir("/a"));
         let (_, second) = publishes(first.evaluated(failed("no")));
-        assert_eq!(evaluates(second).root(), Path::new("/b"));
+        assert_eq!(evaluates(second).root(), &dir("/b"));
     }
 
     #[test]
     fn a_closed_document_is_read_from_the_disk_again() {
         let evaluated = evaluates(opened(DECLARED, "{}")).evaluated(failed("no"));
         let session = waits(publishes(evaluated).1);
-        let session = waits(session.opened(PACKAGE.into(), "1".to_owned()));
-        let session = session.closed(Path::new(PACKAGE), ms(0));
+        let session = waits(session.opened(source(PACKAGE), "1".to_owned()));
+        let session = session.closed(&source(PACKAGE), ms(0));
         let evaluating = evaluates(session.paused());
-        let held = Drafts::from([(DECLARED.into(), "{}".to_owned())]);
+        let held = Drafts::from([(source(DECLARED), "{}".to_owned())]);
         assert_eq!(*evaluating.drafts(), held);
         let session = waits(publishes(evaluating.evaluated(failed("no"))).1);
-        let session = session.closed(Path::new(DECLARED), ms(500));
-        let session = session.changed(Path::new(PACKAGE), "2".to_owned(), ms(600));
+        let session = session.closed(&source(DECLARED), ms(500));
+        let session = session.changed(&source(PACKAGE), "2".to_owned(), ms(600));
         assert_eq!(session.due(), None);
     }
 
@@ -1120,10 +1121,10 @@ mod tests {
     fn a_save_evaluates_the_projects_around_the_file() {
         let evaluated = evaluates(opened("/a/gens.ncl", "")).evaluated(failed("no"));
         let session = waits(publishes(evaluated).1);
-        let evaluated = evaluates(session.opened("/b/gens.ncl".into(), String::new()));
+        let evaluated = evaluates(session.opened(source("/b/gens.ncl"), String::new()));
         let session = waits(publishes(evaluated.evaluated(failed("no"))).1);
-        let evaluating = evaluates(session.saved(Path::new("/a/lib/x.ncl")));
-        assert_eq!(evaluating.root(), Path::new("/a"));
+        let evaluating = evaluates(session.saved(&source("/a/lib/x.ncl")));
+        assert_eq!(evaluating.root(), &dir("/a"));
         waits(publishes(evaluating.evaluated(failed("no"))).1);
     }
 
@@ -1132,13 +1133,13 @@ mod tests {
         let project = || declaring("run.sh", whole(at(PACKAGE, 0..1)));
         let evaluated = evaluates(opened(DECLARED, "{}")).evaluated(project());
         let session = waits(publishes(evaluated).1);
-        let script = Path::new("/project/run.sh");
+        let script = source("/project/run.sh");
         let ask = |session: Session| {
-            let asked = session.asked(Question::Trace, script.to_owned(), line(0));
+            let asked = session.asked(Question::Trace, script.clone(), line(0));
             let Step::Read(reading) = recorded(asked, "run.sh") else {
                 panic!("reads no file");
             };
-            assert_eq!(reading.file(), script);
+            assert_eq!(reading.file(), &script);
             reading.read(Ok("echo mine\n".to_owned()))
         };
         let Step::Trace(tracing) = ask(session) else {
@@ -1152,7 +1153,7 @@ mod tests {
         let markdown = "traced".to_owned();
         let range = None;
         assert_eq!(answer, Answer::Trace { markdown, range });
-        let saved = evaluates(session.saved(script)).evaluated(project());
+        let saved = evaluates(session.saved(&script)).evaluated(project());
         waits(publishes(saved).1);
     }
 
@@ -1163,12 +1164,12 @@ mod tests {
             panic!("reads no file: {step:?}");
         };
         let (_, step) = publishes(reading.read(Ok("{ x = 1 }".to_owned())));
-        let evaluating = evaluates(waits(step).saved(Path::new(DECLARED)));
+        let evaluating = evaluates(waits(step).saved(&source(DECLARED)));
         let clean = declaring("run.sh", whole(at(PACKAGE, 0..1)));
         let (counted, step) = publishes(evaluating.evaluated(clean));
         let cleared = [(DECLARED.to_owned(), 0), (PACKAGE.to_owned(), 0)];
         assert_eq!(BTreeSet::from_iter(counted), BTreeSet::from(cleared));
-        let evaluating = evaluates(waits(step).saved(Path::new(DECLARED)));
+        let evaluating = evaluates(waits(step).saved(&source(DECLARED)));
         let (counted, _) = publishes(evaluating.evaluated(failed("no")));
         assert_eq!(counted, [(DECLARED.to_owned(), 1)]);
     }
@@ -1195,12 +1196,12 @@ mod tests {
         let Step::Read(reading) = step else {
             panic!("reads no file: {step:?}");
         };
-        assert_eq!(reading.file(), Path::new(PACKAGE));
+        assert_eq!(reading.file(), &source(PACKAGE));
         let (counted, step) = publishes(reading.read(Ok("{ x = 1 }".to_owned())));
         let both = [(DECLARED.to_owned(), 1), (PACKAGE.to_owned(), 1)];
         assert_eq!(counted, both);
-        let session = waits(waits(step).opened(PACKAGE.into(), "{ x = 1 }".to_owned()));
-        let evaluating = evaluates(session.saved(Path::new(DECLARED)));
+        let session = waits(waits(step).opened(source(PACKAGE), "{ x = 1 }".to_owned()));
+        let evaluating = evaluates(session.saved(&source(DECLARED)));
         let (counted, _) = publishes(evaluating.evaluated(refused()));
         assert_eq!(counted, [(DECLARED.to_owned(), 0), (PACKAGE.to_owned(), 1)]);
     }
@@ -1212,7 +1213,7 @@ mod tests {
         let evaluated = evaluates(opened(DECLARED, text)).evaluated(project);
         let session = waits(publishes(evaluated).1);
         let ask = |session: Session, question| {
-            let step = session.asked(question, DECLARED.into(), line(1));
+            let step = session.asked(question, source(DECLARED), line(1));
             let Step::LookUp(looking_up) = step else {
                 panic!("looks nothing up: {step:?}");
             };
@@ -1239,7 +1240,7 @@ mod tests {
     fn a_position_gens_writes_nothing_from_has_no_trace() {
         let session = Session::new(Encoding::Utf16);
         let ask = |session: Session, file: &str| {
-            let Step::LookUp(looking_up) = session.asked(Question::Trace, file.into(), line(0))
+            let Step::LookUp(looking_up) = session.asked(Question::Trace, source(file), line(0))
             else {
                 panic!("looks nothing up");
             };
@@ -1253,7 +1254,7 @@ mod tests {
             panic!("reads no file");
         };
         let evaluating = evaluates(reading.read(Ok("{\n}\n".to_owned())));
-        assert_eq!(evaluating.root(), Path::new("/project"));
+        assert_eq!(evaluating.root(), &dir("/project"));
         let elsewhere = declaring("run.sh", whole(at(PACKAGE, 0..1)));
         assert_eq!(answers(evaluating.evaluated(elsewhere)), Answer::Nothing);
     }
@@ -1262,7 +1263,7 @@ mod tests {
     fn a_trace_by_the_last_syncs_record_owes_nothing_to_unsaved_files() {
         let evaluated = evaluates(opened(DECLARED, "{")).evaluated(failed("unclosed"));
         let session = waits(publishes(evaluated).1);
-        let asked = session.asked(Question::Trace, "/project/run.sh".into(), line(0));
+        let asked = session.asked(Question::Trace, source("/project/run.sh"), line(0));
         let Step::Read(reading) = recorded(asked, "run.sh") else {
             panic!("reads no file");
         };
@@ -1284,7 +1285,7 @@ mod tests {
         let project = declaring("a.toml", values(units().map(|unit| (unit, place()))));
         let evaluated = evaluates(opened(DECLARED, "{}")).evaluated(project);
         let session = waits(publishes(evaluated).1);
-        let asked = session.asked(Question::Definition, "/project/a.toml".into(), line(0));
+        let asked = session.asked(Question::Definition, source("/project/a.toml"), line(0));
         let Step::LookUp(looking_up) = asked else {
             panic!("looks nothing up");
         };
@@ -1300,7 +1301,7 @@ mod tests {
             (unit.into(), written)
         };
         let step = looking_up.looked_up(Ok(Some(Record {
-            root: "/project".into(),
+            root: dir("/project"),
             file: ProjectFile::parse("a.toml").unwrap(),
             written: Written::Values(WrittenValues {
                 format: DataFormat::Toml,
@@ -1327,7 +1328,7 @@ mod tests {
         let project = declaring("run.sh", whole(at(DECLARED, 2..3)));
         let evaluated = evaluates(opened(DECLARED, "\n\nx")).evaluated(project);
         let session = waits(publishes(evaluated).1);
-        let asked = session.asked(Question::Definition, "/project/run.sh".into(), line(0));
+        let asked = session.asked(Question::Definition, source("/project/run.sh"), line(0));
         let Step::Read(reading) = recorded(asked, "run.sh") else {
             panic!("reads no file");
         };
@@ -1338,7 +1339,7 @@ mod tests {
                 character: 1,
             },
         };
-        let file = DECLARED.into();
+        let file = source(DECLARED);
         assert_eq!(
             answers(reading.read(Ok(String::new()))),
             Answer::Places(vec![Place { file, range }])
@@ -1349,7 +1350,7 @@ mod tests {
     fn a_definition_in_a_project_that_does_not_evaluate_is_an_error() {
         let evaluated = evaluates(opened(DECLARED, "{")).evaluated(failed("unclosed"));
         let session = waits(publishes(evaluated).1);
-        let asked = session.asked(Question::Definition, "/project/run.sh".into(), line(0));
+        let asked = session.asked(Question::Definition, source("/project/run.sh"), line(0));
         let Step::Read(reading) = recorded(asked, "run.sh") else {
             panic!("reads no file");
         };
