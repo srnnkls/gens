@@ -1,6 +1,10 @@
 //! Where an editor shows the errors of evaluating a project.
 
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 
 use gens_outputs::{Definition, ProjectFile, UnitPath};
 use gens_registries::FilePath;
@@ -197,6 +201,8 @@ fn error(range: Range, message: String, related: Vec<Related>) -> Diagnostic {
 
 #[cfg(test)]
 mod tests {
+    use alloc::borrow::ToOwned as _;
+
     use super::*;
     use crate::fixture::source;
     use crate::position::Position;

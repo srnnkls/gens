@@ -1,6 +1,7 @@
 //! Places in a text as an editor counts them: lines, and characters within a line.
 
-use std::ops;
+use alloc::vec::Vec;
+use core::ops;
 
 use gens_registries::FilePath;
 
@@ -57,45 +58,48 @@ pub(crate) struct Lines<'t> {
 
 impl<'t> Lines<'t> {
     pub(crate) fn new(text: &'t str) -> Self {
-        let starts = std::iter::once(0)
-            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        let starts = core::iter::once(0)
+            .chain(text.match_indices('\n').map(|(at, _)| at.saturating_add(1)))
             .collect();
         Self { text, starts }
     }
 
-    fn line(&self, line: usize) -> Option<&'t str> {
-        let start = *self.starts.get(line)?;
-        let end = self
-            .starts
-            .get(line + 1)
-            .map_or(self.text.len(), |end| end - 1);
-        self.text.get(start..end)
+    /// The bytes of the line a position lies in, without its line break.
+    pub(crate) fn line(&self, position: Position) -> Option<ops::Range<usize>> {
+        let mut starts = self.starts.iter().skip(position.line.try_into().ok()?);
+        let start = *starts.next()?;
+        let next = starts.next();
+        let end = next.map_or(self.text.len(), |next| next.saturating_sub(1));
+        Some(start..end)
     }
 
     /// The byte offset of a position; past a line's end, its end.
     pub(crate) fn offset(&self, position: Position, encoding: Encoding) -> Option<usize> {
-        let line = usize::try_from(position.line).ok()?;
         let character = usize::try_from(position.character).ok()?;
-        let text = self.line(line)?;
-        let mut units = 0;
+        let line = self.line(position)?;
+        let text = self.text.get(line.clone())?;
+        let mut units = 0_usize;
         let within = text
             .char_indices()
             .find(|(_, char)| {
-                units += encoding.width(*char);
+                units = units.saturating_add(encoding.width(*char));
                 units > character
             })
             .map_or(text.len(), |(at, _)| at);
-        Some(self.starts[line] + within)
+        Some(line.start.saturating_add(within))
     }
 
     fn position(&self, offset: usize, encoding: Encoding) -> Position {
-        let line = self.starts.partition_point(|start| *start <= offset) - 1;
-        let start = self.starts[line];
+        let after = self.starts.partition_point(|start| *start <= offset);
+        let line = after.saturating_sub(1);
+        let start = self.starts.get(line).copied().unwrap_or_default();
         let before = self
             .text
             .get(start..offset.min(self.text.len()))
             .unwrap_or("");
-        let character: usize = before.chars().map(|char| encoding.width(char)).sum();
+        let character = before.chars().fold(0_usize, |units, char| {
+            units.saturating_add(encoding.width(char))
+        });
         Position {
             line: saturate(line),
             character: saturate(character),
@@ -131,5 +135,12 @@ mod tests {
         assert_eq!(lines.offset(at(1, 10), Encoding::Utf16), Some(x));
         assert_eq!(lines.offset(at(1, 12), Encoding::Utf8), Some(x));
         assert_eq!(lines.offset(at(0, 99), Encoding::Utf16), Some(5));
+    }
+
+    #[test]
+    fn a_line_ends_before_its_break() {
+        let lines = Lines::new("a = 1\n\nb");
+        let bytes = [0, 1, 2, 3].map(|line| lines.line(at(line, 0)));
+        assert_eq!(bytes, [Some(0..5), Some(6..6), Some(7..8), None]);
     }
 }

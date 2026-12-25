@@ -1,8 +1,10 @@
 //! What gens wrote at a position of a file, by its record of the last sync.
 
-use std::collections::BTreeSet;
-use std::ops::Range;
-use std::vec::IntoIter;
+use alloc::collections::BTreeSet;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::{IntoIter, Vec};
+use core::ops::Range;
 
 use gens_outputs::{
     Address, DataFormat, HeldValue, Keys, ProjectFile, UnitPath, UnitSite, Whence, Written,
@@ -221,7 +223,9 @@ impl Values {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use alloc::borrow::ToOwned as _;
+    use alloc::collections::BTreeMap;
+    use alloc::string::ToString as _;
 
     use gens_outputs::{
         Acquired, DataFormat, Entry, Extent, Origin, Policy, Source, WrittenUnit, WrittenValues,

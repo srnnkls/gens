@@ -1,9 +1,11 @@
 //! An error Nickel raises, or gens about a value Nickel read: its text, and what it says at which
 //! places of which files.
 
-use std::fmt;
-use std::ops::Range;
-use std::sync::Arc;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::fmt;
+use core::ops::Range;
 
 use gens_registries::FilePath;
 
@@ -103,7 +105,7 @@ impl Finding {
     /// The message and its notes.
     #[must_use]
     pub fn said(&self) -> String {
-        std::iter::once(&self.message)
+        core::iter::once(&self.message)
             .chain(&self.notes)
             .map(String::as_str)
             .collect::<Vec<_>>()
@@ -126,4 +128,4 @@ impl fmt::Debug for Report {
     }
 }
 
-impl std::error::Error for Report {}
+impl core::error::Error for Report {}

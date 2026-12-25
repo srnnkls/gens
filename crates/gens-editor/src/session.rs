@@ -2,11 +2,14 @@
 //! when it changes a document or asks about one. The session never reads or evaluates; each step
 //! says what it waits for and takes the answer.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops;
-use std::rc::Rc;
-use std::time::Duration;
-use std::vec::IntoIter;
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec::{IntoIter, Vec};
+use core::ops;
+use core::time::Duration;
 
 use gens_outputs::{
     Address, Basis, DataFormat, Declaration, Definition, HeldValue, Keys, ProjectFile, Written,
@@ -399,7 +402,7 @@ impl Session {
 
     /// The editor changed a document `now`.
     pub fn changed(mut self, file: &FilePath, text: String, now: Duration) -> Step {
-        self.documents.insert(file.to_owned(), text);
+        self.documents.insert(file.clone(), text);
         self.touched(file, now);
         self.wait()
     }
@@ -464,7 +467,7 @@ impl Session {
         projects.get_or_insert_default().extend(again);
         let projects = projects.filter(|projects| !projects.is_empty());
         self.changed = projects.map(|projects| Changed {
-            due: now + PAUSE,
+            due: now.saturating_add(PAUSE),
             projects,
         });
     }
@@ -574,9 +577,9 @@ impl Session {
     fn published(mut self, root: &Dir, errors: &Placed, rest: IntoIter<Dir>) -> Step {
         let mut errors = errors.clone();
         errors.entry(root.file(DECLARATION)).or_default();
-        let project = self.projects.entry(root.to_owned()).or_default();
+        let project = self.projects.entry(root.clone()).or_default();
         let files = errors.keys().cloned().collect();
-        let before = std::mem::replace(&mut project.published, files);
+        let before = core::mem::replace(&mut project.published, files);
         let gone = before.into_iter().filter(|file| !errors.contains_key(file));
         let cleared: Vec<_> = gone.map(|file| (file, Vec::new())).collect();
         Step::Publish {
@@ -649,19 +652,16 @@ impl Session {
     /// registries' default overridden there.
     fn survey(self, asked: Asked, text: &str) -> Step {
         let lines = Lines::new(text);
-        let Some(offset) = lines.offset(asked.position, self.encoding) else {
+        let offset = lines.offset(asked.position, self.encoding);
+        let Some((offset, line)) = offset.zip(lines.line(asked.position)) else {
             return self.answer(Answer::Nothing);
         };
-        let start = text[..offset].rfind('\n').map_or(0, |at| at + 1);
-        let end = text[offset..]
-            .find('\n')
-            .map_or(text.len(), |at| offset + at);
         let mut roots: BTreeSet<Dir> = self.projects.keys().cloned().collect();
         roots.extend(declared_by(&asked.file));
         self.surveying(Survey {
             file: asked.file,
             offset,
-            line: start..end,
+            line,
             roots: roots.into_iter().collect::<Vec<_>>().into_iter(),
             traced: Vec::new(),
         })
@@ -965,6 +965,10 @@ fn declared_by(file: &FilePath) -> Option<Dir> {
 
 #[cfg(test)]
 mod tests {
+    use alloc::borrow::ToOwned as _;
+    use alloc::string::ToString as _;
+    use alloc::vec;
+
     use gens_outputs::{
         Acquired, Origin, Output, OutputFile, OutputUnit, OutputValues, Places, Policy, Reach,
         Source, Text, UnitPath, UnitSite, Value, Whence, Written, WrittenText, WrittenUnit,
