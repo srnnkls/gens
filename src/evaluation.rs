@@ -12,7 +12,7 @@ use gens_nickel::{
     lookup_names, manifest_in, project,
 };
 use gens_outputs::{Declaration, NotMerged, Overlap, Packages, Places, Proposals, Provenance};
-use gens_project::{DECLARATION, FILES, GLOB, PATHS};
+use gens_project::{DECLARATION, FILES, GLOB, HOST, PATHS};
 use gens_registries::{
     Dir, Graph, MIN_VERSION, MinVersion, NeedsNewer, NotAVersion, Pins, Registry, RegistryName,
     Unfit,
@@ -112,7 +112,7 @@ pub(crate) fn declaration(
         outputs,
         registries: provided.collect(),
     };
-    let written = [FILES, GLOB, PATHS, host::HOST, MIN_VERSION]
+    let written = [FILES, GLOB, PATHS, HOST, MIN_VERSION]
         .map(|name| Ok((name.to_owned(), paths::dir(&generated.join(name))?)));
     let places = Places::new(
         paths::dir(root)?,
@@ -181,7 +181,7 @@ pub(crate) fn imports(
     let generated: Vec<Generated> = generated::lookups(&found)?
         .into_iter()
         .chain([
-            (host::HOST, host),
+            (HOST, host),
             (
                 MIN_VERSION,
                 generated::min_version(graph.needed(oldest.as_ref()))?,

@@ -17,6 +17,7 @@ mod ending;
 mod entry;
 #[cfg(test)]
 mod fixture;
+mod host;
 mod kept;
 mod lookups;
 mod nickel;
@@ -32,6 +33,7 @@ pub use declaration::{
 };
 pub use ending::{Ending, Recorded};
 pub use entry::{Entry, NoRegistry, Requested};
+pub use host::{Date, GitSetting, HOST, Host};
 pub use kept::{Held, Kept, keep};
 pub use lookups::{FILES, Found, GLOB, LeadsOut, LookupNames, PATHS, Pattern, file_inside};
 pub use nickel::{field_name, string, tag_name};
