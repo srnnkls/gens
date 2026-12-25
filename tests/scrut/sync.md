@@ -337,6 +337,61 @@ error: rustfmt.toml#max_width: written by rust.format.max_width and by other.wid
 [1]
 ```
 
+## Two entries bring the same package
+
+A package two entries share is merged once, and its values trace to the line it declares them on.
+
+```scrut
+$ mkdir -p twice/tools/fmt twice/tools/lint && cat > twice/tools/gens.ncl <<'NCL'
+> { name = "tools", packages = { fmt = "fmt", lint = "lint" } }
+> NCL
+```
+
+```scrut
+$ cat > twice/tools/hk.ncl <<'NCL'
+> {
+>   hk = {
+>     name | default = "hk",
+>     jobs | default = 4,
+>     stash | default = false,
+>     outputs."hk.json" = { name = hk.name, jobs = hk.jobs, stash = hk.stash },
+>     outputs."hk.txt" = "%{hk.name}\n",
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ echo 'import "../hk.ncl"' | tee twice/tools/fmt/main.ncl > twice/tools/lint/main.ncl
+```
+
+```scrut
+$ cat > twice/gens.ncl <<'NCL'
+> let tools = import tools in
+> { registries.tools.path = "tools" } & tools.fmt & tools.lint
+> NCL
+```
+
+```scrut
+$ gens -C twice sync
+hk.json#jobs: created 4, tools default
+hk.json#name: created "hk", tools default
+hk.json#stash: created false, tools default
+hk.txt: created, tools default
+```
+
+```scrut
+$ gens -C twice trace hk.json | grep default
+  jobs   = 4      default, tools hk.ncl:4
+  name   = "hk"   default, tools hk.ncl:3
+  stash  = false  default, tools hk.ncl:5
+```
+
+```scrut
+$ gens -C twice trace hk.txt | grep default
+  default  tools hk.ncl:7
+```
+
 ## Where registries come from
 
 `registries` is read before anything is imported, so it holds literal data only.

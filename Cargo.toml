@@ -98,8 +98,8 @@ workspace = true
 # Until nickel-lang/nickel#2736 (TOML imports panic on merge, nickel#2653), #2738
 # (package imports from files a package imports by path) and template imports
 # (`import "…" as 'Template`, srnnkls/nickel#1) are released.
-nickel-lang-core = { git = "https://github.com/srnnkls/nickel", rev = "5f7703a9fb5d4b68adbc50dcc2d3d1d321ae8197" }
-nickel-lang-parser = { git = "https://github.com/srnnkls/nickel", rev = "5f7703a9fb5d4b68adbc50dcc2d3d1d321ae8197" }
+nickel-lang-core = { git = "https://github.com/srnnkls/nickel", rev = "06bb1be9c656714d2d5dc8e34964d732a5c27f10" }
+nickel-lang-parser = { git = "https://github.com/srnnkls/nickel", rev = "06bb1be9c656714d2d5dc8e34964d732a5c27f10" }
 
 [profile.dist]
 inherits = "release"
