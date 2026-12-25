@@ -93,13 +93,15 @@ A package that declares one is refused by a sync, and by a trace of the file it 
 Another file is traced as ever.
 
 ```scrut
-$ rm project/c.json && perl -pi -e 's/default = 100/default = 9007199254740993/' kit/main.ncl && gens -C project sync 2>&1 | sed 's|/.*/||'
-error: invalid declaration for a.toml
+$ rm project/c.json && perl -pi -e 's/default = 100/default = 9007199254740993/' kit/main.ncl && gens -C project sync 2>&1
+error: invalid declaration for */project/a.toml (glob)
+[1]
 ```
 
 ```scrut
-$ gens -C project trace a.toml 2>&1 | sed 's|/.*/||'
-error: invalid declaration for a.toml
+$ gens -C project trace a.toml 2>&1
+error: invalid declaration for */project/a.toml (glob)
+[1]
 ```
 
 ```scrut
