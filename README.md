@@ -249,8 +249,10 @@ use its own packages: it imports itself by its own name, `let loqui = import loq
 Each package's `main.ncl` declares its data and its `outputs`: per file, what goes into it, written
 as for a single crate with default file names, mostly references to the data
 (`"Cargo.toml" = { lints = cargo.lints }`). gens reads those references as written, so lineage
-names `cargo.lints.clippy.todo`, not just the file. Plain data stays in its own format — the rust
-package imports `lints.toml`, `rustfmt.toml` and `deny.toml` as they are. Every value is a
+names `cargo.lints.clippy.todo`, not just the file. A package whose data is a file's whole content
+writes itself, `outputs."rustfmt.toml" = rustfmt`: gens leaves the package's own `inputs`, what it
+needs from other packages, and `outputs` out of every file. Plain data stays in its own format — the
+rust package imports `lints.toml`, `rustfmt.toml` and `deny.toml` as they are. Every value is a
 default the project can override, so a package declares its data through `gens.defaults`,
 `cargo = gens.defaults { lints = import "lints.toml", … } & { outputs = { … } }`, and a marked
 value beside it with `| default`; gens refuses a value at any other priority. A value the project

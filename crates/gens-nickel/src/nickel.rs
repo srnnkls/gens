@@ -25,7 +25,7 @@ use nickel_lang_core::identifier::{Ident, LocIdent};
 use nickel_lang_core::label::{Label, MergeLabel};
 use nickel_lang_core::package::PackageMap;
 use nickel_lang_core::position::{PosIdx, PosTable, RawSpan, TermPos};
-use nickel_lang_core::term::record::{Field, RecordData};
+use nickel_lang_core::term::record::{Field, FieldMetadata, RecordData};
 use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
 use crate::error::{Error, Result};
@@ -223,6 +223,21 @@ impl Nickel {
             .map(|(name, value)| (LocIdent::from(Ident::new(name)), self.closurized(value)))
             .collect();
         NickelValue::record_posless(RecordData::with_field_values(fields))
+    }
+
+    /// A record that, merged with another, leaves the named fields of that one out of exports.
+    pub(crate) fn hiding<'a>(names: impl IntoIterator<Item = &'a str>) -> NickelValue {
+        let hidden = |name| {
+            let metadata = FieldMetadata {
+                not_exported: true,
+                ..FieldMetadata::default()
+            };
+            (LocIdent::from(Ident::new(name)), Field::from(metadata))
+        };
+        NickelValue::record_posless(RecordData {
+            fields: names.into_iter().map(hidden).collect(),
+            ..RecordData::default()
+        })
     }
 
     /// A function applied to its arguments.
