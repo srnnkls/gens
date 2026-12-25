@@ -507,7 +507,10 @@ impl<F> Typing<F> {
             {
                 subject.answered(None)
             }
-            (kind, blank) => kind.ask(blank.unwrap_or(offered), Some(UNANSWERED.to_owned())),
+            (
+                kind @ (Line::Text(_) | Line::Term(Expression::Value(_) | Expression::Data(..))),
+                blank,
+            ) => kind.ask(blank.unwrap_or(offered), Some(UNANSWERED.to_owned())),
         }
     }
 }

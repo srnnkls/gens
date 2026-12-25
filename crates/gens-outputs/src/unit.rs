@@ -266,7 +266,9 @@ impl UnitSite {
             (Self::Listed(one), Self::Listed(other)) if one.list == other.list => {
                 one.by != other.by || one.id == other.id
             }
-            _ => self.keys().overlaps(other.keys()),
+            (Self::Value(_) | Self::Listed(_), Self::Value(_) | Self::Listed(_)) => {
+                self.keys().overlaps(other.keys())
+            }
         }
     }
 }

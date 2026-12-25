@@ -126,7 +126,11 @@ impl Values {
                         search: self,
                     });
                 }
-                (None, Step::Element(_) | Step::Item(_)) | (Some(_), _) => break,
+                (None, Step::Element(_) | Step::Item(_))
+                | (
+                    Some(UnitPath::Declared(UnitSite::Listed(_)) | UnitPath::Element { .. }),
+                    Step::Key(_) | Step::Element(_) | Step::Item(_),
+                ) => break,
             };
             self.units.push((unit, key));
         }

@@ -291,15 +291,16 @@ impl<'a> WholeFile<'a> {
         let bare = claimed.text.executable && held.as_ref().is_some_and(|held| !held.executable);
         let marks = *settle == Settle::Merge;
         let unedited = agrees || takes || claimed.text.policy == Policy::CreateOnly;
-        let (held, read, kept) = match (held, read, recorded) {
-            (Some(held), Some(read), Some(kept))
-                if !unedited
-                    && read != kept.hash()
-                    && (marks || matches!(kept, Kept::Merged(_))) =>
-            {
-                (held, read, kept)
-            }
-            _ => return decided(declared(claimed, read, bare, recorded, takes)),
+        let merges = |kept: &Kept| match kept {
+            Kept::Merged(_) => true,
+            Kept::Written(_) | Kept::Adopted(_) | Kept::Seeded(_) => marks,
+        };
+        let edited = held
+            .zip(read)
+            .zip(recorded)
+            .filter(|((_, read), kept)| !unedited && *read != kept.hash() && merges(kept));
+        let Some(((held, read), kept)) = edited else {
+            return decided(declared(claimed, read, bare, recorded, takes));
         };
         let Ok(held) = String::from_utf8(held.bytes) else {
             return decided(TextDecision::Conflict(TextConflict::Unmergeable(
@@ -316,7 +317,11 @@ impl<'a> WholeFile<'a> {
         };
         match kept {
             Kept::Merged(text) => TextStep::Decided(edits.since(text)),
-            kept if kept.hash() == desired => TextStep::Decided(edits.since(&claimed.text.body)),
+            Kept::Written(wrote) | Kept::Adopted(wrote) | Kept::Seeded(wrote)
+                if *wrote == desired =>
+            {
+                TextStep::Decided(edits.since(&claimed.text.body))
+            }
             Kept::Written(wrote) | Kept::Adopted(wrote) | Kept::Seeded(wrote) => {
                 TextStep::Lost(LostText {
                     edits,
@@ -404,26 +409,31 @@ fn declared(
         let text = claimed.text.body.clone();
         TextDecision::writing(claimed, wrote, text, kept)
     };
-    let mine = recorded.is_some_and(|recorded| read == Some(recorded.hash()));
+    let last = recorded.map(Kept::hash);
+    let mine = last.is_some() && read == last;
     if claimed.text.policy == Policy::CreateOnly {
         let seeded = |hash| TextDecision::Leave(Some(claimed.written(Kept::Seeded(hash))));
-        return match (read, recorded) {
+        return match (read, last) {
             (None, None) => write(Wrote::Created, Kept::Seeded(desired)),
             (Some(read), Some(_)) if read == desired => seeded(desired),
-            _ if mine => write(Wrote::Replaced, Kept::Seeded(desired)),
-            (_, Some(recorded)) => seeded(recorded.hash()),
+            (Some(_), Some(_)) if mine => write(Wrote::Replaced, Kept::Seeded(desired)),
+            (Some(_) | None, Some(last)) => seeded(last),
             (Some(_), None) => TextDecision::Leave(None),
         };
     }
     let owned = Kept::Written(desired);
-    match (read, recorded) {
+    match (read, last) {
         (Some(read), _) if read == desired => {
             let kept = match recorded {
                 Some(Kept::Merged(_)) => owned,
                 Some(Kept::Adopted(_)) if mine => Kept::Adopted(desired),
-                _ if mine => owned,
-                _ if takes => Kept::Adopted(desired),
-                _ => return TextDecision::Leave(None),
+                Some(Kept::Written(_) | Kept::Seeded(_)) if mine => owned,
+                Some(Kept::Written(_) | Kept::Adopted(_) | Kept::Seeded(_)) | None => {
+                    if !takes {
+                        return TextDecision::Leave(None);
+                    }
+                    Kept::Adopted(desired)
+                }
             };
             TextDecision::hold(claimed, kept, bare)
         }
@@ -534,6 +544,18 @@ mod tests {
             lost,
             Some(TextChange::Conflict(TextConflict::Unmergeable(_)))
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_without_edits_is_replaced_though_asked_to_merge() -> TestResult {
+        for kept in [Kept::Written(hash(WROTE)), Kept::Merged(WROTE.to_owned())] {
+            let decision = step(ENFORCED, Some(kept), Some(WROTE), &Settle::Merge, decided)?;
+            let decision = decision.ok_or("asks for a text")?;
+            assert_eq!(decision.change(), Some(TextChange::Wrote(Wrote::Replaced)));
+            let written = decision.written().ok_or("records nothing")?;
+            assert_eq!(written.kept, Kept::Written(hash(PACKAGE)));
+        }
         Ok(())
     }
 
