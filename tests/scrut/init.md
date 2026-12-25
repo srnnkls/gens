@@ -958,6 +958,18 @@ limits.values = { around = [ [], {} ], least = -3, more = 1000000000000000000000
 limits.json#strict: created true, set in gens.ncl:28
 ```
 
+`--refresh` fills a value named twice, or inside another one named, once.
+
+```scrut
+$ gens -C limited init --refresh limits.values.strict --refresh limits.values --refresh limits.values | head -n 1
+gens.ncl: replaced
+```
+
+```scrut
+$ grep -c 'values = {' limited/gens.ncl && gens -C limited sync --check
+1
+```
+
 `PATH:=TERM` sets a value as Nickel, where `PATH=VALUE` sets a string.
 
 ```scrut

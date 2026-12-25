@@ -106,9 +106,10 @@ impl Cleared {
     /// end after it.
     #[must_use]
     pub fn new(held: String, mut spans: Vec<Range<usize>>) -> Self {
-        spans.sort_unstable_by_key(|span| Reverse((span.start, span.end)));
+        spans.sort_unstable_by_key(|span| (span.start, Reverse(span.end)));
+        spans.dedup_by(|span, around| span.start < around.end);
         let mut text = held.clone();
-        for span in spans {
+        for span in spans.into_iter().rev() {
             let rest = text[span.end..].trim_start_matches([',', ' ']);
             let rest = rest.strip_prefix('\n').unwrap_or(rest);
             let end = text.len() - rest.len();
@@ -411,6 +412,20 @@ mod tests {
             draft.set(path, Term::Integer(91)).unwrap_err().to_string(),
             "--set format.width: set twice, or inside another value set"
         );
+    }
+
+    #[test]
+    fn a_value_filled_again_twice_or_inside_another_leaves_once() {
+        let record = at("{\n  format.width = 80, format.tabs = true,\n  format.keep = 1,\n}");
+        let cut = |spans| held(spans).text().to_owned();
+        assert_eq!(
+            cut(vec![at("format.keep = 1"), at("format.keep = 1")]),
+            cut(vec![at("format.keep = 1")])
+        );
+        let around = cut(vec![record.clone()]);
+        for inside in ["format.width = 80", "format.tabs = true", "80"] {
+            assert_eq!(cut(vec![at(inside), record.clone()]), around, "{inside}");
+        }
     }
 
     #[test]
