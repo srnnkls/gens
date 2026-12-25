@@ -13,15 +13,11 @@
     registries = {
       jactionlint = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     sources = {
       "self-hosted-runner.labels[=\"mini\"]" = 'project,
-    },
-    containers = {
-      self-hosted-runner = 'Members,
-      "self-hosted-runner.labels" = 'Set,
     },
     adopted = [
       "self-hosted-runner.labels[=\"mini\"]",
@@ -49,11 +45,8 @@
     registries = {
       gh-settings = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
-    },
-    containers = {
-      actions = 'Members,
     },
     adopted = [
       "rulesets",
@@ -118,18 +111,11 @@
     registries = {
       github-actions = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     sources = {
       "jobs.gate.strategy" = 'project,
-    },
-    containers = {
-      concurrency = 'Members,
-      jobs = 'Members,
-      "jobs.gate" = 'Members,
-      "jobs.gate.env" = 'Members,
-      permissions = 'Members,
     },
     adopted = [
       "jobs.gate.strategy",
@@ -139,7 +125,7 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     text = {
@@ -252,7 +238,7 @@
     registries = {
       cargo = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     sources = {
@@ -260,22 +246,6 @@
       "package.publish" = 'project,
       "workspace.package.publish" = 'project,
       "workspace.package.repository" = 'project,
-    },
-    containers = {
-      dependencies = 'Members,
-      lints = 'Members,
-      "lints.clippy" = 'Members,
-      "lints.clippy.pedantic" = 'Members,
-      "lints.rust" = 'Members,
-      package = 'Members,
-      profile = 'Members,
-      "profile.dist" = 'Members,
-      workspace = 'Members,
-      "workspace.lints" = 'Members,
-      "workspace.lints.clippy" = 'Members,
-      "workspace.lints.clippy.pedantic" = 'Members,
-      "workspace.lints.rust" = 'Members,
-      "workspace.package" = 'Members,
     },
     adopted = [
       "package.edition",
@@ -295,7 +265,7 @@
     registries = {
       license = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     text = {
@@ -309,7 +279,7 @@
     registries = {
       license = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     text = {
@@ -323,7 +293,7 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     text = {
@@ -539,7 +509,7 @@
     registries = {
       clippy = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     sources = {
@@ -635,10 +605,6 @@
       "disallowed-types[=\"std::process::Stdio\"]" = 'project,
       "disallowed-types[=\"std::thread::Builder\"]" = 'project,
     },
-    containers = {
-      disallowed-methods = 'Set,
-      disallowed-types = 'Set,
-    },
   },
   "crates/gens-registries/Cargo.toml" = {
     record = {
@@ -663,15 +629,11 @@
     registries = {
       cargo = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     sources = {
       "package.publish" = 'project,
-    },
-    containers = {
-      lints = 'Members,
-      package = 'Members,
     },
     adopted = [
       "lints.workspace",
@@ -763,7 +725,7 @@
     registries = {
       cargo-deny = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     sources = {
@@ -777,18 +739,6 @@
       "licenses.allow[=\"Unicode-3.0\"]" = 'project,
       "licenses.allow[=\"Zlib\"]" = 'project,
       "sources.allow-org.github[=\"srnnkls\"]" = 'project,
-    },
-    containers = {
-      advisories = 'Members,
-      bans = 'Members,
-      "bans.deny" = { Keyed = "crate" },
-      graph = 'Members,
-      licenses = 'Members,
-      "licenses.allow" = 'Set,
-      "licenses.private" = 'Members,
-      sources = 'Members,
-      "sources.allow-org" = 'Members,
-      "sources.allow-org.github" = 'Set,
     },
     created = true,
   },
@@ -847,19 +797,11 @@
     registries = {
       cargo-dist = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     sources = {
       "dist.dist" = 'project,
-    },
-    containers = {
-      dist = 'Members,
-      "dist.github-custom-runners" = 'Members,
-      "dist.installers" = 'Set,
-      "dist.targets" = 'Set,
-      workspace = 'Members,
-      "workspace.members" = 'Set,
     },
     created = true,
   },
@@ -867,7 +809,7 @@
     registries = {
       hk = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     text = {
@@ -1164,7 +1106,7 @@
     registries = {
       clippy-core = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     sources = {
@@ -1305,11 +1247,6 @@
       "disallowed-types[=\"std::process::Stdio\"]" = 'project,
       "disallowed-types[=\"std::thread::Builder\"]" = 'project,
     },
-    containers = {
-      disallowed-macros = { Keyed = "path" },
-      disallowed-methods = 'Set,
-      disallowed-types = 'Set,
-    },
     created = true,
   },
   "mise.toml" = {
@@ -1375,31 +1312,11 @@
     registries = {
       mise = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     sources = {
       "tools.rust.targets[=\"wasm32v1-none\"]" = 'project,
-    },
-    containers = {
-      hooks = 'Members,
-      settings = 'Members,
-      "settings.lockfile_platforms" = 'Set,
-      tasks = 'Members,
-      "tasks.\"loqui:check\"" = 'Members,
-      "tasks.\"loqui:check-pins\"" = 'Members,
-      "tasks.\"loqui:ci\"" = 'Members,
-      "tasks.\"loqui:fix\"" = 'Members,
-      "tasks.\"loqui:gens\"" = 'Members,
-      "tasks.\"loqui:update\"" = 'Members,
-      "tasks.\"loqui:verify\"" = 'Members,
-      "tasks.\"test:cargo\"" = 'Members,
-      "tasks.test" = 'Members,
-      "tasks.test.depends" = 'Set,
-      tools = 'Members,
-      "tools.rust" = 'Members,
-      "tools.rust.components" = 'Set,
-      "tools.rust.targets" = 'Set,
     },
   },
   "release-plz.toml" = {
@@ -1428,11 +1345,8 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
-    },
-    containers = {
-      workspace = 'Members,
     },
     created = true,
   },
@@ -1458,16 +1372,11 @@
     registries = {
       cargo = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     sources = {
       "toolchain.targets[=\"wasm32v1-none\"]" = 'project,
-    },
-    containers = {
-      toolchain = 'Members,
-      "toolchain.components" = 'Set,
-      "toolchain.targets" = 'Set,
     },
   },
   "rustfmt.toml" = {
@@ -1489,7 +1398,7 @@
     registries = {
       rustfmt = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
   },
@@ -1497,7 +1406,7 @@
     registries = {
       scrut = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     text = {
@@ -1510,7 +1419,7 @@
     registries = {
       scrut = {
         registry = "loqui",
-        commit = "ecd2e95003215dc64b5764f9f8130dd362d90e78",
+        commit = "ff791c790a4f00b2c7690428a6df99c12258e966",
       },
     },
     text = {
