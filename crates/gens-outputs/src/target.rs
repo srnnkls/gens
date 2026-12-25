@@ -89,7 +89,9 @@ impl<'a> ValuesFile<'a> {
         Ok(Target {
             file: self.file.clone(),
             format: self.format,
-            containers: containers(self.claimed, self.last),
+            containers: self
+                .claimed
+                .map_or_default(|claimed| claimed.containers.clone()),
             declared,
             record: self.last.map_or_default(WrittenValues::record),
         })
