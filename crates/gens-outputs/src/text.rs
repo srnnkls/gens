@@ -156,6 +156,26 @@ pub enum TextConflict {
     Unmergeable(&'static str),
 }
 
+impl TextChange {
+    /// Why the file is left as it is, when it is.
+    pub(crate) fn conflict(self) -> Option<TextConflict> {
+        match self {
+            Self::Conflict(conflict) => Some(conflict),
+            Self::Wrote(_) | Self::Executable | Self::Removed | Self::Released => None,
+        }
+    }
+
+    /// Whether the file holds a text gens did not write, set before gens or edited since.
+    pub(crate) fn finds_another(self) -> bool {
+        self.conflict().is_some_and(|conflict| match conflict {
+            TextConflict::Edited | TextConflict::Foreign => true,
+            TextConflict::Deleted | TextConflict::Overlapping | TextConflict::Unmergeable(_) => {
+                false
+            }
+        })
+    }
+}
+
 impl TextDecision {
     /// What the sync does to the file, when it does anything.
     pub(crate) fn change(&self) -> Option<TextChange> {

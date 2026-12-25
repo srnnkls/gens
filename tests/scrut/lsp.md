@@ -108,6 +108,21 @@ $ echo '# mine' >> "$project/rustfmt.toml" && asks hover "$rustfmt" '[2, 3]' | l
 null
 ```
 
+A hover on a table tells how many values gens wrote into it, and each of them:
+
+```scrut
+$ mkdir nested && echo '{ own.outputs."tool.toml".lint = { strict = true } }' > nested/gens.ncl && gens -C nested sync
+tool.toml#lint.strict: created true, from no registry entry
+```
+
+```scrut
+$ asks hover "$here/nested/tool.toml" '[0, 1]' | lsp | jq -r '.result.contents.value'
+1 value, as gens wrote it
+
+- `strict` = `true`: from no registry entry
+
+```
+
 A hover on a value in a Nickel file shows what gens writes from it, by the text the editor holds:
 
 ```scrut
