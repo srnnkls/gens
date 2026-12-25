@@ -12,6 +12,7 @@ use nickel_lang_core::eval::value::NickelValue;
 use crate::error::{Error, Result};
 use crate::nickel::Nickel;
 use crate::outputs::{Evaluation, Placement, packages, placement};
+use crate::parts;
 use crate::proposals::proposals;
 use crate::unread;
 use crate::unset::{Unfilled, Unset, unset, without};
@@ -33,15 +34,19 @@ pub struct Evaluated {
 }
 
 impl Loaded {
-    /// Loads the `gens.ncl` at `root` with the imports `nickel` knows.
+    /// Loads the `gens.ncl` at `root` with the imports `nickel` knows, `packages` among them.
     ///
     /// # Errors
     ///
-    /// It or a file it imports is no Nickel or does not typecheck.
-    pub fn new(mut nickel: Nickel, root: &Path) -> Result<Self> {
+    /// It or a file it imports is no Nickel or does not typecheck, or it merges a field of a
+    /// package by itself.
+    pub fn new(mut nickel: Nickel, root: &Path, packages: &BTreeSet<Entry>) -> Result<Self> {
         let declaration = nickel
             .load(&root.join(DECLARATION))
             .map_err(Error::of_declaration)?;
+        if let Some(parts) = parts::refusal(&mut nickel, root, packages)? {
+            return Err(parts.into());
+        }
         Ok(Self {
             nickel,
             root: root.to_owned(),
@@ -156,7 +161,7 @@ mod tests {
             ("{ p = 1 + \"x\" }", Raised::Evaluating),
         ] {
             std::fs::write(dir.path().join(DECLARATION), text)?;
-            let packages = Loaded::new(Nickel::default(), dir.path())
+            let packages = Loaded::new(Nickel::default(), dir.path(), &BTreeSet::new())
                 .and_then(|mut loaded| loaded.nickel.deep(loaded.declaration));
             let Err(Error::Reported(report)) = packages else {
                 return Err(format!("{text} evaluates").into());
