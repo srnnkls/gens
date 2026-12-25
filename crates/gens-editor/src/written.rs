@@ -4,9 +4,29 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::vec::IntoIter;
 
-use gens_outputs::{Address, HeldValue, Keys, ProjectFile, UnitPath, UnitSite, Whence, Written};
+use gens_outputs::{
+    Address, DataFormat, HeldValue, Keys, ProjectFile, UnitPath, UnitSite, Whence, Written,
+};
 
-use crate::locate::{Key, Step, keys_at};
+/// One key on the way to a position in a data file, and the bytes it is written at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Key {
+    /// What it names.
+    pub name: KeyName,
+    /// The bytes; empty for an element of a list without a header of its own.
+    pub span: Range<usize>,
+}
+
+/// What a key on the way to a position names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyName {
+    /// A field.
+    Field(String),
+    /// A scalar element of a list by its value, as an address writes it.
+    Element(String),
+    /// Any other element of a list, by its place in it.
+    Item(usize),
+}
 
 /// The unit gens wrote at a position, or the table or list there, or the file written whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,7 +41,18 @@ pub(crate) struct Here {
 #[derive(Debug)]
 pub(crate) enum Search {
     Found(Option<Here>),
+    Keys(InFile),
     List(InList),
+}
+
+/// A position in a file gens wrote values into, whose keys there are not known yet.
+#[derive(Debug)]
+pub(crate) struct InFile {
+    pub(crate) format: DataFormat,
+    pub(crate) offset: usize,
+    file: ProjectFile,
+    /// The units gens wrote and recorded the origin of.
+    written: BTreeSet<UnitPath>,
 }
 
 /// A position in one of the tables of a keyed list, which only what the table holds tells from
@@ -39,19 +70,14 @@ struct Values {
     file: ProjectFile,
     /// The units gens wrote and recorded the origin of.
     written: BTreeSet<UnitPath>,
-    /// The steps left to the position, outermost first.
+    /// The keys left to the position, outermost first.
     keys: IntoIter<Key>,
-    /// The units the steps taken lead to.
+    /// The units the keys taken lead to.
     units: Vec<(UnitPath, Key)>,
 }
 
-/// Searches the `file` holding `text` at the byte `offset`, none for a position past its end.
-pub(crate) fn here(
-    file: ProjectFile,
-    written: Written,
-    text: &str,
-    offset: Option<usize>,
-) -> Search {
+/// Searches the `file` at the byte `offset`, none for a position past its end.
+pub(crate) fn here(file: ProjectFile, written: Written, offset: Option<usize>) -> Search {
     let written = match written {
         Written::Values(written) => written,
         Written::Whole(_) => {
@@ -66,9 +92,10 @@ pub(crate) fn here(
     let Some(offset) = offset else {
         return Search::Found(None);
     };
-    let keys = keys_at(written.format, text, offset).into_iter();
     let units = written.units.into_iter();
-    let search = Values {
+    Search::Keys(InFile {
+        format: written.format,
+        offset,
         file,
         written: units
             .filter_map(|(unit, written)| match written.from {
@@ -76,10 +103,21 @@ pub(crate) fn here(
                 Whence::Unrecorded => None,
             })
             .collect(),
-        keys,
-        units: Vec::new(),
-    };
-    search.go_on()
+    })
+}
+
+impl InFile {
+    /// Goes on with the keys leading to the position, outermost first.
+    pub(crate) fn located(self, keys: Vec<Key>) -> Search {
+        let Self { file, written, .. } = self;
+        let search = Values {
+            file,
+            written,
+            keys: keys.into_iter(),
+            units: Vec::new(),
+        };
+        search.go_on()
+    }
 }
 
 impl InList {
@@ -120,15 +158,15 @@ impl InList {
 impl Values {
     fn go_on(mut self) -> Search {
         while let Some(key) = self.keys.next() {
-            let unit = match (self.units.last().map(|(unit, _)| unit), &key.step) {
-                (None, Step::Key(name)) => Keys::top(name).into(),
-                (Some(UnitPath::Declared(UnitSite::Value(above))), Step::Key(name)) => {
+            let unit = match (self.units.last().map(|(unit, _)| unit), &key.name) {
+                (None, KeyName::Field(name)) => Keys::top(name).into(),
+                (Some(UnitPath::Declared(UnitSite::Value(above))), KeyName::Field(name)) => {
                     above.child(name).into()
                 }
-                (Some(UnitPath::Declared(UnitSite::Value(above))), Step::Element(literal)) => {
+                (Some(UnitPath::Declared(UnitSite::Value(above))), KeyName::Element(literal)) => {
                     above.element(literal)
                 }
-                (Some(UnitPath::Declared(UnitSite::Value(list))), Step::Item(index)) => {
+                (Some(UnitPath::Declared(UnitSite::Value(list))), KeyName::Item(index)) => {
                     if !self.keyed(list) {
                         continue;
                     }
@@ -139,10 +177,10 @@ impl Values {
                         search: self,
                     });
                 }
-                (None, Step::Element(_) | Step::Item(_))
+                (None, KeyName::Element(_) | KeyName::Item(_))
                 | (
                     Some(UnitPath::Declared(UnitSite::Listed(_)) | UnitPath::Element { .. }),
-                    Step::Key(_) | Step::Element(_) | Step::Item(_),
+                    KeyName::Field(_) | KeyName::Element(_) | KeyName::Item(_),
                 ) => break,
             };
             self.units.push((unit, key));
@@ -191,9 +229,30 @@ mod tests {
 
     use super::*;
 
-    /// What is found at the first `marker` of a file gens wrote `units` into, which holds `text`
-    /// and at the list asked about tables of these `crates`.
-    fn found(units: &[&str], text: &str, marker: &str, crates: &[&str]) -> Option<Here> {
+    fn field(name: &str) -> Key {
+        Key {
+            name: KeyName::Field(name.to_owned()),
+            span: 0..name.len(),
+        }
+    }
+
+    fn element(literal: &str) -> Key {
+        Key {
+            name: KeyName::Element(literal.to_owned()),
+            span: 0..literal.len(),
+        }
+    }
+
+    fn item(index: usize) -> Key {
+        Key {
+            name: KeyName::Item(index),
+            span: 0..0,
+        }
+    }
+
+    /// What is found under some `keys` of a file gens wrote `units` into, which holds tables of
+    /// these `crates` at the list asked about.
+    fn found(units: &[&str], keys: Vec<Key>, crates: &[&str]) -> Option<Here> {
         let unit = |unit: &&str| {
             let written = WrittenUnit {
                 entry: Entry {
@@ -219,8 +278,12 @@ mod tests {
             created: false,
         });
         let file = ProjectFile::parse("deny.toml").unwrap();
-        match here(file, written, text, text.find(marker)) {
+        let Search::Keys(position) = here(file, written, Some(0)) else {
+            panic!("asks for no keys");
+        };
+        match position.located(keys) {
             Search::Found(found) => found,
+            Search::Keys(_) => panic!("asks for keys again"),
             Search::List(list) => {
                 let table = |name: &&str| {
                     let name = HeldValue::Text((*name).to_owned());
@@ -245,42 +308,48 @@ mod tests {
     #[test]
     fn a_position_in_a_list_of_tables_is_in_the_table_recorded_or_the_list_owned_whole() {
         let units = [r#"deny[crate="redb"]"#, "skip"];
-        let text = "[[deny]]\ncrate = \"regex\"\n\n[[deny]] # ours\ncrate = \"redb\"\nwrappers = [\"store\"]\n\n[[skip]]\nname = \"syn\"\n";
-        for (marker, expected) in [
-            ("\"regex\"", None),
-            ("[[deny]] # ours", Some(r#"deny[crate="redb"]"#)),
-            ("\"store\"", Some(r#"deny[crate="redb"]"#)),
-            ("[[skip]]", Some("skip")),
-            ("\"syn\"", Some("skip")),
+        let listed = |list: &str, index| vec![field(list), item(index)];
+        let inside =
+            |list: &str, index, key: &str| [listed(list, index), vec![field(key)]].concat();
+        let store = [inside("deny", 1, "wrappers"), vec![element("\"store\"")]].concat();
+        for (keys, expected) in [
+            (inside("deny", 0, "crate"), None),
+            (listed("deny", 1), Some(r#"deny[crate="redb"]"#)),
+            (store, Some(r#"deny[crate="redb"]"#)),
+            (listed("skip", 0), Some("skip")),
+            (inside("skip", 0, "name"), Some("skip")),
         ] {
-            let found = unit(found(&units, text, marker, &["regex", "redb"]));
-            assert_eq!(found.as_deref(), expected, "{marker}");
+            let found = unit(found(&units, keys.clone(), &["regex", "redb"]));
+            assert_eq!(found.as_deref(), expected, "{keys:?}");
         }
     }
 
     #[test]
     fn a_table_is_looked_for_in_its_own_list() {
         let units = [r#"deny[crate="redb"]"#, r#"skip[crate="redb"]"#];
-        let text = "skip = [{ crate = \"redb\" }]\n";
-        let here = found(&units, text, "redb", &["redb"]).unwrap();
+        let keys = vec![field("skip"), item(0), field("crate")];
+        let here = found(&units, keys, &["redb"]).unwrap();
         assert_eq!(here.address.to_string(), r#"deny.toml#skip[crate="redb"]"#);
         assert_eq!(here.span, None);
     }
 
     #[test]
     fn a_table_gens_wrote_into_holds_what_it_wrote_there() {
-        let text = "[lints]\nmine = 1\nours = 2\n\n[other]\nx = 1\n";
         let units = ["lints.ours", "lints.warn", "name"];
-        let table = found(&units, text, "[lints]", &[]).unwrap();
+        let found = |keys: &[&str]| {
+            let keys = keys.iter().map(|name| field(name));
+            found(&units, keys.collect(), &[])
+        };
+        let table = found(&["lints"]).unwrap();
         assert_eq!(table.address.to_string(), "deny.toml#lints");
         let written: Vec<String> = table.written.iter().map(Address::to_string).collect();
         assert_eq!(written, ["deny.toml#lints.ours", "deny.toml#lints.warn"]);
-        let value = found(&units, text, "2", &[]).unwrap();
+        let value = found(&["lints", "ours"]).unwrap();
         assert_eq!(value.address.to_string(), "deny.toml#lints.ours");
         assert_eq!(value.written, std::slice::from_ref(&value.address));
-        assert_eq!(&text[value.span.unwrap()], "ours");
-        for elsewhere in ["1\nours", "[other]", "x"] {
-            assert_eq!(found(&units, text, elsewhere, &[]), None, "{elsewhere}");
+        assert_eq!(value.span, Some(0..4));
+        for elsewhere in [&["lints", "mine"][..], &["other"], &["other", "x"], &[]] {
+            assert_eq!(found(elsewhere), None, "{elsewhere:?}");
         }
     }
 }

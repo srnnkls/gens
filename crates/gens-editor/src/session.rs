@@ -9,14 +9,14 @@ use std::time::Duration;
 use std::vec::IntoIter;
 
 use gens_outputs::{
-    Address, Basis, Declaration, Definition, HeldValue, Keys, ProjectFile, Written,
+    Address, Basis, DataFormat, Declaration, Definition, HeldValue, Keys, ProjectFile, Written,
 };
 use gens_project::DECLARATION;
 use gens_registries::{Dir, FilePath};
 
 use crate::diagnostic::{Diagnostic, Failure, Placed, Placing, Refused};
 use crate::position::{Encoding, Lines, Place, Position, Range};
-use crate::written::{Here, InList, Search, here};
+use crate::written::{Here, InFile, InList, Key, Search, here};
 
 /// How long the editor stays quiet before the projects it changed are evaluated.
 const PAUSE: Duration = Duration::from_millis(400);
@@ -96,6 +96,17 @@ pub enum Step {
     Publish(Publishing),
     /// Looks up what gens wrote into a file.
     LookUp(LookingUp),
+    /// Finds the keys leading to a position in a data file.
+    Locate {
+        /// How the file is written.
+        format: DataFormat,
+        /// Its text.
+        text: String,
+        /// The byte the position is at.
+        offset: usize,
+        /// Takes the keys.
+        next: Locating,
+    },
     /// Reads a list a file holds.
     List(Listing),
     /// Traces an address.
@@ -235,6 +246,16 @@ pub struct Record {
     pub file: ProjectFile,
     /// What gens wrote.
     pub written: Written,
+}
+
+/// A question about a position in a data file; it waits for the keys leading there.
+#[derive(Debug)]
+pub struct Locating {
+    session: Session,
+    asked: Asked,
+    root: Dir,
+    text: String,
+    file: InFile,
 }
 
 /// A list a file holds, to read as data.
@@ -479,6 +500,20 @@ impl Session {
                     text,
                     list,
                 });
+            }
+            Search::Keys(file) => {
+                return Step::Locate {
+                    format: file.format,
+                    text: text.clone(),
+                    offset: file.offset,
+                    next: Locating {
+                        session: self,
+                        asked,
+                        root,
+                        text,
+                        file,
+                    },
+                };
             }
             Search::Found(None) => return self.elsewhere(asked),
             Search::Found(Some(here)) => here,
@@ -788,8 +823,23 @@ impl Record {
             written,
         } = self;
         let offset = Lines::new(&text).offset(asked.position, session.encoding);
-        let search = here(file, written, &text, offset);
+        let search = here(file, written, offset);
         session.searched(asked, root, text, search)
+    }
+}
+
+impl Locating {
+    /// Goes on with the keys leading to the position, outermost first.
+    #[must_use]
+    pub fn located(self, keys: Vec<Key>) -> Step {
+        let Self {
+            session,
+            asked,
+            root,
+            text,
+            file,
+        } = self;
+        session.searched(asked, root, text, file.located(keys))
     }
 }
 
@@ -917,13 +967,14 @@ fn declared_by(file: &FilePath) -> Option<Dir> {
 #[cfg(test)]
 mod tests {
     use gens_outputs::{
-        Acquired, DataFormat, Origin, Output, OutputFile, OutputUnit, OutputValues, Places, Policy,
-        Reach, Source, Text, UnitPath, UnitSite, Value, Whence, Written, WrittenText, WrittenUnit,
+        Acquired, Origin, Output, OutputFile, OutputUnit, OutputValues, Places, Policy, Reach,
+        Source, Text, UnitPath, UnitSite, Value, Whence, Written, WrittenText, WrittenUnit,
         WrittenValues,
     };
 
     use super::*;
     use crate::fixture::{dir, source};
+    use crate::written::KeyName;
 
     const DECLARED: &str = "/project/gens.ncl";
     const PACKAGE: &str = "/registry/main.ncl";
@@ -1320,7 +1371,21 @@ mod tests {
         let Step::Read(reading) = step else {
             panic!("reads no file");
         };
-        let Answer::Places(places) = answers(reading.read(Ok(list.to_owned()))) else {
+        let Step::Locate {
+            format: DataFormat::Toml,
+            text,
+            offset: 0,
+            next,
+        } = reading.read(Ok(list.to_owned()))
+        else {
+            panic!("asks for no keys");
+        };
+        assert_eq!(text, list);
+        let table = Key {
+            name: KeyName::Field("t".to_owned()),
+            span: 0..3,
+        };
+        let Answer::Places(places) = answers(next.located(vec![table])) else {
             panic!("places nothing");
         };
         assert_eq!(places.len(), 1);

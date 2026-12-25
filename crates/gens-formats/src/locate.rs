@@ -2,47 +2,30 @@
 
 use std::ops::Range;
 
+use gens_editor::{Key, KeyName};
 use gens_outputs::{DataFormat, quoted};
 use jsonc_parser::ast::Value as Json;
 use jsonc_parser::common::Ranged;
 use saphyr_parser::{Event, Parser, ScalarStyle};
 
-/// One step on the way to a position, and the bytes it is written at.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Key {
-    pub(crate) step: Step,
-    pub(crate) span: Range<usize>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Step {
-    Key(String),
-    /// A scalar element of a list by its value, written as an address writes it: a JSON
-    /// string, an integer or a boolean.
-    Element(String),
-    /// Any other element of a list, by its place in it; only one with a TOML header has a span.
-    Item(usize),
-}
-
-impl Key {
-    fn named(name: &str, span: Range<usize>) -> Self {
-        Self {
-            step: Step::Key(name.to_owned()),
-            span,
-        }
-    }
-
-    fn item(index: usize, start: usize) -> Self {
-        Self {
-            step: Step::Item(index),
-            span: start..start,
-        }
+fn named(name: &str, span: Range<usize>) -> Key {
+    Key {
+        name: KeyName::Field(name.to_owned()),
+        span,
     }
 }
 
-/// The steps leading to the innermost entry holding the byte `offset`, outermost first. Empty
+fn item(index: usize, start: usize) -> Key {
+    Key {
+        name: KeyName::Item(index),
+        span: start..start,
+    }
+}
+
+/// The keys leading to the innermost entry holding the byte `offset`, outermost first. Empty
 /// when the text does not parse or no entry holds the offset.
-pub(crate) fn keys_at(format: DataFormat, text: &str, offset: usize) -> Vec<Key> {
+#[must_use]
+pub fn keys_at(format: DataFormat, text: &str, offset: usize) -> Vec<Key> {
     let mut found = Found {
         offset,
         keys: Vec::new(),
@@ -73,7 +56,7 @@ impl Found {
     fn element(&mut self, keys: &mut Vec<Key>, literal: Option<String>, span: Range<usize>) {
         if let Some(literal) = literal {
             keys.push(Key {
-                step: Step::Element(literal),
+                name: KeyName::Element(literal),
                 span: span.clone(),
             });
             self.entry(keys, span);
@@ -99,7 +82,7 @@ fn toml_table(table: &toml_edit::Table, keys: &mut Vec<Key>, found: &mut Found) 
 /// A key and its item; a table's header holds the table, its entries lie below it.
 fn toml_item(key: &toml_edit::Key, item: &toml_edit::Item, keys: &mut Vec<Key>, found: &mut Found) {
     let span = key.span();
-    keys.push(Key::named(key.get(), span.clone().unwrap_or_default()));
+    keys.push(named(key.get(), span.clone().unwrap_or_default()));
     match item {
         toml_edit::Item::Value(value) => {
             if let (Some(key), Some(value)) = (span, value.span()) {
@@ -117,7 +100,7 @@ fn toml_item(key: &toml_edit::Key, item: &toml_edit::Item, keys: &mut Vec<Key>, 
             for (index, table) in tables.iter().enumerate() {
                 let header = table.span().unwrap_or_default();
                 keys.push(Key {
-                    step: Step::Item(index),
+                    name: KeyName::Item(index),
                     span: header.clone(),
                 });
                 found.entry(keys, header);
@@ -155,7 +138,7 @@ fn toml_value(value: &toml_edit::Value, keys: &mut Vec<Key>, found: &mut Found) 
                 if literal.is_some() {
                     found.element(keys, literal, span);
                 } else {
-                    keys.push(Key::item(index, span.start));
+                    keys.push(item(index, span.start));
                     found.entry(keys, span);
                     toml_value(element, keys, found);
                     keys.pop();
@@ -186,7 +169,7 @@ fn json_value(value: &Json<'_>, keys: &mut Vec<Key>, found: &mut Found) {
         Json::Object(object) => {
             for property in &object.properties {
                 let name = property.name.range();
-                keys.push(Key::named(property.name.as_str(), name.start..name.end));
+                keys.push(named(property.name.as_str(), name.start..name.end));
                 found.entry(keys, property.range.start..property.range.end);
                 json_value(&property.value, keys, found);
                 keys.pop();
@@ -209,7 +192,7 @@ fn json_value(value: &Json<'_>, keys: &mut Vec<Key>, found: &mut Found) {
                 if literal.is_some() {
                     found.element(keys, literal, span);
                 } else {
-                    keys.push(Key::item(index, span.start));
+                    keys.push(item(index, span.start));
                     found.entry(keys, span);
                     json_value(element, keys, found);
                     keys.pop();
@@ -232,7 +215,7 @@ impl Collection {
     fn step(&self, start: usize) -> Option<Key> {
         match self {
             Self::Mapping(key) => key.clone(),
-            Self::Sequence(index) => Some(Key::item(*index, start)),
+            Self::Sequence(index) => Some(item(*index, start)),
         }
     }
 }
@@ -255,7 +238,7 @@ fn yaml(text: &str, found: &mut Found) {
         match event {
             Event::Scalar(value, style, ..) => match open.last_mut() {
                 Some(Collection::Mapping(slot @ None)) => {
-                    *slot = Some(Key::named(&value, start..end));
+                    *slot = Some(named(&value, start..end));
                 }
                 Some(Collection::Mapping(slot @ Some(_))) => {
                     if let Some(key) = slot.take() {
@@ -338,10 +321,10 @@ mod tests {
         let offset = text.find(marker).unwrap_or(usize::MAX);
         keys_at(format, text, offset)
             .into_iter()
-            .map(|key| match key.step {
-                Step::Key(name) => name,
-                Step::Element(literal) => format!("[{literal}]"),
-                Step::Item(index) => format!("#{index}"),
+            .map(|key| match key.name {
+                KeyName::Field(name) => name,
+                KeyName::Element(literal) => format!("[{literal}]"),
+                KeyName::Item(index) => format!("#{index}"),
             })
             .collect()
     }
