@@ -17,6 +17,7 @@ mod edited;
 mod file;
 #[cfg(test)]
 mod fixture;
+mod hash;
 mod held;
 mod json;
 mod merge;
@@ -24,6 +25,7 @@ mod origin;
 mod output;
 mod package;
 mod places;
+mod record;
 mod state;
 mod sync;
 mod syntax;
@@ -39,6 +41,7 @@ pub use declaration::{
     Claim, ClaimedFile, ClaimedText, ClaimedValues, Claims, Declaration, Overlap,
 };
 pub use file::{DataFormat, FileError, NoFormat, ProjectFile};
+pub use hash::{NotAHash, TextHash, ValueHash};
 pub use held::{HeldFile, held_value};
 pub use json::quoted;
 pub use origin::{Lineage, MalformedOrigin, Origin, PackageName, Provenance, Reach, Source};
@@ -48,10 +51,8 @@ pub use output::{
 };
 pub use package::{NotMerged, Package, Packages, Proposals};
 pub use places::Places;
-pub use state::{
-    Acquired, Kept, NotAHash, State, TextHash, Whence, Written, WrittenText, WrittenUnit,
-    WrittenValues,
-};
+pub use record::{Entry, NotAKey, Record, UnitKey};
+pub use state::{Acquired, Kept, State, Whence, Written, WrittenText, WrittenUnit, WrittenValues};
 pub use sync::{
     Carried, Change, Decided, Ended, Found, Records, Settle, Stop, Sync, SyncError, Taken, Writes,
     holds_nothing, refused,

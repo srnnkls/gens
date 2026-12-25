@@ -51,7 +51,7 @@ pub(crate) fn target(
         schema,
         declaration,
         record: last
-            .map(WrittenValues::record)
+            .map(|last| last.record().try_into())
             .transpose()?
             .unwrap_or_default(),
     }))

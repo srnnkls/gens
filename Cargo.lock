@@ -936,7 +936,6 @@ dependencies = [
  "gens-project",
  "gens-registries",
  "jsonc-parser",
- "meros",
  "saphyr-parser 0.4.1",
  "toml_edit",
 ]
@@ -969,7 +968,6 @@ dependencies = [
  "gens-outputs",
  "gens-project",
  "gens-registries",
- "meros",
  "nickel-lang-core",
  "serde",
  "serde_json",

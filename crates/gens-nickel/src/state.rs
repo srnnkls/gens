@@ -4,15 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gens_outputs::{
-    Acquired, Container, DataFormat, FileError, Kept, MalformedOrigin, MalformedUnit, NoFormat,
-    NotAHash, Origin, ProjectFile, Provenance, Source, State, UnitPath, Whence, Written,
-    WrittenText, WrittenUnit, WrittenValues,
+    Acquired, Container, DataFormat, Entry, FileError, Kept, MalformedOrigin, MalformedUnit,
+    NoFormat, NotAHash, Origin, ProjectFile, Provenance, Record, Source, State, UnitKey, UnitPath,
+    Whence, Written, WrittenText, WrittenUnit, WrittenValues,
 };
 use gens_registries::{NotACommit, RegistryName};
-use meros::{Entry, Record, UnitKey, UnitKeyError};
-use serde::{Deserialize, Serialize, ser};
+use serde::{Deserialize, Serialize};
 
 use crate::data::{self, Printed, Unreadable};
+use crate::recorded::Stored;
 
 /// The file what gens last wrote is kept in, below the project's root.
 pub const STATE: &str = ".gens/state.ncl";
@@ -69,8 +69,8 @@ pub enum BadRecord {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct FileRecord {
-    #[serde(skip_serializing_if = "unrecorded")]
-    record: Record,
+    #[serde(skip_serializing_if = "Stored::is_empty")]
+    record: Stored,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     origins: BTreeMap<String, String>,
     /// By package.
@@ -127,10 +127,6 @@ enum ContainerRecord {
     Keyed(String),
 }
 
-fn unrecorded(record: &Record) -> bool {
-    record.entries.is_empty()
-}
-
 impl FileRecord {
     fn parse(self, file: &ProjectFile) -> Result<Written> {
         match self {
@@ -143,7 +139,7 @@ impl FileRecord {
                 adopted: _,
                 text: Some(text),
                 created: false,
-            } if unrecorded(&record) && origins.is_empty() && containers.is_empty() => {
+            } if record.is_empty() && origins.is_empty() && containers.is_empty() => {
                 let origin: Origin = text.origin.parse()?;
                 Ok(Written::Whole(WrittenText {
                     registry: registries
@@ -167,13 +163,18 @@ impl FileRecord {
                 created,
             } => {
                 let format = DataFormat::of(file)?;
-                let (units, unaddressed) = units(record.entries, origins, &sources, &adopted)?;
+                let Record {
+                    entries,
+                    made,
+                    comments,
+                } = record.into();
+                let (units, unaddressed) = units(entries, origins, &sources, &adopted)?;
                 Ok(Written::Values(WrittenValues {
                     format,
                     units,
                     unaddressed,
-                    comments: record.comments,
-                    made: record.containers,
+                    comments,
+                    made,
                     registries: registries
                         .into_iter()
                         .map(|(package, registry)| Ok((package.into(), registry.parse()?)))
@@ -189,7 +190,7 @@ impl FileRecord {
     }
 }
 
-/// The units meros recorded, each with its own origin or that of a value around it, and what it
+/// The units recorded, each with its own origin or that of a value around it, and what is
 /// recorded at keys gens writes no unit at. An origin of anything else says nothing of the file.
 fn units(
     entries: BTreeMap<UnitKey, Entry>,
@@ -230,11 +231,9 @@ fn units(
     Ok((units, unaddressed))
 }
 
-impl TryFrom<&Written> for FileRecord {
-    type Error = UnitKeyError;
-
-    fn try_from(written: &Written) -> Result<Self, UnitKeyError> {
-        Ok(match written {
+impl From<&Written> for FileRecord {
+    fn from(written: &Written) -> Self {
+        match written {
             Written::Whole(text) => Self {
                 registries: text
                     .registry
@@ -278,7 +277,7 @@ impl TryFrom<&Written> for FileRecord {
                     }
                 }
                 Self {
-                    record: values.record()?,
+                    record: values.record().into(),
                     origins,
                     registries: registries
                         .iter()
@@ -294,7 +293,7 @@ impl TryFrom<&Written> for FileRecord {
                     created: *created,
                 }
             }
-        })
+        }
     }
 }
 
@@ -417,13 +416,12 @@ pub fn load(root: &Path) -> Result<State, StateError> {
 ///
 /// # Errors
 ///
-/// A file's path or a value has no Nickel form, or meros no key for a unit.
+/// A file's path or a value has no Nickel form.
 pub fn text(state: &State) -> Printed<String> {
     let files: BTreeMap<&Path, FileRecord> = state
         .iter()
-        .map(|(file, written)| Ok((Path::new(file.as_str()), written.try_into()?)))
-        .collect::<Result<_, UnitKeyError>>()
-        .map_err(ser::Error::custom)?;
+        .map(|(file, written)| (Path::new(file.as_str()), written.into()))
+        .collect();
     data::file(HEADER, &files)
 }
 

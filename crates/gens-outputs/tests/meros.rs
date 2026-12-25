@@ -1,6 +1,6 @@
 //! gens and meros read and write one address syntax, each with its own code.
 
-use gens_outputs::{Keys, UnitPath};
+use gens_outputs::{Keys, UnitKey as RecordedKey, UnitPath};
 use meros::{Segment, UnitKey};
 
 /// Draws the same numbers in every run.
@@ -132,6 +132,16 @@ fn read_by_meros(text: &str) -> Option<String> {
     lead_to_unit(path.segments()).then(|| path.to_string())
 }
 
+fn assert_recorded_alike(text: &str) {
+    let gens: Option<RecordedKey> = text.parse().ok();
+    let meros = UnitKey::try_from(text.to_owned()).ok();
+    assert_eq!(
+        gens.as_ref().map(RecordedKey::as_str),
+        meros.as_ref().map(UnitKey::as_str),
+        "{text:?}"
+    );
+}
+
 fn read_by_gens(text: &str) -> Option<String> {
     let unit: UnitPath = text.parse().ok()?;
     Some(unit.to_string())
@@ -145,6 +155,7 @@ fn an_address_reads_in_gens_as_in_meros() {
         let text = random.text(PARTS, 8);
         let address = read_by_gens(&text);
         assert_eq!(address, read_by_meros(&text), "{text:?}");
+        assert_recorded_alike(&text);
         read += usize::from(address.is_some());
     }
     assert!(read > 10_000, "only {read} addresses");
@@ -169,6 +180,7 @@ fn an_element_is_canonical_json_in_gens_as_in_meros() {
         let text = format!("a[={json}]");
         let address = read_by_gens(&text);
         assert_eq!(address, read_by_meros(&text), "{text:?}");
+        assert_recorded_alike(&text);
         read += usize::from(address.is_some());
     }
     assert!(read > 10_000, "only {read} elements");

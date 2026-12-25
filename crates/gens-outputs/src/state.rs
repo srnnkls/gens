@@ -1,14 +1,12 @@
 //! What gens wrote last into each of a project's files.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map};
-use std::fmt;
-use std::str::FromStr;
 
-use meros::{Comment, Entry, Record, Scheme, UnitKey, UnitKeyError};
-use sha2::{Digest, Sha256};
-
+use crate::comment::Comment;
 use crate::file::{DataFormat, ProjectFile};
+use crate::hash::TextHash;
 use crate::origin::{Lineage, Origin, PackageName, Provenance, Reach, Source};
+use crate::record::{Entry, Record, UnitKey};
 use crate::unit::{Container, Keys, UnitPath};
 
 /// What gens wrote last, per file.
@@ -105,46 +103,6 @@ pub enum Kept {
     Merged(String),
 }
 
-/// The SHA-256 of a file's text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextHash([u8; 32]);
-
-/// A text that is no SHA-256 in hex.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-#[error("`{0}` is not a SHA-256 hash, 64 hex digits")]
-pub struct NotAHash(String);
-
-impl TextHash {
-    /// The hash of a text.
-    #[must_use]
-    pub fn of(text: &[u8]) -> Self {
-        Self(Sha256::digest(text).into())
-    }
-}
-
-impl FromStr for TextHash {
-    type Err = NotAHash;
-
-    fn from_str(text: &str) -> Result<Self, NotAHash> {
-        let malformed = || NotAHash(text.to_owned());
-        let digits = text.as_bytes();
-        if digits.len() != 64 || !digits.iter().all(u8::is_ascii_hexdigit) {
-            return Err(malformed());
-        }
-        let mut hash = [0; 32];
-        for (byte, at) in hash.iter_mut().zip((0..64).step_by(2)) {
-            *byte = u8::from_str_radix(&text[at..at + 2], 16).map_err(|_| malformed())?;
-        }
-        Ok(Self(hash))
-    }
-}
-
-impl fmt::Display for TextHash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
-    }
-}
-
 impl Kept {
     /// The hash of the package's text gens last wrote, adopted or merged.
     #[must_use]
@@ -188,23 +146,19 @@ impl WrittenUnit {
 }
 
 impl WrittenValues {
-    /// meros's record of the units.
-    ///
-    /// # Errors
-    ///
-    /// Fails for a unit meros has no key for.
-    pub fn record(&self) -> Result<Record, UnitKeyError> {
+    /// The record of the units.
+    #[must_use]
+    pub fn record(&self) -> Record {
         let units = self.units.iter();
         let unaddressed = self.unaddressed.iter();
-        Ok(Record {
-            scheme: Scheme::Meros1,
+        Record {
             entries: units
-                .map(|(unit, written)| Ok((unit.to_string().try_into()?, written.entry)))
-                .chain(unaddressed.map(|(key, entry)| Ok((key.clone(), *entry))))
-                .collect::<Result<_, UnitKeyError>>()?,
-            containers: self.made.clone(),
+                .map(|(unit, written)| (unit.into(), written.entry))
+                .chain(unaddressed.map(|(key, entry)| (key.clone(), *entry)))
+                .collect(),
+            made: self.made.clone(),
             comments: self.comments.clone(),
-        })
+        }
     }
 
     /// Whether nothing gens wrote is recorded.
@@ -214,15 +168,8 @@ impl WrittenValues {
 
     /// Records the units of `more` too, each in place of those recorded at or inside it.
     fn absorb(&mut self, more: Self) {
-        let around: Vec<UnitKey> = more
-            .units
-            .keys()
-            .filter_map(|unit| unit.to_string().try_into().ok())
-            .collect();
-        let inside = |key: &UnitKey| {
-            let mut around = around.iter();
-            around.any(|around| key.segments().starts_with(around.segments()))
-        };
+        let around: Vec<UnitKey> = more.units.keys().map(UnitKey::from).collect();
+        let inside = |key: &UnitKey| around.iter().any(|around| around.covers(key));
         self.units
             .retain(|unit, _| !more.units.keys().any(|around| around.covers(unit)));
         self.unaddressed.retain(|key, _| !inside(key));
@@ -326,23 +273,5 @@ impl IntoIterator for State {
 impl FromIterator<(ProjectFile, Written)> for State {
     fn from_iter<I: IntoIterator<Item = (ProjectFile, Written)>>(files: I) -> Self {
         Self(files.into_iter().collect())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_hash_reads_back_from_its_hex_digits() {
-        let hash = TextHash::of(b"abc");
-        let hex = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert_eq!(hash.to_string(), hex);
-        assert_eq!(hex.parse(), Ok(hash));
-        assert_eq!(hex.to_uppercase().parse(), Ok(hash));
-        for text in ["", "ba78", &format!("{hex}00"), &hex.replace('b', "g")] {
-            assert!(text.parse::<TextHash>().is_err(), "{text}");
-        }
-        assert!("é".repeat(32).parse::<TextHash>().is_err());
     }
 }
