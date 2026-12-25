@@ -985,10 +985,12 @@ dependencies = [
  "diffy",
  "gens-registries",
  "meros",
+ "ryu-js",
  "serde_json",
  "sha2 0.11.3",
  "thiserror",
- "toml_edit",
+ "toml_parser",
+ "toml_writer",
 ]
 
 [[package]]

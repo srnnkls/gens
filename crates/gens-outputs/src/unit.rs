@@ -5,15 +5,18 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use meros::{Identity, Literal, Segment, UnitKey, Value};
+use meros::{Identity, UnitKey, Value};
+
+use crate::json;
+use crate::syntax::{self, Step};
 
 /// The keys leading from a file's root to a value, at least one: where a declared value or its
-/// container lies. Written as meros writes them, quoted where not bare, as in `a."b.c"`, and
+/// container lies. Written as TOML writes them, quoted where not bare, as in `a."b.c"`, and
 /// ordered by that text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keys(Vec<String>);
 
-/// A unit's address in its file, written as meros writes a unit key and ordered by that text.
+/// A unit's address in its file, ordered by its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnitPath {
     /// A unit an output declares.
@@ -46,7 +49,7 @@ pub struct Listed {
 
 /// What tells a table of a keyed list from the others.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Id {
+pub(crate) enum Id {
     Text(String),
     Integer(i64),
     Boolean(bool),
@@ -154,7 +157,7 @@ impl Keys {
             .iter()
             .map(|key| match key {
                 key if bare(key) => key.clone(),
-                key => serde_json::Value::String(key.clone()).to_string(),
+                key => json::quoted(key),
             })
             .collect();
         names.join(".")
@@ -171,10 +174,7 @@ impl Keys {
 }
 
 fn joined(keys: &[String]) -> String {
-    let keys: Vec<String> = keys
-        .iter()
-        .map(|key| toml_edit::Key::new(key).display_repr().into_owned())
-        .collect();
+    let keys: Vec<String> = keys.iter().map(|key| syntax::key(key)).collect();
     keys.join(".")
 }
 
@@ -190,15 +190,6 @@ impl Id {
             | Value::Float(_)
             | Value::Datetime(_)
             | Value::Null => None,
-        }
-    }
-
-    fn selected(literal: &Literal) -> Option<Self> {
-        match literal {
-            Literal::String(text) => Some(Self::Text(text.clone())),
-            Literal::Integer(number) => Some(Self::Integer(*number)),
-            Literal::Boolean(boolean) => Some(Self::Boolean(*boolean)),
-            _ => None,
         }
     }
 }
@@ -217,12 +208,7 @@ impl Listed {
     /// What tells the table from the others, as `[name="x"]`.
     #[must_use]
     pub fn selector(&self) -> String {
-        let id = match &self.id {
-            Id::Text(text) => toml_edit::Value::from(text.as_str()),
-            Id::Integer(number) => toml_edit::Value::from(*number),
-            Id::Boolean(boolean) => toml_edit::Value::from(*boolean),
-        };
-        format!("[{}={id}]", Keys::top(&self.by))
+        syntax::selector(&self.by, &self.id)
     }
 
     /// Whether a table a file holds in the list is this one.
@@ -311,32 +297,17 @@ impl UnitPath {
         }
     }
 
-    fn from_segments(segments: &[Segment]) -> Option<Self> {
-        let (keys, last) = match segments {
-            [
-                keys @ ..,
-                last @ (Segment::Element(_) | Segment::Select { .. }),
-            ] => (keys, Some(last)),
-            keys => (keys, None),
-        };
-        let keys = keys
-            .iter()
-            .map(|segment| match segment {
-                Segment::Key(key) => Some(key.clone()),
-                Segment::Select { .. } | Segment::Any | Segment::Element(_) | _ => None,
-            })
-            .collect::<Option<Vec<_>>>()
-            .filter(|keys| !keys.is_empty())
-            .map(Keys)?;
-        Some(match last {
-            Some(Segment::Element(literal)) => keys.element(literal),
-            Some(Segment::Select { field, literal }) => UnitSite::from(Listed {
-                list: keys,
-                by: field.clone(),
-                id: Id::selected(literal)?,
-            })
-            .into(),
-            _ => keys.into(),
+    fn of(mut steps: Vec<Step>) -> Option<Self> {
+        let picked = steps.pop_if(|step| !matches!(step, Step::Key(_)));
+        let keys = steps.into_iter().map(|step| match step {
+            Step::Key(key) => Some(key),
+            Step::Table { .. } | Step::Element(_) => None,
+        });
+        let list = Keys(keys.collect::<Option<_>>()?);
+        Some(match picked {
+            Some(Step::Table { by, id }) => UnitSite::from(Listed { list, by, id }).into(),
+            Some(Step::Element(literal)) => Self::Element { list, literal },
+            Some(Step::Key(_)) | None => list.into(),
         })
     }
 }
@@ -369,22 +340,18 @@ impl TryFrom<&UnitKey> for UnitPath {
     type Error = MalformedUnit;
 
     fn try_from(key: &UnitKey) -> Result<Self, MalformedUnit> {
-        Self::from_segments(key.segments()).ok_or_else(|| MalformedUnit(key.as_str().to_owned()))
+        key.as_str().parse()
     }
 }
 
 impl FromStr for UnitPath {
     type Err = MalformedUnit;
 
-    /// Reads a unit key, or keys written in any form TOML allows.
+    /// Reads a unit's address, its keys written in any form TOML allows.
     fn from_str(text: &str) -> Result<Self, MalformedUnit> {
-        let unit = match UnitKey::try_from(text.to_owned()) {
-            Ok(key) => Self::from_segments(key.segments()),
-            Err(_) => meros::Path::parse(text)
-                .ok()
-                .and_then(|path| Self::from_segments(path.segments())),
-        };
-        unit.ok_or_else(|| MalformedUnit(text.to_owned()))
+        syntax::steps(text)
+            .and_then(Self::of)
+            .ok_or_else(|| MalformedUnit(text.to_owned()))
     }
 }
 
@@ -543,12 +510,37 @@ mod tests {
         let unit = UnitPath::from(keys(&["a", r#"b"c"#]));
         assert_eq!(r#"a."b\"c""#.parse::<UnitPath>()?, unit);
         assert_eq!(r#""a".'b"c'"#.parse::<UnitPath>()?, unit);
+        for (text, written) in [
+            ("a['id'=0x1F]", "a[id=31]"),
+            ("a[id=+1_000]", "a[id=1000]"),
+            ("a[id='''it's''']", r#"a[id="it's"]"#),
+            (r#"a[id="""say "hi""""]"#, r#"a[id='say "hi"']"#),
+        ] {
+            assert_eq!(text.parse::<UnitPath>()?.to_string(), written);
+        }
         Ok(())
     }
 
     #[test]
     fn text_addressing_no_unit_is_refused() {
-        for text in ["", "a.", "a..b", "a[]", "a[0]", "a[id=x]", r#"[="x"]"#] {
+        for text in [
+            "",
+            "a.",
+            "a..b",
+            "a b",
+            "a[]",
+            "a[0]",
+            "a[id=x]",
+            "a[id=1.5]",
+            "a[id=9223372036854775808]",
+            r#"a[id="x"].b"#,
+            r#"[="x"]"#,
+            r#"a[= "x"]"#,
+            r#"'a'[="x"]"#,
+            r#""""a""""#,
+            r#""\q""#,
+            r#""a"#,
+        ] {
             assert!(text.parse::<UnitPath>().is_err(), "{text}");
         }
         assert!(Keys::try_from(r#"a[="x"]"#.to_owned()).is_err());

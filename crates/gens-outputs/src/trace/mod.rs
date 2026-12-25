@@ -12,6 +12,7 @@ use crate::address::{Address, Extent};
 use crate::declaration::{ClaimedFile, ClaimedValues, Declaration};
 use crate::file::{DataFormat, ProjectFile};
 use crate::held::{HeldFile, HeldValues};
+use crate::json;
 use crate::origin::{Lineage, Provenance, Reach, Source};
 use crate::output::{Definition, Proposal, Setting};
 use crate::places::Places;
@@ -713,7 +714,7 @@ fn inline(value: &Value, format: Format, into: &mut String) {
                 if toml {
                     let _ = write!(into, "{} = ", Keys::top(key));
                 } else {
-                    into.push_str(&serde_json::Value::String(key.clone()).to_string());
+                    into.push_str(&json::quoted(key));
                     into.push_str(": ");
                 }
                 inline(member, format, into);
@@ -730,7 +731,7 @@ fn inline(value: &Value, format: Format, into: &mut String) {
             }
             into.push(']');
         }
-        Value::String(text) => into.push_str(&serde_json::Value::String(text.clone()).to_string()),
+        Value::String(text) => into.push_str(&json::quoted(text)),
         Value::Integer(integer) => {
             let _ = write!(into, "{integer}");
         }

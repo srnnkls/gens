@@ -16,6 +16,7 @@ mod file;
 #[cfg(test)]
 mod fixture;
 mod held;
+mod json;
 mod merge;
 mod origin;
 mod output;
@@ -23,6 +24,7 @@ mod package;
 mod places;
 mod state;
 mod sync;
+mod syntax;
 mod target;
 mod text;
 mod trace;
