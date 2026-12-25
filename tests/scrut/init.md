@@ -668,6 +668,22 @@ contract broken by a value
        git has no user.name; add it with `git config user.name <value>`
 ```
 
+`gens.host.git.email` is git's `user.email`:
+
+```scrut
+$ mkdir -p mailed/contact && echo '{ name = "mailed", packages.contact = "contact" }' > mailed/gens.ncl && cat > mailed/contact/main.ncl <<'NCL'
+> let gens = import gens in
+> { contact = { mail | String | gens.Init | default = gens.host.git.email, outputs."contact.json".mail = contact.mail } }
+> NCL
+```
+
+```scrut
+$ git init -q reached && git -C reached config user.email ada@example.invalid && gens -C reached init --path ../mailed contact
+gens.ncl: created
+contact.mail = "ada@example.invalid": set in gens.ncl from gens.host.git.email
+contact.json#mail: created "ada@example.invalid", set in gens.ncl:13
+```
+
 Read anywhere but in a value marked `gens.Init`, `gens.host` fails on every machine.
 
 ```scrut

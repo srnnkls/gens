@@ -263,6 +263,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_key_git_holds_nothing_at_has_no_setting() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(setting(here, "gens.unset").unwrap(), None);
+    }
+
+    #[test]
     fn a_short_form_is_written_out_as_phora_writes_it() {
         let forges = forges();
         for (name, host) in phora::config::builtin_forges() {
