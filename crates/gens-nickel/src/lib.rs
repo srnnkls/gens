@@ -18,6 +18,7 @@ pub mod lock;
 mod lookups;
 mod nickel;
 mod outputs;
+mod parts;
 pub mod project;
 mod proposals;
 mod recorded;

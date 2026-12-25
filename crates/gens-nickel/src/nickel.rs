@@ -298,6 +298,14 @@ impl Nickel {
         self.context.import_resolver.sources.files().source(file)
     }
 
+    /// The number of the line a span starts on.
+    pub(crate) fn line(&self, at: RawSpan) -> usize {
+        self.text(at.src_id)[..at.start.to_usize()]
+            .matches('\n')
+            .count()
+            + 1
+    }
+
     /// Whether a file Nickel loaded imports the one at `path`, in any format.
     pub(crate) fn imports(&self, path: &Path) -> bool {
         let hub = &self.context.import_resolver;

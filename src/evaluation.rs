@@ -247,7 +247,7 @@ fn load(
             keep_marks(&mut imports.nickel, key.as_str(), dir, &sources(dir)?)?;
         }
     }
-    let loaded = Loaded::new(imports.nickel, root)?;
+    let loaded = Loaded::new(imports.nickel, root, &graph::packages(&imports.graph))?;
     Ok((imports.graph, imports.read, loaded))
 }
 

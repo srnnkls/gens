@@ -82,21 +82,24 @@ pub fn merged(path: &Path, unsaved: Option<&String>) -> Result<BTreeSet<Entry>> 
         .map_err(Error::of_declaration)
 }
 
-/// The packages a file's top level merges by name, through `let` bodies and both sides of `&`.
+/// The packages a file's top level merges by name.
 fn merged_in(ast: &Ast<'_>) -> BTreeSet<Entry> {
-    let mut merged = BTreeSet::new();
-    operands(ast, &mut merged);
-    merged
+    operands(ast).into_iter().map(|(entry, _)| entry).collect()
 }
 
-fn operands(ast: &Ast<'_>, into: &mut BTreeSet<Entry>) {
+/// What a file's top level merges by name and where, through `let` bodies and both sides of `&`.
+pub(crate) fn operands(ast: &Ast<'_>) -> Vec<(Entry, TermPos)> {
     match &ast.node {
-        Node::Let { body, .. } => operands(body, into),
+        Node::Let { body, .. } => operands(body),
         Node::PrimOpApp {
             op: PrimOp::Merge(_),
             args,
-        } => args.iter().for_each(|arg| operands(arg, into)),
-        _ => into.extend(nickel::accessed(ast).and_then(Entry::at)),
+        } => args.iter().flat_map(operands).collect(),
+        _ => nickel::accessed(ast)
+            .and_then(Entry::at)
+            .map(|entry| (entry, ast.pos))
+            .into_iter()
+            .collect(),
     }
 }
 

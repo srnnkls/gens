@@ -202,6 +202,10 @@ puts it back under management.
 
 Two packages writing the same value is an error, and the sync names both.
 
+`gens.ncl` merges a package whole. A field of one merged by itself, `& loqui.git.hk`, would lose its
+name and leave out the rest, so gens refuses it and names the package to merge. Read as a value, as
+in `let steps = loqui.git.hk.hooks in`, such a path stays legal.
+
 A setting nothing reads is an error too, as one at a path a package has since renamed. The sync
 names each with its line, and the path it likely means where one package holds it:
 

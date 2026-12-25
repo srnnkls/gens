@@ -50,6 +50,18 @@ impl Entry {
     pub fn registry(&self) -> &RegistryName {
         &self.registry
     }
+
+    /// Its path in the registry.
+    #[must_use]
+    pub fn path(&self) -> &FieldPath {
+        &self.path
+    }
+
+    /// The registry's own field holding it; none when it is one itself.
+    #[must_use]
+    pub fn holder(&self) -> Option<Self> {
+        (!self.path.is_top_level()).then(|| Self::of(self.registry.clone(), self.path.first()))
+    }
 }
 
 impl fmt::Display for Entry {
@@ -107,6 +119,14 @@ mod tests {
             entry("a b", None).unwrap_err().to_string(),
             r#""a b": name its registry, as `loqui."a b"`, or declare one with --git or --path"#
         );
+    }
+
+    #[test]
+    fn a_package_holds_every_field_below_it() {
+        let git = Entry::of("loqui".into(), "git");
+        let hooks = Entry::at("loqui.git.hk.hooks".parse().unwrap()).unwrap();
+        assert_eq!(hooks.holder(), Some(git.clone()));
+        assert_eq!(git.holder(), None);
     }
 
     #[test]

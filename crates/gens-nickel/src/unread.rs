@@ -87,7 +87,7 @@ pub(crate) fn refusal(
             let message = format!(
                 "{}, set in {DECLARATION}:{}: no package declares {}{hint}",
                 dotted(&setting.path),
-                line(nickel, setting.at),
+                nickel.line(setting.at),
                 dotted(&setting.path[..1]),
             );
             (message, setting.at)
@@ -306,13 +306,6 @@ fn at(nickel: &mut Nickel, record: &NickelValue, path: &[&str]) -> Option<Nickel
         value = nickel.shallow(inner).ok()?;
     }
     Some(value)
-}
-
-fn line(nickel: &Nickel, at: RawSpan) -> usize {
-    nickel.text(at.src_id)[..at.start.to_usize()]
-        .matches('\n')
-        .count()
-        + 1
 }
 
 fn dotted(path: &[String]) -> String {

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gens_git::Store;
 use gens_nickel::{INDEX, MANIFEST, lock, manifest_in};
+use gens_project::Entry;
 use gens_registries::{
     CORE, Contents, Dir, Entries, Graph, Inside, Moved, Naming, Pins, Project, Registry,
     RegistryKey, RegistryName, Roots, Scope, Step,
@@ -154,4 +155,22 @@ pub(crate) fn indexed(graph: &Graph) -> BTreeMap<&Path, &BTreeMap<String, Inside
             Entries::Index => None,
         })
         .collect()
+}
+
+/// The packages named by the manifests of the registries `gens.ncl` declares.
+pub(crate) fn packages(graph: &Graph) -> BTreeSet<Entry> {
+    let mut packages = BTreeSet::new();
+    for (key, found) in graph.iter().filter(|(key, _)| graph.declares(key)) {
+        match &found.entries {
+            Entries::Packages(entries) => {
+                packages.extend(
+                    entries
+                        .keys()
+                        .map(|name| Entry::of(key.as_str().into(), name)),
+                );
+            }
+            Entries::Index => {}
+        }
+    }
+    packages
 }
