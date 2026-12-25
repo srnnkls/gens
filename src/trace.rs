@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use gens_editor::Drafts;
 use gens_formats::InMemory;
 use gens_nickel::state;
 use gens_outputs::{Address, Basis, HeldFile, Trace, TraceStep, Tracing};
 use gens_registries::FilePath;
 
 use crate::Result;
-use crate::evaluation::Drafts;
 use crate::paths;
 use crate::sync;
 
@@ -19,7 +19,7 @@ use crate::sync;
 /// editor holds it; `drafts` for the Nickel files an editor holds.
 pub(crate) fn trace(
     root: &Path,
-    basis: &Basis<'_>,
+    basis: &Basis,
     address: &Address,
     held: Option<&str>,
     drafts: &Drafts,
@@ -99,7 +99,7 @@ mod tests {
         let declaration = Declaration::combine([output.claims(None)], places)?;
         fs::write(paths::under(dir.path(), &address.file), disk)?;
         store::save(dir.path(), state)?;
-        let basis = Basis::Evaluated(&declaration);
+        let basis = Basis::Evaluated(declaration);
         let trace = trace(dir.path(), &basis, &address, unsaved, &Drafts::new())?;
         let terminal = Terminal {
             trace: &trace,
