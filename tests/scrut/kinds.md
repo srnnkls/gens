@@ -500,7 +500,7 @@ NOTES.md, written whole
 ## What trace tells while gens.ncl does not evaluate
 
 It then answers from what the last sync recorded: what the file still holds as gens wrote it, and
-what the project edited.
+what the project edited or deleted.
 
 ```scrut
 $ cp declared.ncl gone/gens.ncl && echo '& {' >> gone/gens.ncl && for at in app.toml#port app.toml#name run.sh NOTES.md; do gens -C gone trace "$at" | sed -n 1,2p; done
@@ -526,6 +526,32 @@ NOTES.md, written whole
   seeded by gens, the project's since
 ```
 
+```scrut
+$ echo 'port = 80' > gone/app.toml && rm gone/run.sh gone/NOTES.md && for at in app.toml#port app.toml#host app.toml#name run.sh NOTES.md; do gens -C gone trace "$at" | grep -v 'does not evaluate'; done
+app.toml#port = 80
+  as gens wrote it
+  default  none, no registry entry provides the package
+  path     own.outputs."app.toml".port, kept in sync
+app.toml#host, not in the file
+  deleted since gens wrote it; gens would write the package's version
+  default  none, no registry entry provides the package
+  path     own.outputs."app.toml".host, kept in sync
+  to write the package's version again, run gens sync --replace
+app.toml#name, not in the file
+  seeded by gens, the project's since
+  default  none, no registry entry provides the package
+  path     own.outputs."app.toml".name, seeded once
+run.sh, written whole
+  deleted since gens wrote it; gens would write the package's version
+  default  none, no registry entry provides the package
+  path     own.outputs."run.sh", kept in sync
+  to write the package's version again, run gens sync --replace
+NOTES.md, written whole
+  seeded by gens, the project's since
+  default  none, no registry entry provides the package
+  path     own.outputs."NOTES.md", seeded, gens's until the project edits it
+```
+
 A file that keeps its edits merged stays so:
 
 ```scrut
@@ -533,4 +559,13 @@ $ mkdir merged && echo '{ own.outputs."run.sh" = "go\n" }' > merged/gens.ncl && 
 run.sh: created, from no registry entry
 run.sh, written whole
   the project's edits, merged with what gens writes
+```
+
+```scrut
+$ rm merged/run.sh && gens -C merged trace run.sh | grep -v 'does not evaluate'
+run.sh, written whole
+  deleted since gens wrote it; gens would write the package's version
+  default  none, no registry entry provides the package
+  path     own.outputs."run.sh", merged with the project's edits
+  to write the package's version again, run gens sync --replace
 ```

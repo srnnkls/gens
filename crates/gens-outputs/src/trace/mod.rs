@@ -14,7 +14,7 @@ use crate::held::{HeldFile, HeldValues};
 use crate::origin::{Lineage, Provenance, Reach, Source};
 use crate::output::{Definition, Proposal, Setting};
 use crate::places::Places;
-use crate::state::{Acquired, Kept, State, Written, WrittenUnit, WrittenValues};
+use crate::state::{Acquired, Kept, State, TextHash, Written, WrittenUnit, WrittenValues};
 use crate::sync::{self, Settle, SyncError, UnitChange, UnitConflict};
 use crate::target;
 use crate::text::{PlannedText, TextChange, TextConflict, TextStep, WholeFile, Wrote};
@@ -412,7 +412,7 @@ impl<'a> Reader<'a> {
         let recorded = written.and_then(|written| written.units.get(unit));
         let entry = recorded.map(|recorded| &recorded.entry);
         let standing = match (self.declaration, change) {
-            (None, change) => recorded_standing(change, entry),
+            (None, change) => recorded_standing(change, entry, held),
             (Some(_), Some(change)) => changed_standing(change),
             (Some(_), None) => UnitStanding::Shared(standing(entry)),
         };
@@ -495,10 +495,9 @@ impl<'a> Reader<'a> {
             ),
             (None, None) => return None,
         };
-        let edited = kept.is_none_or(|kept| planned.read != Some(kept.hash()));
         let standing = match planned.decision.change() {
             Some(change) if self.declaration.is_some() => text_standing(change),
-            change => recorded_text_standing(change, kept, edited),
+            change => recorded_text_standing(change, kept, planned.read),
         };
         Some(TextPart {
             standing,
@@ -584,29 +583,27 @@ fn standing(entry: Option<&Entry>) -> Standing {
 }
 
 /// Where a unit stands by the record alone: an empty declaration removes what still holds what
-/// gens wrote and leaves the rest.
-fn recorded_standing(change: Option<&UnitChange>, entry: Option<&Entry>) -> UnitStanding {
+/// gens wrote and leaves the rest, edited or deleted as the file `held` something there or not.
+fn recorded_standing(
+    change: Option<&UnitChange>,
+    entry: Option<&Entry>,
+    held: Option<&Value>,
+) -> UnitStanding {
     UnitStanding::Shared(match entry {
         Some(Entry::Seeded { .. }) => Standing::Seeded,
         Some(Entry::Owned { .. }) | None => match change {
             Some(UnitChange::Removed) => Standing::Written,
-            Some(UnitChange::Conflict(UnitConflict::Deleted)) => Standing::Deleted,
             None
             | Some(
                 UnitChange::Created
                 | UnitChange::Replaced
                 | UnitChange::Released
                 | UnitChange::Forced(_)
-                | UnitChange::Conflict(
-                    UnitConflict::Edited
-                    | UnitConflict::Foreign
-                    | UnitConflict::Commented
-                    | UnitConflict::Duplicate
-                    | UnitConflict::Misplaced
-                    | UnitConflict::Unhashable
-                    | UnitConflict::Refused(_),
-                ),
-            ) => Standing::Edited,
+                | UnitChange::Conflict(_),
+            ) => match held {
+                Some(_) => Standing::Edited,
+                None => Standing::Deleted,
+            },
         },
     })
 }
@@ -644,10 +641,14 @@ fn changed_standing(change: &UnitChange) -> UnitStanding {
 fn recorded_text_standing(
     change: Option<TextChange>,
     kept: Option<&Kept>,
-    edited: bool,
+    read: Option<TextHash>,
 ) -> TextStanding {
+    let edited = kept.is_none_or(|kept| read != Some(kept.hash()));
     let unchanged = match kept {
         Some(Kept::Seeded(_)) if edited => return TextStanding::Shared(Standing::Seeded),
+        Some(Kept::Written(_) | Kept::Adopted(_) | Kept::Merged(_)) if read.is_none() => {
+            return TextStanding::Shared(Standing::Deleted);
+        }
         Some(Kept::Merged(_)) if edited => return TextStanding::Merged,
         Some(Kept::Written(_) | Kept::Adopted(_) | Kept::Seeded(_) | Kept::Merged(_)) => {
             Standing::Written
