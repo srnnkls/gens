@@ -8,9 +8,9 @@ use std::path::Path;
 
 use gens_formats::InMemory;
 use gens_outputs::{
-    Acquired, Carried, Change, DataFormat, Decided, Declaration, Ended, Found, HeldFile, Holds,
-    Kept, Keys, Origin, Output, OutputFile, OutputUnit, OutputValues, Places, Planned, Policy,
-    ProjectFile, Reach, Refusal, Settle, Source, State, Stop, Sync, TakeStep, TextHash, TextStep,
+    Acquired, Carried, Change, DataFormat, Declaration, Ended, Found, HeldFile, Holds, Kept, Keys,
+    Origin, Output, OutputFile, OutputUnit, OutputValues, Places, Planned, Policy, ProjectFile,
+    Reach, Refusal, Settle, Source, State, Stop, Sync, SyncStep, TakeStep, TextHash, TextStep,
     UnitSite, Value, Writes, Written, WrittenText, WrittenValues,
 };
 
@@ -79,7 +79,7 @@ fn refusing<const N: usize, const M: usize>(
 /// What a sync comes to, by the plans of its files.
 struct Synced<'a> {
     planned: Vec<Planned>,
-    decided: Decided<'a>,
+    step: SyncStep<'a>,
 }
 
 /// Syncs a project holding the `held` files, by their paths and texts.
@@ -95,24 +95,22 @@ fn sync<'a, const N: usize>(
     let sync = Sync::new(declared, state, settle)?;
     let (targets, unwritable) = sync.targets();
     assert_eq!(unwritable, None);
-    let (mut planned, mut taken, mut held) = (Vec::new(), Vec::new(), BTreeMap::new());
+    let (mut planned, mut taken) = (Vec::new(), Vec::new());
     for target in targets {
         let bytes = bytes(&target.file);
         let mut step = sync.take(target);
         let (target, from) = loop {
             match step {
-                TakeStep::Look(taking) => {
-                    let file = InMemory::read(root, taking.target(), bytes)?;
+                TakeStep::Look { target, next } => {
+                    let file = InMemory::read(root, &target, bytes)?;
                     let offer = file.offer()?;
-                    let record = file.adopt(&taking.chosen(&offer))?;
-                    step = taking.recorded(&offer, record)?;
+                    let record = file.adopt(&next.chosen(&offer))?;
+                    step = next.recorded(&offer, record)?;
                 }
                 TakeStep::Done { target, taken } => break (target, taken),
             }
         };
         let plan = InMemory::read(root, &target, bytes)?.plan()?;
-        let values = gens_formats::held(plan.format, bytes, &sync.asked(&plan))?;
-        held.insert(plan.file.clone(), values);
         planned.push(plan);
         taken.push(from);
     }
@@ -122,18 +120,25 @@ fn sync<'a, const N: usize>(
             executable: false,
         });
         match whole.decide(held, settle) {
-            TextStep::Decided(planned) => Some(planned),
-            TextStep::Lost(_) => None,
+            TextStep::Decided { planned } => Some(planned),
+            TextStep::Find { .. } => None,
         }
     });
-    let decided = sync.decide(Found {
+    let step = sync.planned(Found {
         planned: planned.clone(),
         texts: texts.collect(),
         taken,
-        held,
         absent: BTreeSet::new(),
     })?;
-    Ok(Synced { planned, decided })
+    let SyncStep::LookUp { asked, next } = step else {
+        return Ok(Synced { planned, step });
+    };
+    let held = asked.into_iter().map(|asked| {
+        let values = gens_formats::held(asked.format, bytes(&asked.file), &asked.units)?;
+        Ok((asked.file, values))
+    });
+    let step = next.found(&held.collect::<Result<_, Box<dyn Error>>>()?)?;
+    Ok(Synced { planned, step })
 }
 
 /// How a sync ends that writes the values of the `carried` files alone, and every file written
@@ -143,7 +148,7 @@ fn ended<const N: usize>(
     carried: [&str; N],
     stopped: Option<Stop>,
 ) -> Result<Ended, Box<dyn Error>> {
-    let Decided::Ready { writes, .. } = synced.decided else {
+    let SyncStep::Ready { writes, .. } = synced.step else {
         return Err("conflicts".into());
     };
     let Writes { texts, records } = *writes;
@@ -266,10 +271,10 @@ fn what_keep_set_is_recorded_though_another_value_conflicts() -> TestResult {
             ]),
         ),
     ] {
-        let Decided::Conflicted {
+        let SyncStep::Conflicted {
             changes,
             recorded: state,
-        } = sync(&declared, &state, &settle, held)?.decided
+        } = sync(&declared, &state, &settle, held)?.step
         else {
             return Err("no conflict".into());
         };

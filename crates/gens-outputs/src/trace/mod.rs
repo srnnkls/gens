@@ -61,6 +61,27 @@ pub struct ValuesTracing<'a> {
     file: ValuesFile<'a>,
 }
 
+/// An address whose file is planned; it waits for the values the file holds.
+#[derive(Debug)]
+#[must_use]
+pub struct PlannedTracing<'a> {
+    tracing: ValuesTracing<'a>,
+    planned: Planned,
+}
+
+/// Where a trace stands that knows the plan of its file.
+#[derive(Debug)]
+#[must_use]
+pub enum TraceStep<'a> {
+    /// Look up what the file holds.
+    LookUp {
+        /// The units.
+        asked: sync::Asked,
+        /// Takes the values.
+        next: PlannedTracing<'a>,
+    },
+}
+
 /// A file written whole, to trace by its text.
 #[derive(Debug)]
 pub struct TextTracing<'a> {
@@ -797,7 +818,7 @@ impl<'a> Tracing<'a> {
     }
 }
 
-impl ValuesTracing<'_> {
+impl<'a> ValuesTracing<'a> {
     /// The values to plan in the file.
     ///
     /// # Errors
@@ -807,40 +828,58 @@ impl ValuesTracing<'_> {
         self.file.target()
     }
 
+    /// Goes on once the file is `planned`.
+    pub fn planned(self, planned: Planned) -> TraceStep<'a> {
+        TraceStep::LookUp {
+            asked: sync::Asked {
+                file: planned.file.clone(),
+                format: planned.format,
+                units: self.asked(&planned),
+            },
+            next: PlannedTracing {
+                tracing: self,
+                planned,
+            },
+        }
+    }
+
     /// The units whose values in the file the trace has to know, once the file is planned.
-    #[must_use]
-    pub fn asked(&self, planned: &Planned) -> BTreeSet<UnitPath> {
+    fn asked(&self, planned: &Planned) -> BTreeSet<UnitPath> {
         let units = planned.outcomes.keys();
         let units = units.filter_map(|key| UnitPath::try_from(key).ok());
         let mut asked: BTreeSet<UnitPath> = units.filter(|unit| self.asked.covers(unit)).collect();
         asked.extend(self.file.claimed.map_or_default(sync::crowding));
         asked
     }
+}
 
+impl PlannedTracing<'_> {
     /// Traces every value the address covers by the plan of the next sync, or by the record of
     /// the last when the project does not evaluate.
     ///
     /// # Errors
     ///
     /// Fails for an address that covers no value gens writes.
-    pub fn trace(self, planned: &Planned, held: &HeldValues) -> Result<Trace<Offset>, TraceError> {
-        let ValuesFile { claimed, last, .. } = self.file;
+    pub fn found(self, held: &HeldValues) -> Result<Trace<Offset>, TraceError> {
+        let Self { tracing, planned } = self;
+        let ValuesTracing { asked, file } = tracing;
+        let ValuesFile { claimed, last, .. } = file;
         let refused = match claimed {
             Some(claimed) => sync::refused(claimed, last, held)?,
             None => BTreeMap::new(),
         };
-        let reader = self.asked.reader();
-        let units = sync::unit_changes(planned, &refused, last)?.into_iter();
+        let reader = asked.reader();
+        let units = sync::unit_changes(&planned, &refused, last)?.into_iter();
         let parts: Vec<UnitPart<Offset>> = units
-            .filter(|(unit, _)| self.asked.covers(unit))
+            .filter(|(unit, _)| asked.covers(unit))
             .map(|(unit, change)| {
                 reader.unit(&planned.file, &unit, change.as_ref(), held.at(&unit))
             })
             .collect();
         if parts.is_empty() {
-            return Err(TraceError::NotOwned(self.asked.address.clone()));
+            return Err(TraceError::NotOwned(asked.address.clone()));
         }
-        Ok(self.asked.trace(Parts::Units(parts)))
+        Ok(asked.trace(Parts::Units(parts)))
     }
 }
 
@@ -852,8 +891,8 @@ impl TextTracing<'_> {
     /// Fails for a file that no package declares and no sync recorded.
     pub fn trace(self, held: Option<HeldFile>) -> Result<Trace<Offset>, TraceError> {
         let planned = match self.file.decide(held, &Settle::Leave) {
-            TextStep::Decided(planned) => planned,
-            TextStep::Lost(lost) => lost.found(None),
+            TextStep::Decided { planned } => planned,
+            TextStep::Find { next, .. } => next.found(None),
         };
         let part = self.asked.reader().whole(&planned);
         let part = part.ok_or(TraceError::NothingWritten(planned.file))?;
