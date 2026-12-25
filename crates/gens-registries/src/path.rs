@@ -6,15 +6,19 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
 
+/// The path from a directory to itself or to something below it.
+#[derive(Debug, Clone)]
+pub struct Below(String);
+
 /// A directory below another one, by its path from there. `in/core` and `in//core/` are one
 /// directory.
-#[derive(Debug, Clone)]
-pub struct Inside(String);
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Inside(Below);
 
 /// A path that names no directory below the one it starts from.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("`{0}` is no directory inside")]
-pub struct Outside(String);
+pub struct Outside(pub String);
 
 /// The path of a directory, absolute or from the directory of the file naming it.
 #[derive(Debug, Clone)]
@@ -52,11 +56,66 @@ fn steps(path: &[u8]) -> impl Iterator<Item = &[u8]> {
         .filter(|step| !step.is_empty() && *step != b".")
 }
 
-impl Inside {
+impl Below {
     /// The path as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// The extension of the name it ends in.
+    #[must_use]
+    pub fn extension(&self) -> Option<&str> {
+        let mut steps = self.0.split('/').rev();
+        let name = steps.find(|step| !matches!(*step, "" | "."))?;
+        let (stem, extension) = name.rsplit_once('.')?;
+        (!stem.is_empty()).then_some(extension)
+    }
+}
+
+impl TryFrom<String> for Below {
+    type Error = Outside;
+
+    fn try_from(path: String) -> Result<Self, Outside> {
+        let anchored = path.starts_with('/') || path == "." || path.starts_with("./");
+        if anchored || steps(path.as_bytes()).any(|step| step == b"..") {
+            return Err(Outside(path));
+        }
+        Ok(Self(path))
+    }
+}
+
+impl Ord for Below {
+    fn cmp(&self, other: &Self) -> Ordering {
+        steps(self.0.as_bytes()).cmp(steps(other.0.as_bytes()))
+    }
+}
+
+impl PartialOrd for Below {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Below {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Below {}
+
+impl fmt::Display for Below {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Inside {
+    /// The path as written.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
     }
 }
 
@@ -64,39 +123,17 @@ impl TryFrom<String> for Inside {
     type Error = Outside;
 
     fn try_from(path: String) -> Result<Self, Outside> {
-        let anchored = path.starts_with('/') || path == "." || path.starts_with("./");
-        let below = steps(path.as_bytes()).next().is_some()
-            && steps(path.as_bytes()).all(|step| step != b"..");
-        if anchored || !below {
-            return Err(Outside(path));
+        let below = Below::try_from(path)?;
+        if steps(below.0.as_bytes()).next().is_none() {
+            return Err(Outside(below.0));
         }
-        Ok(Self(path))
+        Ok(Self(below))
     }
 }
-
-impl Ord for Inside {
-    fn cmp(&self, other: &Self) -> Ordering {
-        steps(self.0.as_bytes()).cmp(steps(other.0.as_bytes()))
-    }
-}
-
-impl PartialOrd for Inside {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl PartialEq for Inside {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
-}
-
-impl Eq for Inside {}
 
 impl fmt::Display for Inside {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        self.0.fmt(f)
     }
 }
 
@@ -170,7 +207,7 @@ impl Dir {
     /// A directory inside this one.
     #[must_use]
     pub fn join(&self, inside: &Inside) -> Self {
-        Self::of(steps(&self.0).chain(steps(inside.0.as_bytes())))
+        Self::of(steps(&self.0).chain(steps(inside.as_str().as_bytes())))
     }
 
     /// The directory a file here names by its path, each `..` taking back the step before it.
@@ -316,6 +353,32 @@ mod tests {
         }
         for path in ["", ".", "./core", "/core", "..", "../core", "in/../core"] {
             assert!(Inside::try_from(path.to_owned()).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_path_from_a_directory_may_name_that_directory_itself() {
+        for path in ["", "core", "in/./core/"] {
+            assert!(Below::try_from(path.to_owned()).is_ok(), "{path}");
+        }
+        for path in [".", "./core", "/", "/core", "..", "in/../core", "in/.."] {
+            assert!(Below::try_from(path.to_owned()).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn an_extension_follows_the_last_name_of_a_path() {
+        for (path, extension) in [
+            ("in/deny.toml", Some("toml")),
+            ("in/deny.toml/", Some("toml")),
+            ("in/deny.toml/.", Some("toml")),
+            ("a.tar.gz", Some("gz")),
+            ("in/.toml", None),
+            ("in.d/Makefile", None),
+            ("", None),
+        ] {
+            let below = Below::try_from(path.to_owned()).unwrap();
+            assert_eq!(below.extension(), extension, "{path}");
         }
     }
 

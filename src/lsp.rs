@@ -341,10 +341,10 @@ fn recorded(path: &Path) -> Result<Option<Record>> {
     let Some(root) = crate::root_of(path) else {
         return Ok(None);
     };
+    let state = state::load(&root)?;
     let Ok(file) = ProjectFile::within(&root, path) else {
         return Ok(None);
     };
-    let state = state::load(&root)?;
     let written = state.get(&file).cloned();
     let root = paths::dir(&root)?;
     Ok(written.map(|written| Record {

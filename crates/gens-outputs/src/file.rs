@@ -1,18 +1,19 @@
 //! Files inside the project.
 
 use std::fmt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
+use gens_registries::{Below, Outside};
 use meros::Format;
 
 /// A file inside the project, by its path relative to the root.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ProjectFile(PathBuf);
+pub struct ProjectFile(Below);
 
 /// A path that leads out of the project.
 #[derive(Debug, thiserror::Error)]
-#[error("{}: outside the project", .0.display())]
-pub struct FileError(PathBuf);
+#[error("{0}: outside the project")]
+pub struct FileError(String);
 
 impl ProjectFile {
     /// Parses a path relative to the project root.
@@ -20,50 +21,38 @@ impl ProjectFile {
     /// # Errors
     ///
     /// Fails for a path that leads out of the project.
-    pub fn parse(path: impl Into<PathBuf>) -> Result<Self, FileError> {
-        let path = path.into();
-        let inside = |component: Component<'_>| match component {
-            Component::Normal(_) => true,
-            Component::Prefix(_)
-            | Component::RootDir
-            | Component::CurDir
-            | Component::ParentDir => false,
-        };
-        if path.components().all(inside) {
-            Ok(Self(path))
-        } else {
-            Err(FileError(path))
-        }
+    pub fn parse(path: impl Into<String>) -> Result<Self, FileError> {
+        let below = Below::try_from(path.into());
+        below.map(Self).map_err(|Outside(path)| FileError(path))
     }
 
     /// The project file an absolute path below `root` names.
     ///
     /// # Errors
     ///
-    /// Fails for a path that does not lie below `root`.
+    /// Fails for a path that does not lie below `root` as text.
     pub fn within(root: &Path, file: &Path) -> Result<Self, FileError> {
-        let relative = file
-            .strip_prefix(root)
-            .map_err(|_| FileError(file.to_owned()))?;
-        Self::parse(relative)
+        let outside = || FileError(file.display().to_string());
+        let below = file.strip_prefix(root).ok().and_then(Path::to_str);
+        Self::parse(below.ok_or_else(outside)?)
     }
 
     /// The path relative to the root.
     #[must_use]
-    pub fn as_path(&self) -> &Path {
-        &self.0
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
     }
 
     /// The file's absolute path below `root`.
     #[must_use]
     pub fn under(&self, root: &Path) -> PathBuf {
-        root.join(&self.0)
+        root.join(self.as_str())
     }
 }
 
 impl fmt::Display for ProjectFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.display().fmt(f)
+        self.0.fmt(f)
     }
 }
 
@@ -94,7 +83,7 @@ impl DataFormat {
     ///
     /// Fails for a file gens writes no values into.
     pub fn of(file: &ProjectFile) -> Result<Self, NoFormat> {
-        match file.0.extension().and_then(|extension| extension.to_str()) {
+        match file.0.extension() {
             Some("toml") => Ok(Self::Toml),
             Some("json") => Ok(Self::Json),
             Some("jsonc") => Ok(Self::Jsonc),
