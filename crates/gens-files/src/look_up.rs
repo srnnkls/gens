@@ -2,12 +2,15 @@
 //! over the project honours its ignore files, and stays out of nested repositories other than
 //! declared submodules.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use gens_project::{Found, Lookups};
+use gens_project::{Found, GLOB, LeadsOut, LookupNames, PATHS};
+use gens_registries::Inside;
+use glob::{MatchOptions, Pattern};
 use ignore::{DirEntry, Walk, WalkBuilder};
 
 /// Directories no walk enters: git's, and gens's own.
@@ -16,6 +19,19 @@ const UNWALKED: [&str; 2] = [".git", ".gens"];
 /// Why the project's files could not be looked through.
 #[derive(Debug, thiserror::Error)]
 pub enum LookUpError {
+    /// A path or pattern that leads out of the project.
+    #[error(transparent)]
+    Outside(#[from] LeadsOut),
+    /// A pattern that cannot be read.
+    #[error("`{package}.\"{pattern}\"`: {why}")]
+    Malformed {
+        /// The package it is looked up in.
+        package: &'static str,
+        /// The pattern.
+        pattern: String,
+        /// What is wrong with it.
+        why: glob::PatternError,
+    },
     /// A file that cannot be read.
     #[error("{}: {why}", .file.display())]
     File {
@@ -29,20 +45,77 @@ pub enum LookUpError {
     Walk(#[from] ignore::Error),
 }
 
-/// What the files of the project at `root` hold of what packages look up. One walk serves every
-/// pattern, and reads only the files whose text one asks for.
+/// What is looked up inside a project.
+struct Lookups {
+    files: BTreeSet<Inside>,
+    texts: Vec<Pattern>,
+    paths: Vec<Pattern>,
+}
+
+impl TryFrom<LookupNames> for Lookups {
+    type Error = LookUpError;
+
+    fn try_from(names: LookupNames) -> Result<Self, LookUpError> {
+        let files = names.files.into_iter().map(gens_project::file_inside);
+        let patterns = |package, names: BTreeSet<String>| {
+            let patterns = names.into_iter().map(|name| pattern(package, name));
+            patterns.collect::<Result<_, _>>()
+        };
+        Ok(Self {
+            files: files.collect::<Result<_, _>>()?,
+            texts: patterns(GLOB, names.texts)?,
+            paths: patterns(PATHS, names.paths)?,
+        })
+    }
+}
+
+fn pattern(package: &'static str, name: String) -> Result<Pattern, LookUpError> {
+    let pattern = gens_project::Pattern::of(package, name)?;
+    Pattern::new(pattern.as_str()).map_err(|why| LookUpError::Malformed {
+        package,
+        pattern: pattern.as_str().to_owned(),
+        why,
+    })
+}
+
+/// `*` stays within one directory, `**` leads through any.
+fn matching<'p>(patterns: &'p [Pattern], path: &Path) -> impl Iterator<Item = &'p str> {
+    let options = MatchOptions {
+        require_literal_separator: true,
+        ..MatchOptions::new()
+    };
+    patterns
+        .iter()
+        .filter(move |pattern| pattern.matches_path_with(path, options))
+        .map(Pattern::as_str)
+}
+
+fn places<T: Default>(patterns: &[Pattern]) -> BTreeMap<String, T> {
+    let patterns = patterns.iter();
+    patterns
+        .map(|pattern| (pattern.as_str().to_owned(), T::default()))
+        .collect()
+}
+
+/// What the files of the project at `root` hold of the names packages look up. One walk serves
+/// every pattern, and reads only the files whose text one asks for.
 ///
 /// # Errors
 ///
-/// Fails for a file or a directory that cannot be read.
-pub fn look_up(root: &Path, lookups: &Lookups) -> Result<Found, LookUpError> {
-    let mut found = lookups.nothing();
-    for name in lookups.files() {
-        if let Some(text) = text(&root.join(name.as_str()))? {
-            found.files.insert(name.to_string(), text);
-        }
+/// Fails for a name that leads out of the project, a pattern that cannot be read, and a file or a
+/// directory that cannot be read.
+pub fn look_up(root: &Path, names: LookupNames) -> Result<Found, LookUpError> {
+    let lookups = Lookups::try_from(names)?;
+    let mut found = Found {
+        files: BTreeMap::new(),
+        texts: places(&lookups.texts),
+        paths: places(&lookups.paths),
+    };
+    for name in &lookups.files {
+        let text = text(&root.join(name.as_str()))?;
+        found.files.insert(name.to_string(), text);
     }
-    if !lookups.any_pattern() {
+    if lookups.texts.is_empty() && lookups.paths.is_empty() {
         return Ok(found);
     }
     for file in files(root) {
@@ -51,11 +124,11 @@ pub fn look_up(root: &Path, lookups: &Lookups) -> Result<Found, LookUpError> {
             continue;
         };
         let path = relative.to_string_lossy();
-        for pattern in lookups.paths_at(relative) {
+        for pattern in matching(&lookups.paths, relative) {
             let paths = found.paths.entry(pattern.to_owned()).or_default();
             paths.insert(path.clone().into_owned());
         }
-        let mut patterns = lookups.texts_at(relative).peekable();
+        let mut patterns = matching(&lookups.texts, relative).peekable();
         if patterns.peek().is_none() {
             continue;
         }
@@ -182,10 +255,6 @@ fn submodule(root: &Path, dir: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
-    use gens_project::LookupNames;
-
     use super::*;
 
     fn write(root: &Path, files: &[(&str, &str)]) {
@@ -222,7 +291,7 @@ mod tests {
             texts: named(["**/a.md"]),
             ..LookupNames::default()
         };
-        let found = look_up(root, &lookups.try_into().unwrap()).unwrap();
+        let found = look_up(root, lookups).unwrap();
         let texts: Vec<(&str, &str)> = found.texts["**/a.md"]
             .iter()
             .map(|(path, text)| (path.as_str(), text.as_str()))
@@ -248,11 +317,22 @@ mod tests {
             texts: named(["*.bin"]),
             paths: named(["*.bin", "*.rs"]),
         };
-        let found = look_up(root, &lookups.try_into().unwrap()).unwrap();
-        assert_eq!(found.files.into_keys().collect::<Vec<_>>(), ["go.mod"]);
+        let found = look_up(root, lookups).unwrap();
+        let held = |name: &str| found.files[name].as_deref();
+        assert_eq!(held("go.mod"), Some("module a"));
+        assert_eq!((held("a.bin"), held("gone")), (None, None));
         assert!(found.texts["*.bin"].is_empty());
         assert_eq!(found.paths["*.bin"], named(["a.bin"]));
         assert!(found.paths["*.rs"].is_empty());
+    }
+
+    #[test]
+    fn a_star_stays_within_a_directory() {
+        let texts = ["*/a.md", "**/a.md"].map(|text| Pattern::new(text).unwrap());
+        let at = |path: &str| matching(&texts, Path::new(path)).collect::<Vec<_>>();
+        assert_eq!(at("a.md"), ["**/a.md"]);
+        assert_eq!(at("x/a.md"), ["*/a.md", "**/a.md"]);
+        assert_eq!(at("x/y/a.md"), ["**/a.md"]);
     }
 
     #[test]

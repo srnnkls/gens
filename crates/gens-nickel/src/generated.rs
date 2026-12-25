@@ -21,8 +21,12 @@ pub fn lookups(found: &Found) -> Printed<[(&'static str, String); 3]> {
         .iter()
         .map(|(pattern, paths)| (pattern, Listed(paths)))
         .collect();
+    let files = found.files.iter();
+    let files: BTreeMap<&String, &String> = files
+        .filter_map(|(file, text)| Some((file, text.as_ref()?)))
+        .collect();
     Ok([
-        (FILES, data::print(&found.files)?),
+        (FILES, data::print(&files)?),
         (GLOB, data::print(&found.texts)?),
         (PATHS, data::print(&paths)?),
     ])

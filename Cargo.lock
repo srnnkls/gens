@@ -945,6 +945,8 @@ name = "gens-files"
 version = "0.4.4"
 dependencies = [
  "gens-project",
+ "gens-registries",
+ "glob",
  "ignore",
  "tempfile",
  "thiserror",
@@ -1003,7 +1005,6 @@ version = "0.4.4"
 dependencies = [
  "gens-outputs",
  "gens-registries",
- "glob",
  "thiserror",
 ]
 
