@@ -336,6 +336,21 @@ $ tail -n 5 noted/gens.ncl && cat noted/settings.jsonc
 }
 ```
 
+Any other flag leaves `gens.ncl` without an override.
+
+```scrut
+$ for settle in adopt merge replace; do mkdir "$settle" && echo '{ "ruler": 100 }' > "$settle/settings.jsonc" && gens -C "$settle" init --path ../tidy editor "--$settle" 2>&1; tail -n 1 "$settle/gens.ncl"; done
+gens.ncl: created
+settings.jsonc#ruler: conflict, 100 set outside gens; gens would write 80, tidy default; --keep keeps it, --replace replaces it
+& tidy.editor
+gens.ncl: created
+settings.jsonc#ruler: conflict, 100 set outside gens; gens would write 80, tidy default; --keep keeps it, --replace replaces it
+& tidy.editor
+gens.ncl: created
+settings.jsonc#ruler: 100 → 80, tidy default
+& tidy.editor
+```
+
 A `gens.ncl` that is a link stays one, and keeps the permissions of the file it names.
 
 ```scrut
