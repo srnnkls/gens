@@ -364,7 +364,7 @@ fn evaluated(root: &Path, drafts: &Drafts) -> Evaluation {
 
 /// The layout refusals a sync would report.
 fn refused(root: &Path, declaration: &Declaration) -> Result<Vec<Refused>> {
-    sync::refusals(root, declaration, &state::load(root)?)
+    sync::refusals(root, declaration, &state::load(root)?.unwrap_or_default())
 }
 
 /// What the last sync wrote into a file.
@@ -372,7 +372,7 @@ fn recorded(path: &Path) -> Result<Option<Record>> {
     let Some(root) = crate::root_of(path) else {
         return Ok(None);
     };
-    let state = state::load(&root)?;
+    let state = state::load(&root)?.unwrap_or_default();
     let Some(file) = paths::within(&root, path) else {
         return Ok(None);
     };

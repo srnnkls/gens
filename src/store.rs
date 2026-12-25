@@ -21,7 +21,12 @@ pub(crate) fn change_lock(root: &Path, change: &LockChange) -> Result<()> {
     }
 }
 
-pub(crate) fn save(root: &Path, state: &State) -> Result<()> {
+/// Records a state unless it is the one `recorded`: what else its file holds, as an older gens left
+/// it, goes with the next change.
+pub(crate) fn save(root: &Path, recorded: Option<&State>, state: &State) -> Result<()> {
+    if recorded == Some(state) {
+        return Ok(());
+    }
     change::replace(root, STATE, &state::text(state)?)
 }
 

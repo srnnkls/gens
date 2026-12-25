@@ -300,7 +300,7 @@ fn a_crowded_table_refuses_a_value_until_gens_wrote_all_it_holds() -> TestResult
         |last: Option<&WrittenValues>, text: Option<&str>| -> Result<bool, Box<dyn Error>> {
             let crowding = gens_outputs::crowding(claimed);
             let held = gens_formats::held(DataFormat::Toml, text.map(str::as_bytes), &crowding)?;
-            Ok(!gens_outputs::refused(claimed, last, &held)?.is_empty())
+            Ok(!gens_outputs::refused(claimed, last, &held).is_empty())
         };
     assert!(!refuses(None, None)?);
     assert!(!refuses(None, Some("lints.workspace = \"false\"\n"))?);

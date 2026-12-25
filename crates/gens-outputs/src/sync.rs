@@ -398,7 +398,7 @@ impl<'a> Sync<'a> {
             let held = held.get(file).unwrap_or(&nothing);
             let (claimed, last) = (self.declaration.values(file), self.state.values(file));
             let mut refused = match claimed {
-                Some(claimed) => refused(claimed, last, held)?,
+                Some(claimed) => refused(claimed, last, held),
                 None => BTreeMap::new(),
             };
             let outcomes = unit_changes(planned, &refused, last)?;
@@ -500,11 +500,9 @@ impl<'a> Sync<'a> {
         Ok(Some(WrittenValues {
             format,
             units,
-            unaddressed: BTreeMap::new(),
             comments: record.comments,
             made: record.made,
             registries,
-            containers: target::containers(declared, last),
             created,
         }))
     }
@@ -580,53 +578,43 @@ pub fn crowding(claimed: &ClaimedValues) -> BTreeSet<UnitPath> {
 
 /// The units a layout refuses to write now into a file, and why: a crowded refusal holds while
 /// the table holding the unit, one of those `crowding`, holds a value gens did not write.
-///
-/// # Errors
-///
-/// Fails for a record of something gens writes no value at.
+#[must_use]
 pub fn refused<'a>(
     claimed: &'a ClaimedValues,
     last: Option<&WrittenValues>,
     held: &HeldValues,
-) -> Result<BTreeMap<UnitPath, &'a str>, SyncError> {
+) -> BTreeMap<UnitPath, &'a str> {
     let mut refused = BTreeMap::new();
     for (unit, refusal) in &claimed.refused {
         let holds = match refusal.holds {
             Holds::Always => true,
-            Holds::WhileCrowded => crowded(held, unit, last)?,
+            Holds::WhileCrowded => crowded(held, unit, last),
         };
         if holds {
             refused.insert(unit.clone().into(), refusal.reason.as_str());
         }
     }
-    Ok(refused)
+    refused
 }
 
 /// Whether the table holding a unit holds a value besides it that gens did not write.
-fn crowded(
-    held: &HeldValues,
-    unit: &Keys,
-    last: Option<&WrittenValues>,
-) -> Result<bool, SyncError> {
+fn crowded(held: &HeldValues, unit: &Keys, last: Option<&WrittenValues>) -> bool {
     let Some(parent) = unit.parent() else {
-        return Ok(false);
+        return false;
     };
     let Some(table) = held.at(&parent.clone().into()) else {
-        return Ok(false);
+        return false;
     };
-    for key in last.into_iter().flat_map(|last| last.unaddressed.keys()) {
-        UnitPath::try_from(key)?;
-    }
     let written = |leaf: &UnitPath| {
         last.is_some_and(|last| last.units.keys().any(|written| written.covers(leaf)))
     };
     let mut leaves = Vec::new();
     leaves_of(parent, table, &mut leaves);
-    Ok(leaves
+    leaves
         .into_iter()
         .filter(|leaf| leaf != unit)
         .map(UnitPath::from)
-        .any(|leaf| !written(&leaf)))
+        .any(|leaf| !written(&leaf))
 }
 
 /// The paths of a value's leaves: what is not a table.

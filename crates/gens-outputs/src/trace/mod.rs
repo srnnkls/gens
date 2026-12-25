@@ -867,7 +867,7 @@ impl PlannedTracing<'_> {
         let ValuesTracing { asked, file } = tracing;
         let ValuesFile { claimed, last, .. } = file;
         let refused = match claimed {
-            Some(claimed) => sync::refused(claimed, last, held)?,
+            Some(claimed) => sync::refused(claimed, last, held),
             None => BTreeMap::new(),
         };
         let reader = asked.reader();
@@ -1571,11 +1571,9 @@ mod tests {
             let values = WrittenValues {
                 format: DataFormat::Toml,
                 units: BTreeMap::new(),
-                unaddressed: BTreeMap::new(),
                 comments: BTreeMap::new(),
                 made: BTreeSet::new(),
                 registries: BTreeMap::new(),
-                containers: BTreeMap::new(),
                 created,
             };
             let state = State::from_iter([(file("a.toml"), Written::Values(values))]);
