@@ -29,12 +29,12 @@ pub(crate) fn wanted(
     suggested: Option<NickelValue>,
 ) -> Wanted<Known> {
     Wanted {
-        path,
         doc: nickel::doc(&field).map(str::to_owned),
         contracts: contracts(&field),
         optional: nickel::is_optional(&field),
-        form: form(nickel, &field, suggested.clone()),
+        form: form(nickel, &path, &field, suggested.clone()),
         field: Known { field, suggested },
+        path,
     }
 }
 
@@ -99,7 +99,12 @@ impl Shape {
     }
 }
 
-fn form(nickel: &mut Nickel, field: &Field, suggested: Option<NickelValue>) -> Form {
+fn form(
+    nickel: &mut Nickel,
+    path: &FieldPath,
+    field: &Field,
+    suggested: Option<NickelValue>,
+) -> Form {
     match Shape::of(nickel, field) {
         Some(Shape::Choice(variants)) => Form::Choice {
             variants,
@@ -118,7 +123,7 @@ fn form(nickel: &mut Nickel, field: &Field, suggested: Option<NickelValue>) -> F
                 .unwrap_or_default(),
         },
         None => Form::Term {
-            suggested: shown(nickel, suggested),
+            suggested: shown(nickel, path, suggested),
         },
     }
 }
@@ -146,7 +151,7 @@ fn data(
         .filter(|data| data.as_record().is_some());
     let Some(record) = record else {
         return Ok(Data::Whole {
-            suggested: shown(nickel, suggested.filter(|_| same)),
+            suggested: shown(nickel, path, suggested.filter(|_| same)),
         });
     };
 
@@ -159,7 +164,8 @@ fn data(
     let mut given = BTreeMap::new();
     for (name, value) in suggested.iter().filter(|_| same) {
         if let Some(value) = evaluated(nickel, Some(value.clone())) {
-            given.insert((*name).to_owned(), project::evaluated(&value)?);
+            let value = project::evaluated(&path.child(name), &value)?;
+            given.insert((*name).to_owned(), value);
         }
     }
     let wanted = nickel::fields(&record)
@@ -193,10 +199,10 @@ fn evaluated(nickel: &mut Nickel, value: Option<NickelValue>) -> Option<NickelVa
     nickel.deep(value?).ok()
 }
 
-/// A value as Nickel on one line; empty where it does not evaluate.
-fn shown(nickel: &mut Nickel, value: Option<NickelValue>) -> String {
+/// The value at a path as Nickel on one line; empty where it does not evaluate.
+fn shown(nickel: &mut Nickel, path: &FieldPath, value: Option<NickelValue>) -> String {
     evaluated(nickel, value)
-        .and_then(|value| project::evaluated(&value).ok())
+        .and_then(|value| project::evaluated(path, &value).ok())
         .map_or_else(String::new, |term| term.to_string())
 }
 
@@ -368,6 +374,23 @@ mod tests {
                 "{asked:?}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_number_beyond_a_float_is_neither_suggested_nor_kept() -> TestResult {
+        use Answer::{Pick, Type};
+        let (_, offered) = asked("{ v | Number | default = 1e400 }", &[Type("80")])?;
+        assert_eq!(offered, ["p.v [p.v: Number, as Nickel] "]);
+        let record = r#"{
+            v | [| 'Size { most | Number, note | String } |]
+              | default = 'Size { most = 1e400, note = "" }
+        }"#;
+        let refused = asked(record, &[Pick("Size")]).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "p.v.most: the number lies beyond the range of a float"
+        );
         Ok(())
     }
 

@@ -4,7 +4,7 @@ use std::io;
 use std::path::PathBuf;
 
 use gens_editor::{Raised, Report};
-use gens_project::{MalformedPath, Unfillable};
+use gens_project::{FieldPath, MalformedPath, Unfillable};
 
 use crate::defaults::BadPackage;
 use crate::outputs::BadOutput;
@@ -33,6 +33,9 @@ pub enum Error {
     /// A value has no form as data.
     #[error(transparent)]
     NotData(#[from] serde_json::Error),
+    /// A value holds a number beyond the range of a float.
+    #[error("{}: the number lies beyond the range of a float", .0.dotted())]
+    TooLarge(FieldPath),
     /// The value asked for in a data file is none such a file holds.
     #[error(transparent)]
     Unit(#[from] BadUnit),
@@ -88,6 +91,7 @@ impl Error {
             Self::Unread { .. }
             | Self::Unplaced(_)
             | Self::NotData(_)
+            | Self::TooLarge(_)
             | Self::Unit(_)
             | Self::Manifest(_)
             | Self::Package(_)
