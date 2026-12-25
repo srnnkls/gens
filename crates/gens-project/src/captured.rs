@@ -125,9 +125,8 @@ impl FromHost {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
+    use crate::fixture::text;
 
     fn year(optional: bool) -> FromHost {
         FromHost {
@@ -146,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_default_fills_its_value() {
-        let Ok(Filled::Set(captured)) = year(false).filled(Ok(json!("2026").into())) else {
+        let Ok(Filled::Set(captured)) = year(false).filled(Ok(text("2026"))) else {
             panic!("not filled");
         };
         assert_eq!(

@@ -213,7 +213,31 @@ pub(crate) fn evaluated(value: &NickelValue) -> Result<Term> {
             .collect::<Result<_>>()
             .map(Term::Array);
     }
-    Ok(serde_json::to_value(value)?.into())
+    Ok(exported(serde_json::to_value(value)?))
+}
+
+fn exported(data: serde_json::Value) -> Term {
+    match data {
+        serde_json::Value::Null => Term::Null,
+        serde_json::Value::Bool(boolean) => Term::Boolean(boolean),
+        serde_json::Value::Number(number) => match number.as_i128() {
+            Some(integer) => Term::Integer(integer),
+            None => number
+                .as_f64()
+                .and_then(|float| float.try_into().ok())
+                .map_or(Term::Null, Term::Float),
+        },
+        serde_json::Value::String(text) => Term::Text(text),
+        serde_json::Value::Array(items) => Term::Array(items.into_iter().map(exported).collect()),
+        serde_json::Value::Object(fields) => {
+            let fields = fields.into_iter();
+            Term::Record(
+                fields
+                    .map(|(name, value)| (name, exported(value)))
+                    .collect(),
+            )
+        }
+    }
 }
 
 #[cfg(test)]

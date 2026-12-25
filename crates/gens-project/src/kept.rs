@@ -55,21 +55,20 @@ pub fn keep(held: impl IntoIterator<Item = Held>) -> (Vec<Kept>, Settings) {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
+    use crate::fixture::text;
 
     #[test]
     fn one_field_keeps_the_first_of_its_values() {
-        let held = |address: &str, at: &str, value: serde_json::Value| Held {
+        let held = |address: &str, at: &str, value: Term| Held {
             address: address.parse().unwrap(),
             at: at.parse().unwrap(),
-            value: value.into(),
+            value,
         };
         let (kept, settings) = keep([
-            held("a.toml#width", "format.width", json!(100)),
-            held("b.toml#width", "format.width", json!(120)),
-            held("NOTES.md", "format.my notes", json!("mine\n")),
+            held("a.toml#width", "format.width", Term::Integer(100)),
+            held("b.toml#width", "format.width", Term::Integer(120)),
+            held("NOTES.md", "format.my notes", text("mine\n")),
         ]);
         let kept: Vec<String> = kept.iter().map(Kept::to_string).collect();
         assert_eq!(

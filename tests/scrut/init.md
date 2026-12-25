@@ -925,6 +925,39 @@ $ tail -n 5 hosting/gens.ncl && cat hosting/hosts.json
 }
 ```
 
+A value of any other kind is written as Nickel reads it, a number in full.
+
+```scrut
+$ mkdir -p kinds/limits && echo '{ name = "kinds", packages.limits = "limits" }' > kinds/gens.ncl
+```
+
+```scrut
+$ cat > kinds/limits/main.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   limits = {
+>     values | gens.Init | default = {
+>       least = -3,
+>       most = 18446744073709551615,
+>       more = 1e21,
+>       rates = [1.5, 1 / 3, 2.0, -0.0],
+>       "no one" = null,
+>       strict = true,
+>       around = [[], {}],
+>     },
+>     outputs."limits.json" = { strict = limits.values.strict },
+>   },
+> }
+> NCL
+```
+
+```scrut
+$ mkdir limited && gens -C limited init --path ../kinds limits | sed 's/: set in .*//'
+gens.ncl: created
+limits.values = { around = [ [], {} ], least = -3, more = 1000000000000000000000, most = 18446744073709551615, "no one" = null, rates = [ 1.5, 0.3333333333333333, 2, 0 ], strict = true }
+limits.json#strict: created true, set in gens.ncl:28
+```
+
 `PATH:=TERM` sets a value as Nickel, where `PATH=VALUE` sets a string.
 
 ```scrut
