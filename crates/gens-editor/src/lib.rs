@@ -1,14 +1,13 @@
 //! What an editor shows of a project: the errors of evaluating it, and where the values in its
 //! files come from.
 
-#![forbid(
-    unsafe_code,
-    clippy::disallowed_methods,
-    clippy::disallowed_types,
-    clippy::print_stdout,
-    clippy::print_stderr
-)]
-#![deny(clippy::wildcard_enum_match_arm)]
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(missing_debug_implementations)]
+
+extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 mod diagnostic;
 #[cfg(test)]
