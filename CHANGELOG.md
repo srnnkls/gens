@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.7](https://github.com/srnnkls/gens/compare/v0.4.6...v0.4.7) - 2026-12-26
+
+### Miscellaneous Tasks
+
+- Build the macOS releases on the mini ([#116](https://github.com/srnnkls/gens/pull/116))
+- Extend loqui's license list instead of repeating it ([#114](https://github.com/srnnkls/gens/pull/114))
+
+
 ## [0.4.6](https://github.com/srnnkls/gens/compare/v0.4.5...v0.4.6) - 2026-12-26
 
 ### Features
