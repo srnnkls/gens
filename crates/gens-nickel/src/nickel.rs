@@ -313,6 +313,12 @@ impl Nickel {
         self.context.import_resolver.sources.files().source(file)
     }
 
+    /// The file a span lies in.
+    pub(crate) fn file(&self, at: RawSpan) -> &Path {
+        let files = self.context.import_resolver.sources.files();
+        Path::new(files.name(at.src_id))
+    }
+
     /// The number of the line a span starts on.
     pub(crate) fn line(&self, at: RawSpan) -> usize {
         self.text(at.src_id)[..at.start.to_usize()]

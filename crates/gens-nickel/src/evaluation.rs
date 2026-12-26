@@ -48,6 +48,9 @@ impl Loaded {
         if let Some(parts) = parts::refusal(&mut nickel, root, packages)? {
             return Err(parts.into());
         }
+        if let Some(outputs) = parts::unnamed(&mut nickel, &declaration) {
+            return Err(outputs.into());
+        }
         Ok(Self {
             nickel,
             root: root.to_owned(),
