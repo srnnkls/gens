@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.6](https://github.com/srnnkls/gens/compare/v0.4.5...v0.4.6) - 2026-12-26
+
+### Features
+
+- Leave inputs and outputs out of a package written whole ([#107](https://github.com/srnnkls/gens/pull/107))
+
+### Bug Fixes
+
+- Credit a package taken under another name to its registry ([#113](https://github.com/srnnkls/gens/pull/113))
+- Refuse a field of a package merged through a let or an import ([#112](https://github.com/srnnkls/gens/pull/112))
+- Credit a package taken as a field to its registry ([#108](https://github.com/srnnkls/gens/pull/108))
+- Trace a package two entries share to the line it declares a value on ([#110](https://github.com/srnnkls/gens/pull/110))
+- Refuse a field of a package merged by itself ([#106](https://github.com/srnnkls/gens/pull/106))
+
+### Miscellaneous Tasks
+
+- Take loqui ff791c7 ([#109](https://github.com/srnnkls/gens/pull/109))
+
+
 ## [0.4.5](https://github.com/srnnkls/gens/compare/v0.4.4...v0.4.5) - 2026-12-25
 
 ### Features
