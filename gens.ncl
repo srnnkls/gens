@@ -40,17 +40,9 @@ let loqui = import loqui in
     },
   },
   cargo-deny = {
-    licenses.allow = [
-      "Apache-2.0",
-      "Apache-2.0 WITH LLVM-exception",
-      "BSD-3-Clause",
-      "CDLA-Permissive-2.0",
-      "ISC",
-      "MIT",
-      "MPL-2.0",
-      "Unicode-3.0",
-      "Zlib",
-    ],
+    licenses.allow =
+      loqui.rust.cargo-deny.licenses.allow
+      @ ["BSD-3-Clause", "CDLA-Permissive-2.0", "ISC", "MPL-2.0", "Zlib"],
     sources.allow-org.github = ["srnnkls"],
   },
   clippy = {
