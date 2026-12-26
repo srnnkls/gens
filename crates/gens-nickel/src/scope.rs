@@ -21,9 +21,9 @@ pub(crate) enum Meaning {
 pub(crate) struct Scope(BTreeMap<String, Meaning>);
 
 impl Scope {
-    pub(crate) fn of_packages(packages: &BTreeSet<String>) -> Self {
-        let named = |name: &String| (name.clone(), Meaning::Field(FieldPath::top(name)));
-        Self(packages.iter().map(named).collect())
+    pub(crate) fn of_packages<'p>(packages: impl IntoIterator<Item = &'p str>) -> Self {
+        let named = |name: &str| (name.to_owned(), Meaning::Field(FieldPath::top(name)));
+        Self(packages.into_iter().map(named).collect())
     }
 
     pub(crate) fn inside_package(&self, package: &str, record: &Record<'_>) -> Self {
@@ -162,11 +162,12 @@ mod tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     fn read_in_hk(expression: &str) -> crate::error::Result<Vec<String>> {
-        let packages = ["cargo", "hk"].map(str::to_owned).into();
         let hk = "{ gate = 1, hooks.x = 1, mise = 1 }".to_owned();
         let mut nickel = Nickel::default();
         let scope = nickel.parse_text(Path::new("/p/part.ncl"), hk, |ast| match &ast.node {
-            Node::Record(record) => Scope::of_packages(&packages).inside_package("hk", record),
+            Node::Record(record) => {
+                Scope::of_packages(["cargo", "hk"]).inside_package("hk", record)
+            }
             _ => Scope::default(),
         })?;
         let reads = |ast: &Ast<'_>| scope.reads(ast).iter().map(FieldPath::to_string).collect();

@@ -32,22 +32,32 @@ pub(crate) fn proposals(
         for (key, entry) in nickel::fields(&index) {
             let named = Entry::of(name.clone(), key);
             let merged = taken.merged.contains(&named);
-            let parts = || {
-                let held = taken.parts.iter().filter(|(_, holder)| **holder == named);
-                held.map(|(part, _)| part.as_str())
-            };
-            if !merged && parts().next().is_none() {
+            let parts: Vec<(&str, &str)> = taken
+                .parts
+                .iter()
+                .filter(|(_, part)| part.entry == named)
+                .map(|(name, part)| (name.as_str(), part.field.as_str()))
+                .filter(|(name, field)| !merged || name != field)
+                .collect();
+            if !merged && parts.is_empty() {
                 continue;
             }
             let Some(entry) = entry.value_with_pending_contracts() else {
                 continue;
             };
             let mut entry = nickel.shallow(entry)?;
-            if !merged {
-                let parts: Vec<(&str, NickelValue)> = parts()
-                    .filter_map(|part| Some((part, nickel::field(&entry, part)?)))
+            if !parts.is_empty() {
+                let parts: Vec<(&str, NickelValue)> = parts
+                    .into_iter()
+                    .filter_map(|(name, field)| Some((name, nickel::field(&entry, field)?)))
                     .collect();
-                entry = nickel.record(parts);
+                let parts = nickel.record(parts);
+                entry = if merged {
+                    let both = nickel.merge(entry, parts);
+                    nickel.shallow(both)?
+                } else {
+                    parts
+                };
             }
             let packages: Vec<&str> = nickel::fields(&entry).map(|(name, _)| name).collect();
             if !packages.is_empty() {
