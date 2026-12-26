@@ -354,7 +354,8 @@ $ cat > twice/tools/hk.ncl <<'NCL'
 >     name | default = "hk",
 >     jobs | default = 4,
 >     stash | default = false,
->     outputs."hk.json" = { name = hk.name, jobs = hk.jobs, stash = hk.stash },
+>     skip | default = ["merge", "rebase"],
+>     outputs."hk.json" = { name = hk.name, jobs = hk.jobs, stash = hk.stash, skip = hk.skip },
 >     outputs."hk.txt" = "%{hk.name}\n",
 >   },
 > }
@@ -376,20 +377,24 @@ $ cat > twice/gens.ncl <<'NCL'
 $ gens -C twice sync
 hk.json#jobs: created 4, tools default
 hk.json#name: created "hk", tools default
+hk.json#skip[="merge"]: created "merge", tools default
+hk.json#skip[="rebase"]: created "rebase", tools default
 hk.json#stash: created false, tools default
 hk.txt: created, tools default
 ```
 
 ```scrut
 $ gens -C twice trace hk.json | grep default
-  jobs   = 4      default, tools hk.ncl:4
-  name   = "hk"   default, tools hk.ncl:3
-  stash  = false  default, tools hk.ncl:5
+  jobs   = 4       default, tools hk.ncl:4
+  name   = "hk"    default, tools hk.ncl:3
+  skip   "merge"   default, tools hk.ncl:6
+  skip   "rebase"  default, tools hk.ncl:6
+  stash  = false   default, tools hk.ncl:5
 ```
 
 ```scrut
 $ gens -C twice trace hk.txt | grep default
-  default  tools hk.ncl:7
+  default  tools hk.ncl:8
 ```
 
 ## Where registries come from
