@@ -904,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "gens"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "clap",
  "dirs",
@@ -930,7 +930,7 @@ dependencies = [
 
 [[package]]
 name = "gens-editor"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "gens-outputs",
  "gens-project",
@@ -939,7 +939,7 @@ dependencies = [
 
 [[package]]
 name = "gens-files"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "gens-project",
  "gens-registries",
@@ -951,7 +951,7 @@ dependencies = [
 
 [[package]]
 name = "gens-formats"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "gens-editor",
  "gens-outputs",
@@ -964,7 +964,7 @@ dependencies = [
 
 [[package]]
 name = "gens-git"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "gens-registries",
  "phora",
@@ -973,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "gens-nickel"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "codespan-reporting",
  "gens-editor",
@@ -989,7 +989,7 @@ dependencies = [
 
 [[package]]
 name = "gens-outputs"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "diffy",
  "gens-registries",
@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "gens-project"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "gens-outputs",
  "gens-registries",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "gens-registries"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "semver",
  "thiserror",
