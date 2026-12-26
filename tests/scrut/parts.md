@@ -106,6 +106,46 @@ gens.ncl is left as it was
 $ ls -A fresh
 ```
 
+## A field merged in another way
+
+Through a `let`, another name of the registry or an imported file, the merge names no package. The
+field's `outputs` tell it apart: they lie beside the packages.
+
+```scrut
+$ mkdir forms && merged() { printf '%s\n' 'let l = import loqui in' 'let part = l.git.hk in' '{ registries.loqui.path = "../loqui" }' "& l.python & $1" > forms/gens.ncl && gens -C forms sync 2>&1 | sed 's,of /.*/loqui/,of loqui/,'; }
+```
+
+```scrut
+$ merged part
+error: gens.ncl merges a field of a package by itself: the outputs of loqui/git/main.ncl:5 belong to no package; merge the whole package, or take the field under its name
+```
+
+```scrut
+$ merged l.git.hk | cut -d: -f1,2
+error: gens.ncl merges a field of a package by itself
+```
+
+```scrut
+$ merged '(import loqui).git.hk' | cut -d: -f1,2
+error: gens.ncl merges a field of a package by itself
+```
+
+```scrut
+$ merged '(part | { .. })' | cut -d: -f1,2
+error: gens.ncl merges a field of a package by itself
+```
+
+```scrut
+$ echo '(import loqui).git.hk' > forms/shared.ncl && merged '(import "shared.ncl")' | cut -d: -f1,2
+error: gens.ncl merges a field of a package by itself
+```
+
+```scrut
+$ merged '{ hk = part }' | cut -d, -f1
+hk.json#hooks.pre-commit.steps.fmt.check: created "mise fmt --check"
+ruff.json#line-length: created 100
+```
+
 ## A field read as a value
 
 A path below a package stays a value anywhere but in the chain of `&`.

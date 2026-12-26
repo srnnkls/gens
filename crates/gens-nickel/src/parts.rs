@@ -5,9 +5,11 @@ use std::path::Path;
 
 use gens_editor::Report;
 use gens_project::{DECLARATION, Entry};
+use nickel_lang_core::eval::value::NickelValue;
 
 use crate::error::Result;
-use crate::nickel::Nickel;
+use crate::nickel::{self, Nickel};
+use crate::outputs::OUTPUTS;
 use crate::project;
 
 /// The error naming each field of one of `packages` that `gens.ncl` merges by itself.
@@ -39,6 +41,26 @@ pub(crate) fn refusal(
         lines.join("\n  ")
     );
     Ok(Some(nickel.refusals(text, refused)))
+}
+
+/// The error that `declaration` holds the `outputs` of a package's field beside its packages, as
+/// one merged through a `let` or an imported file leaves them. `outputs` written in `gens.ncl`
+/// itself is a setting nothing reads.
+pub(crate) fn unnamed(nickel: &mut Nickel, declaration: &NickelValue) -> Option<Report> {
+    let declaration = nickel.shallow(declaration.clone()).ok()?;
+    nickel::field(&declaration, OUTPUTS)?;
+    let at = nickel::name_position(&declaration, OUTPUTS).into_opt();
+    let from = match at {
+        Some(at) if nickel.file(at).ends_with(DECLARATION) => return None,
+        Some(at) => format!(" of {}:{}", nickel.file(at).display(), nickel.line(at)),
+        None => String::new(),
+    };
+    let text = format!(
+        "{DECLARATION} merges a field of a package by itself: the outputs{from} belong to no \
+         package; merge the whole package, or take the field under its name"
+    );
+    let refused = at.map(|at| (text.clone(), at));
+    Some(nickel.refusals(text, refused))
 }
 
 #[cfg(test)]
@@ -91,6 +113,40 @@ mod tests {
             "let loqui = import loqui in let hk = loqui.git.hk in loqui.git & { a = hk.steps }",
         ] {
             assert!(refused(declaration)?.is_none(), "{declaration}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_field_whose_outputs_lie_beside_the_packages_is_refused_however_it_is_merged() -> TestResult
+    {
+        let dir = tempfile::tempdir()?;
+        fs::write(
+            dir.path().join("part.ncl"),
+            "{\n  v = 1,\n  outputs.\"x.json\" = { v = v },\n}",
+        )?;
+        let loaded = |declaration: &str| -> TestResult<Option<String>> {
+            let main = dir.path().join(DECLARATION);
+            fs::write(&main, declaration)?;
+            let mut nickel = Nickel::default();
+            let declaration = nickel.load(&main)?;
+            Ok(unnamed(&mut nickel, &declaration).map(|report| report.to_string()))
+        };
+        for merged in [
+            "let part = import \"part.ncl\" in { a = 1 } & part",
+            "{ a = 1 } & ((import \"part.ncl\") | { .. })",
+            "{ a = 1 } & (if true then import \"part.ncl\" else {})",
+            "std.record.merge_all [{ a = 1 }, import \"part.ncl\"]",
+        ] {
+            let error = loaded(merged)?.ok_or(merged)?;
+            assert!(error.contains("part.ncl:3 belong to no package"), "{error}");
+        }
+        for passing in [
+            "{ part = import \"part.ncl\" }",
+            "{ outputs = { a = 1 } }",
+            "{ a = 1 } & 2",
+        ] {
+            assert_eq!(loaded(passing)?, None, "{passing}");
         }
         Ok(())
     }
