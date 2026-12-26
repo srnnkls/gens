@@ -7,7 +7,7 @@ use gens_outputs::{
     FileError, Keys, NoFormat, Origin, Output, OutputFile, Package, PackageName, Policy,
     ProjectFile, Reach, Text,
 };
-use gens_project::FieldPath;
+use gens_project::{DECLARATION, FieldPath};
 use nickel_lang_core::ast::primop::PrimOp;
 use nickel_lang_core::ast::record::{FieldDef, FieldPathElem, Record};
 use nickel_lang_core::ast::{Ast, Node};
@@ -16,7 +16,8 @@ use nickel_lang_core::identifier::Ident;
 use nickel_lang_core::pretty::ident_quoted;
 
 use crate::error::{Error, Result};
-use crate::nickel::{self, Nickel, source_text};
+use crate::nickel::{self, Nickel};
+use crate::project::Part;
 use crate::scope::{Meaning, Scope};
 use crate::sources;
 use crate::units::{BadUnit, files_declared};
@@ -120,10 +121,12 @@ pub(crate) enum Evaluation {
 }
 
 /// The packages a record holds. A package lists the packages it `requires` and its `outputs`:
-/// per output, a record of files, which `place` puts into the project's files.
+/// per output, a record of files, which `place` puts into the project's files. `parts` are those
+/// `gens.ncl` takes as fields.
 pub(crate) fn packages(
     nickel: &mut Nickel,
     record: NickelValue,
+    parts: &BTreeMap<PackageName, Part>,
     place: &Placement,
     evaluation: Evaluation,
 ) -> Result<BTreeMap<PackageName, Package>> {
@@ -131,7 +134,7 @@ pub(crate) fn packages(
     let record = without_routing(nickel, record)?;
     let mut packages = BTreeMap::new();
     let fields = package_fields(&record)?;
-    let names: BTreeSet<String> = fields.iter().map(|(name, _)| name.clone()).collect();
+    let merged = Scope::of_packages(fields.iter().map(|(name, _)| name.as_str()));
     for (name, package) in fields {
         let package = nickel.shallow(package)?;
         let requires = match nickel::field(&package, REQUIRES) {
@@ -143,7 +146,13 @@ pub(crate) fn packages(
             .collect();
         let mut declared = Vec::new();
         if let Some(outputs) = nickel::field(&package, OUTPUTS) {
-            for binding in bindings(nickel, &name, &package, &outputs, evaluation, &names)? {
+            let taken = parts.contains_key(&PackageName::from(name.as_str()));
+            let outside = if taken && !written_in_declaration(nickel, &package) {
+                Scope::default()
+            } else {
+                merged.clone()
+            };
+            for binding in bindings(nickel, &name, &package, &outputs, evaluation, &outside)? {
                 match declare(nickel, &name, &outputs, &binding, place) {
                     Ok(output) => declared.push(output),
                     Err(_) if evaluation == Evaluation::Partial => {}
@@ -194,6 +203,14 @@ fn without_routing(nickel: &mut Nickel, declaration: NickelValue) -> Result<Nick
     nickel.shallow(merged)
 }
 
+/// Whether a package's `outputs` is the project's own. In an entry's, what a part reads of the
+/// packages around it is the entry's value, which nothing in `gens.ncl` changes once the part is
+/// taken out.
+fn written_in_declaration(nickel: &Nickel, package: &NickelValue) -> bool {
+    let at = nickel::name_position(package, OUTPUTS).into_opt();
+    at.is_some_and(|at| nickel.file(at).ends_with(DECLARATION))
+}
+
 /// One value an output writes: the file, the path inside it, and where the value is defined.
 struct Binding {
     keys: Vec<String>,
@@ -203,27 +220,25 @@ struct Binding {
 
 /// The values a package's `outputs` writes, read from where `outputs` is defined: each file's
 /// record literal down to the values in it, through `&`. A value written as a reference is defined
-/// where the reference points, `rust.lints`; any other value is defined in `outputs` itself. A
-/// file the literals miss part of, as one an `if` or another definition of `outputs` adds to, is
-/// one binding.
+/// where the reference points, `rust.lints`, in the package or `outside`; any other value is
+/// defined in `outputs` itself. A file the literals miss part of, as one an `if` or another
+/// definition of `outputs` adds to, is one binding.
 fn bindings(
     nickel: &mut Nickel,
     package: &str,
     record: &NickelValue,
     outputs: &NickelValue,
     evaluation: Evaluation,
-    packages: &BTreeSet<String>,
+    outside: &Scope,
 ) -> Result<Vec<Binding>> {
     let at = nickel::name_position(record, OUTPUTS);
     let found = nickel
-        .parts(at, |parts, text| {
+        .parts(at, |parts, _| {
             let mut found = Vec::new();
             let mut walk = Walk {
-                text,
                 package,
                 into: &mut found,
             };
-            let outside = Scope::of_packages(packages);
             for part in parts {
                 let in_package = part.def.path.len() == part.below.len() + 1;
                 let scope = if in_package {
@@ -344,10 +359,8 @@ fn covered(value: &NickelValue, path: &mut Vec<String>, bindings: &[&Binding]) -
     })
 }
 
-/// Reads where the values a package's `outputs` writes are defined, from its source: `text`,
-/// in the package `package`.
+/// Reads where the values the `outputs` of `package` writes are defined, from its source.
 struct Walk<'w> {
-    text: &'w str,
     package: &'w str,
     into: &'w mut Vec<Binding>,
 }
@@ -403,16 +416,9 @@ impl Walk<'_> {
             Node::Record(record) => self.record(record, scope, keys),
             _ if keys.is_empty() => {}
             _ => {
-                let binding = match nickel::accessed(ast).map(|path| scope.meaning(&path)) {
-                    Some(Some(meaning)) => self.binding(keys, meaning),
-                    Some(None) => Binding {
-                        keys: keys.clone(),
-                        origin: source_text(ast, self.text)
-                            .unwrap_or_else(|| defined_in(self.package, keys)),
-                        reach: Reach::Direct,
-                    },
-                    None => self.binding(keys, Meaning::ComputedFrom(scope.reads(ast))),
-                };
+                let named = nickel::accessed(ast).and_then(|path| scope.meaning(&path));
+                let meaning = named.unwrap_or_else(|| Meaning::ComputedFrom(scope.reads(ast)));
+                let binding = self.binding(keys, meaning);
                 self.into.push(binding);
             }
         }
@@ -609,7 +615,8 @@ mod tests {
             place: nickel.load_text(Path::new("/core/place.ncl"), "fun files => files".into())?,
             owned: BTreeSet::new(),
         };
-        let mut packages = packages(&mut nickel, declaration, &place, Evaluation::Whole)?;
+        let taken = BTreeMap::new();
+        let mut packages = packages(&mut nickel, declaration, &taken, &place, Evaluation::Whole)?;
         Ok(packages.remove("p").ok_or("no package p")?.outputs)
     }
 
@@ -624,10 +631,12 @@ mod tests {
     #[test]
     fn a_value_computed_from_one_package_path_alone_comes_from_there() -> TestResult {
         let outputs = written(
-            r#"{ p = {
+            r#"let other = { v = 4 } in { p = {
                 a | default = 1,
                 b | default = 2,
-                outputs."x.toml" = { same = p.a, one = p.a + 1, both = p.a + p.b, own = 3 },
+                outputs."x.toml" = {
+                    same = p.a, one = p.a + 1, both = p.a + p.b, own = 3, bound = other.v,
+                },
             } }"#,
         )?;
         let mut origins: Vec<(String, String, Reach)> = outputs
@@ -641,6 +650,7 @@ mod tests {
             origins,
             [
                 from("both", r#"p.outputs."x.toml".both"#, Reach::Direct),
+                from("bound", r#"p.outputs."x.toml".bound"#, Reach::Direct),
                 from("one", "p.a", Reach::Computed),
                 from("own", r#"p.outputs."x.toml".own"#, Reach::Direct),
                 from("same", "p.a", Reach::Direct),

@@ -207,7 +207,8 @@ name and leave out the rest, so gens refuses it and names the package to merge. 
 in `let steps = loqui.git.hk.hooks in`, such a path stays legal.
 
 `hk = loqui.git.hk` takes one package out of an entry, alone or merged with settings,
-`loqui.git.hk & { gate = "strict" }`. Its values trace to the registry as those of a merged entry do.
+`loqui.git.hk & { gate = "strict" }`. The field may have another name, `hooks = loqui.git.hk`. Its
+values trace to the registry as those of a merged entry do.
 
 A setting nothing reads is an error too, as one at a path a package has since renamed. The sync
 names each with its line, and the path it likely means where one package holds it:

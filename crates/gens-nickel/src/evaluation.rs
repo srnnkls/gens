@@ -82,7 +82,8 @@ impl Loaded {
     }
 
     /// The packages `gens.ncl` merges, whose outputs the core library at `core` places. A value
-    /// it may leave out fails where it is read, as if written in a file of `absences`.
+    /// it may leave out fails where it is read, as if written in a file of `absences`. `taken` is
+    /// what `gens.ncl` takes from its registries.
     ///
     /// # Errors
     ///
@@ -91,6 +92,7 @@ impl Loaded {
     pub fn packages(
         self,
         core: &Path,
+        taken: &Taken,
         absences: PathBuf,
     ) -> Result<(BTreeMap<PackageName, Package>, Evaluated)> {
         let Self {
@@ -108,7 +110,8 @@ impl Loaded {
         let file = absences.join("absent.ncl");
         let declaration = without(&mut nickel, &file, declaration, &left_out)?;
         let place = placement(&mut nickel, &declaration, core)?;
-        let packages = packages(&mut nickel, declaration.clone(), &place, Evaluation::Whole)?;
+        let whole = declaration.clone();
+        let packages = packages(&mut nickel, whole, &taken.parts, &place, Evaluation::Whole)?;
         let evaluated = Evaluated {
             nickel,
             declaration,
@@ -142,10 +145,16 @@ impl Evaluated {
             .collect();
         let file = self.absences.join("proposed.ncl");
         let proposed = without(nickel, &file, proposed, &provided)?;
-        let outputs = packages(nickel, proposed, &self.place, Evaluation::Partial)?
-            .into_values()
-            .flat_map(|package| package.outputs)
-            .collect();
+        let outputs = packages(
+            nickel,
+            proposed,
+            &taken.parts,
+            &self.place,
+            Evaluation::Partial,
+        )?
+        .into_values()
+        .flat_map(|package| package.outputs)
+        .collect();
         Ok((outputs, providers))
     }
 }

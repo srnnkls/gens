@@ -76,8 +76,17 @@ pub fn declared(
 pub struct Taken {
     /// The entries it merges, as `& loqui.git`.
     pub merged: BTreeSet<Entry>,
-    /// The entry holding each package it takes as a field, as `hk = loqui.git.hk`.
-    pub parts: BTreeMap<PackageName, Entry>,
+    /// Where each package it takes as a field comes from, as `hk = loqui.git.hk`.
+    pub parts: BTreeMap<PackageName, Part>,
+}
+
+/// A field of a registry's entry, as `loqui.git.hk`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Part {
+    /// The entry holding it.
+    pub entry: Entry,
+    /// Its name there.
+    pub field: String,
 }
 
 /// What the `gens.ncl` at `path` takes, read from its unsaved text where an editor holds it.
@@ -99,7 +108,7 @@ pub fn taken(path: &Path, unsaved: Option<&String>) -> Result<Taken> {
         .map_err(Error::of_declaration)
 }
 
-fn parts_in(ast: &Ast<'_>, into: &mut BTreeMap<PackageName, Entry>) {
+fn parts_in(ast: &Ast<'_>, into: &mut BTreeMap<PackageName, Part>) {
     match &ast.node {
         Node::Let { body, .. } => parts_in(body, into),
         Node::PrimOpApp {
@@ -111,9 +120,9 @@ fn parts_in(ast: &Ast<'_>, into: &mut BTreeMap<PackageName, Entry>) {
                 if let [name] = def.path
                     && let Some(name) = name.try_as_ident()
                     && let Some(value) = &def.value
-                    && let Some(entry) = entry_holding(name.label(), value)
+                    && let Some(part) = part_in(value)
                 {
-                    into.insert(name.label().into(), entry);
+                    into.insert(name.label().into(), part);
                 }
             }
         }
@@ -121,18 +130,21 @@ fn parts_in(ast: &Ast<'_>, into: &mut BTreeMap<PackageName, Entry>) {
     }
 }
 
-fn entry_holding(part: &str, value: &Ast<'_>) -> Option<Entry> {
+fn part_in(value: &Ast<'_>) -> Option<Part> {
     if let Node::PrimOpApp {
         op: PrimOp::Merge(_),
         args,
     } = &value.node
     {
-        return args.iter().find_map(|arg| entry_holding(part, arg));
+        return args.iter().find_map(part_in);
     }
     let path = nickel::accessed(value)?;
     let names: Vec<&str> = path.names().collect();
     match names[..] {
-        [registry, entry, name] if name == part => Some(Entry::of(registry.into(), entry)),
+        [registry, entry, field] => Some(Part {
+            entry: Entry::of(registry.into(), entry),
+            field: field.to_owned(),
+        }),
         _ => None,
     }
 }
@@ -325,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn a_package_taken_out_of_an_entry_under_its_own_name_is_a_part() -> Result<()> {
+    fn a_package_taken_out_of_an_entry_is_a_part_under_any_name() -> Result<()> {
         let text = "let loqui = import loqui in
             { registries.loqui.path = \"..\", hk = loqui.git.hk, own = loqui.git.hk }
             & loqui.common
@@ -337,10 +349,14 @@ mod tests {
         let taken = taken(Path::new("/p/gens.ncl"), Some(&text.to_owned()))?;
         let entry = |name| Entry::of("loqui".into(), name);
         assert_eq!(taken.merged, [entry("common")].into());
-        let parts = [("hk", "git"), ("settings", "git")];
+        let part = |field: &str| Part {
+            entry: entry("git"),
+            field: field.to_owned(),
+        };
+        let parts = [("hk", "hk"), ("own", "hk"), ("settings", "settings")];
         assert_eq!(
             taken.parts,
-            parts.map(|(part, name)| (part.into(), entry(name))).into()
+            parts.map(|(name, field)| (name.into(), part(field))).into()
         );
         Ok(())
     }

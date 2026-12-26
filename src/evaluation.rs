@@ -93,15 +93,15 @@ pub(crate) fn declaration(
     }
     let generated = project_dir(root)?;
     let core = paths::of_dir(graph.core());
-    let (packages, evaluated) = loaded.packages(core, generated.join("absent"))?;
+    let file = root.join(DECLARATION);
+    let taken = project::taken(&file, drafts.get(&paths::file(&file)?))?;
+    let (packages, evaluated) = loaded.packages(core, &taken, generated.join("absent"))?;
     let packages = Packages::try_from(packages)?;
     let registries = graph
         .iter()
         .filter(|(key, _)| graph.declares(key))
         .map(|(key, found)| (key.as_str().into(), paths::of_dir(&found.dir).to_owned()))
         .collect();
-    let file = root.join(DECLARATION);
-    let taken = project::taken(&file, drafts.get(&paths::file(&file)?))?;
     let (outputs, providers) = evaluated.proposals(&registries, &taken)?;
     let provided = providers.into_iter().map(|(package, registry)| {
         let found = graph.get(registry.as_str());
