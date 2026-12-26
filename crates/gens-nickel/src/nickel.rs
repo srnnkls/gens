@@ -297,6 +297,40 @@ impl Nickel {
         evaluated.map_err(|error| self.report(error.into()))
     }
 
+    /// Refuses a value nested deeper than any file, as one that holds itself is; `at` is its path.
+    /// `deep` never returns from one.
+    pub(crate) fn bounded(&mut self, value: NickelValue, at: &FieldPath) -> Result<()> {
+        within_depth(at)?;
+        let Ok(value) = self.shallow(value) else {
+            return Ok(());
+        };
+        let below: Vec<(String, NickelValue)> = if let Some(array) = value.as_array() {
+            array
+                .into_opt()
+                .into_iter()
+                .flat_map(|array| array.iter_with_pending_contracts(PosIdx::NONE))
+                .enumerate()
+                .map(|(index, element)| (index.to_string(), element))
+                .collect()
+        } else if let Some(variant) = value.as_enum_variant() {
+            let argument = variant.arg.clone();
+            argument
+                .map(|argument| (variant.tag.label().to_owned(), argument))
+                .into_iter()
+                .collect()
+        } else {
+            fields(&value)
+                .filter(|(_, field)| !is_hidden(field))
+                .filter_map(|(name, field)| {
+                    Some((name.to_owned(), field.value_with_pending_contracts()?))
+                })
+                .collect()
+        };
+        below
+            .into_iter()
+            .try_for_each(|(name, value)| self.bounded(value, &at.child(&name)))
+    }
+
     /// Where the evaluated values came from, for the comments beside them in data files.
     pub(crate) fn sources(&self) -> Sources<'_> {
         Sources {
@@ -658,6 +692,15 @@ pub(crate) fn fields(value: &NickelValue) -> impl Iterator<Item = (&str, &Field)
         .into_iter()
         .flat_map(|record| record.fields.iter())
         .map(|(name, field)| (name.label(), field))
+}
+
+/// Refuses a path into values longer than any file nests.
+pub(crate) fn within_depth(at: &FieldPath) -> Result<()> {
+    const DEEPEST: usize = 128;
+    if at.names().count() > DEEPEST {
+        return Err(Error::Endless(at.clone()));
+    }
+    Ok(())
 }
 
 /// A record's field, unevaluated, with its pending contracts applied.

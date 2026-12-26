@@ -252,6 +252,12 @@ fn bindings(
         })?
         .unwrap_or_default();
     let found = tabled(nickel, package, outputs, found);
+    let at = FieldPath::top(package).child(OUTPUTS);
+    match nickel.bounded(outputs.clone(), &at) {
+        Ok(()) => {}
+        Err(_) if evaluation == Evaluation::Partial => return Ok(Vec::new()),
+        Err(endless) => return Err(endless),
+    }
     let evaluated = match nickel.deep(outputs.clone()) {
         Ok(evaluated) => evaluated,
         Err(_) if evaluation == Evaluation::Partial => return Ok(found),
