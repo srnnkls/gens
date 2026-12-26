@@ -155,6 +155,7 @@ fn unset_in(
     path: &FieldPath,
     found: &mut Vec<Unset>,
 ) -> Result<()> {
+    nickel::within_depth(path)?;
     let Ok((_, record)) = nickel.opened(value) else {
         return Ok(());
     };

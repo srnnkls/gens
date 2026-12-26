@@ -57,6 +57,9 @@ pub enum Error {
     /// A field is declared and nothing gives it a value.
     #[error("{0}: no value")]
     NoValue(String),
+    /// A package nests deeper than any file, at the path.
+    #[error("{} holds itself without end, at {}…", .0.first(), shown(.0))]
+    Endless(FieldPath),
     /// The core library lacks a field gens reads.
     #[error("core has no `{0}`")]
     Core(&'static str),
@@ -82,6 +85,14 @@ pub enum Error {
     },
 }
 
+/// The start of a path that has no end.
+fn shown(path: &FieldPath) -> String {
+    let names = path.names().skip(1).take(6);
+    names
+        .fold(FieldPath::top(path.first()), |path, name| path.child(name))
+        .to_string()
+}
+
 impl Error {
     /// What Nickel reported, with its places.
     #[must_use]
@@ -99,6 +110,7 @@ impl Error {
             | Self::NoPackages
             | Self::NoPackage(_)
             | Self::NoValue(_)
+            | Self::Endless(_)
             | Self::Core(_)
             | Self::Unset(_)
             | Self::Path(_)

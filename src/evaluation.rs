@@ -169,7 +169,7 @@ pub(crate) fn imports(
         nickel.source(paths::of_file(path), text.clone());
     }
     for (dir, entries) in graph::indexed(&graph) {
-        nickel.source(&dir.join(INDEX), generated::index(entries)?);
+        nickel.source(&dir.join(INDEX), generated::hiding_index(entries)?);
     }
     let mut sources = vec![root.join(DECLARATION)];
     for (_, found) in &graph {

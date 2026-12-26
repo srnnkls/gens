@@ -262,3 +262,77 @@ postinstall = "npm ci"
 [tools]
 hk = "2.14.0"
 ```
+
+## A package written whole into its file
+
+Taken as a field, it leaves its `outputs` out of the file as a merged one does, unmarked, with
+settings beside it or without. A package that holds itself in what it writes is an error naming it,
+also where another entry took it from its file.
+
+```scrut
+$ mkdir -p tools/{ruff,again,held} whole && cat > tools/gens.ncl <<'NCL'
+> { name = "tools", packages = { ruff = "ruff", again = "again", held = "held" } }
+> NCL
+```
+
+```scrut
+$ cat > tools/ruff/main.ncl <<'NCL'
+> let gens = import gens in
+> { needed | String, ruff = gens.defaults { line-length = 100 } & { outputs = { "ruff.toml" = ruff } } }
+> NCL
+```
+
+```scrut
+$ echo '{ ruff = (import "../ruff/main.ncl").ruff }' > tools/again/main.ncl && cat > tools/held/main.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   ty =
+>     gens.defaults { rules.all = "error" }
+>     & { held | default = { by = [ty] }, outputs = { "ty.toml" = ty } },
+> }
+> NCL
+```
+
+```scrut
+$ takes() { printf 'let tools = import tools in\n{ registries.tools.path = "../tools" }\n& %s\n' "$1" > whole/gens.ncl && gens -C whole sync 2>&1; }
+```
+
+```scrut
+$ takes '{ ruff = tools.ruff.ruff }' && cat whole/ruff.toml
+ruff.toml#line-length: created 100, tools default
+line-length = 100
+```
+
+```scrut
+$ takes '{ ruff = tools.ruff.ruff & { line-length = 120 } }' && cat whole/ruff.toml
+line-length = 100
+```
+
+```scrut
+$ takes 'tools.again'
+error: ruff holds itself without end, at ruff.outputs."ruff.toml".outputs."ruff.toml".outputs."ruff.toml"…
+[1]
+```
+
+```scrut
+$ takes 'tools.held'
+error: ty holds itself without end, at ty.outputs."ty.toml".held.by."0".held…
+[1]
+```
+
+```scrut
+$ takes '{ ty = tools.held.ty }'
+error: ty holds itself without end, at ty.outputs."ty.toml".held.by."0".held…
+[1]
+```
+
+```scrut
+$ takes 'tools.held & { ty.held = "nothing" }' && cat whole/ty.toml
+ruff.toml#line-length: removed 100, tools default
+ty.toml#held: created "nothing", set in gens.ncl:3
+ty.toml#rules.all: created "error", set through the package, from values the project sets
+held = "nothing"
+
+[rules]
+all = "error"
+```

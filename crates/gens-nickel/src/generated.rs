@@ -62,6 +62,35 @@ pub fn index<'a, D: Display>(
     Ok(format!("{{\n{}}}\n", entries.concat()))
 }
 
+/// The index as gens evaluates it, with `inputs` and `outputs` hidden in every package: one taken
+/// as a field keeps the reference `"tool.toml" = tool` to the entry's package.
+///
+/// # Errors
+///
+/// A directory has no Nickel form.
+pub fn hiding_index<'a, D: Display>(
+    entries: impl IntoIterator<Item = (&'a String, D)>,
+) -> Printed<String> {
+    Ok(format!(
+        "{HIDING}in\n{}|> std.record.map (fun _ => hiding)\n",
+        index(entries)?
+    ))
+}
+
+const HIDING: &str = r#"let hidden = fun package =>
+  if std.is_record package then
+    ["inputs", "outputs"]
+    |> std.array.filter (fun name => std.record.has_field name package)
+    |> std.array.fold_left (fun hidden name => hidden & { "%{name}" | not_exported }) {}
+  else
+    package
+in
+let hiding = fun entry =>
+  std.record.fields entry
+  |> std.array.filter (fun name => %record/field_is_defined% name entry)
+  |> std.array.fold_left (fun hiding name => hiding & { "%{name}" = hidden entry."%{name}" }) entry
+"#;
+
 /// The text of `gens.host`: what `gens init` read, with a failure for each setting git
 /// lacks, or for any other command, which reads nothing, a failure for all of it.
 ///
