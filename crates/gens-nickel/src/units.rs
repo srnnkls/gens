@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gens_outputs::{
-    Comment, Container, DataFormat, Definition, HeldValue, Holds, Keys, Misnamed, OutputUnit,
-    OutputValues, Policy, ProjectFile, Refusal, Slot, UnitSite, Within,
+    Comment, Container, DataFormat, Definition, HeldValue, Holds, Keys, Listed, Misnamed,
+    OutputUnit, OutputValues, Policy, ProjectFile, Refusal, Slot, UnitSite, Within,
 };
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::position::TermPos;
@@ -208,7 +208,7 @@ impl Split<'_, '_> {
         Ok(())
     }
 
-    /// Splits the record declaring a keyed list into its tables, each one unit.
+    /// Splits the record declaring a keyed list into its tables, and each into its fields.
     fn tables(
         &mut self,
         list: Keys,
@@ -229,30 +229,51 @@ impl Split<'_, '_> {
                 return Err(Unfit::KeyedValue(by.to_owned()).at(&path));
             };
             let listed = list
-                .listed(by, name, &mut table)
+                .listed(by, name, &table)
                 .map_err(|why| Unfit::from(why).at(&path))?;
-            let sources = &self.comments.sources;
-            let mut own = Vec::new();
-            written_in(sources, expr, &mut own);
-            if own.is_empty() {
-                own.extend(sources.definition(at).or_else(|| sources.written_at(expr)));
+            self.table(&listed, at, expr, policy);
+            for (key, key_name, field) in nickel::named_fields(expr) {
+                if let Some(site) = listed.field(key)
+                    && let Some(expr) = &field.value
+                    && let Some(declared) = table.remove(key)
+                {
+                    let own = written(&self.comments.sources, key_name, expr);
+                    self.unit(site.into(), key_name, expr, own, declared, policy);
+                }
             }
-            own.sort_by(|one, other| {
-                (&one.file, one.span.start).cmp(&(&other.file, other.span.start))
-            });
-            self.unit(
-                listed.into(),
-                at,
-                expr,
-                own,
-                HeldValue::Table(table),
-                policy,
-            );
         }
         self.into
             .containers
             .insert(list, Container::Keyed(by.to_owned()));
         Ok(())
+    }
+
+    /// Declares a table of a keyed list, read from `expr` and named at `name`, with nothing but
+    /// the field telling it apart.
+    fn table(&mut self, listed: &Listed, name: TermPos, expr: &NickelValue, policy: Policy) {
+        let mut comments = Vec::new();
+        self.comments.line(name, expr, &[], &mut comments);
+        for (key, key_name, field) in nickel::named_fields(expr) {
+            if key == listed.key()
+                && let Some(id) = &field.value
+            {
+                self.comments
+                    .member(key, key_name, id, &mut Vec::new(), &mut comments);
+            }
+        }
+        let sources = &self.comments.sources;
+        let named = sources.definition(name);
+        let unit = OutputUnit {
+            value: listed.identity().try_into(),
+            policy,
+            comments,
+            inner: None,
+            own: named
+                .clone()
+                .map_or_else(|| written(sources, name, expr), |named| vec![named]),
+            named,
+        };
+        self.into.units.insert(listed.clone().into(), unit);
     }
 
     /// Declares one unit, `declared`, read from `expr`, written at `own` and named at `name`.
@@ -284,6 +305,22 @@ impl Split<'_, '_> {
 fn seeded(field: &Field) -> bool {
     let mut inside = field.value.iter().flat_map(nickel::fields);
     nickel::has_contract(field, "Seed") || inside.any(|(_, field)| seeded(field))
+}
+
+/// Where a value in a keyed list, named at `name`, is written: one position per value in it, or
+/// else its own.
+fn written(sources: &Sources<'_>, name: TermPos, value: &NickelValue) -> Vec<Definition> {
+    let mut own = Vec::new();
+    written_in(sources, value, &mut own);
+    if own.is_empty() {
+        own.extend(
+            sources
+                .definition(name)
+                .or_else(|| sources.written_at(value)),
+        );
+    }
+    own.sort_by(|one, other| (&one.file, one.span.start).cmp(&(&other.file, other.span.start)));
+    own
 }
 
 /// The positions of the values in a record, whose own a merge or `gens.defaults` gives away.
@@ -333,15 +370,27 @@ impl Comments<'_> {
         }
     }
 
+    /// The comments beside and inside the `member` under `key`, named at `name`.
+    fn member(
+        &mut self,
+        key: &str,
+        name: TermPos,
+        member: &NickelValue,
+        within: &mut Vec<Within>,
+        into: &mut Vec<Comment>,
+    ) {
+        within.push(Within::Key(key.to_owned()));
+        self.line(name, member, within, into);
+        self.inside(member, within, into);
+        within.pop();
+    }
+
     /// The comments inside `expr`, at their positions below `within`.
     fn inside(&mut self, expr: &NickelValue, within: &mut Vec<Within>, into: &mut Vec<Comment>) {
         if expr.as_record().is_some() {
             for (key, name, field) in nickel::named_fields(expr) {
                 if let Some(member) = &field.value {
-                    within.push(Within::Key(key.to_owned()));
-                    self.line(name, member, within, into);
-                    self.inside(member, within, into);
-                    within.pop();
+                    self.member(key, name, member, within, into);
                 }
             }
         } else if let Some(array) = expr.as_array() {

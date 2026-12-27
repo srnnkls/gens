@@ -60,7 +60,7 @@ pub struct OutputUnit {
     pub comments: Vec<Comment>,
     /// The path to the unit inside the output's value, unless it is the value.
     pub inner: Option<Keys>,
-    /// Where the value is written; a table of a keyed list has one position per value in it.
+    /// Where the value is written; a table in a keyed list has one position per value in it.
     pub own: Vec<Definition>,
     /// Where the unit is named.
     pub named: Option<Definition>,

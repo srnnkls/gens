@@ -286,9 +286,11 @@ A list of plain values, as `["a", "b"]`, is written value by value beside the pr
 list of tables has nothing to tell them apart by, so a package declares it as a record and names the
 field that does: with `cargo-deny.bans.deny | gens.Keyed "crate" | optional`, the table
 `bans.deny.redb` goes into the file's `[[bans.deny]]` with `crate = "redb"`. Records merge where
-lists replace each other, so a project adds a table or overrides a value in one with plain fields,
-and gens owns, traces and removes each table on its own, addressed as
-`deny.toml#bans.deny[crate="redb"]`. The mark goes beside `gens.defaults`, after any other contract
+lists replace each other, so a project adds a table or overrides a value in one with plain fields.
+gens owns, traces and removes each field of a table on its own, addressed as
+`deny.toml#bans.deny[crate="redb"].wrappers`, and the table by its key as
+`deny.toml#bans.deny[crate="redb"]`. A field the project adds in the file stays the project's, and
+the table stays with it. The mark goes beside `gens.defaults`, after any other contract
 on the field. A list whose order matters, as a workflow's steps, is owned whole and as written
 through `gens.freeze`.
 

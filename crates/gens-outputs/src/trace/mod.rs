@@ -26,7 +26,7 @@ use crate::state::{Acquired, Kept, State, WrittenUnit};
 use crate::sync::{self, Settle, SyncError, UnitChange, UnitConflict};
 use crate::target::{self, Target, Unwritable, ValuesFile};
 use crate::text::{PlannedText, TextChange, TextConflict, TextStep, WholeFile, Wrote};
-use crate::unit::{Container, Keys, UnitPath, UnitSite};
+use crate::unit::{Container, Keys, Listed, UnitPath, UnitSite};
 use crate::value::{HeldValue, Unfit, Value};
 
 mod markdown;
@@ -451,11 +451,19 @@ impl<'a> Reader<'a> {
             .and_then(|declaration| declaration.values(file));
         let claim = claimed.and_then(|claimed| claimed.claim(unit));
         let declared = claim.map(|claim| HeldValue::from(claim.value.clone()));
+        let table = match unit {
+            UnitPath::Declared(UnitSite::Listed(table)) => Some(table),
+            UnitPath::Declared(UnitSite::Value(_) | UnitSite::Field(_))
+            | UnitPath::Element { .. } => None,
+        };
+        let held = held.map(|held| table.map_or_else(|| held.clone(), Listed::identity));
+        let held = held.as_ref();
         let written = self.state.values(file);
         let format = target::format(claimed, written).unwrap_or(DataFormat::Json);
         let recorded = written.and_then(|written| written.units.get(unit));
         let last = recorded.map(|recorded| recorded.entry.policy);
         let standing = match (self.declaration, change) {
+            (None, Some(UnitChange::Released)) if table.and(held).is_some() => Standing::Written,
             (None, change) => recorded_standing(change, last, held),
             (Some(_), Some(change)) => changed_standing(change),
             (Some(_), None) => standing(last),
@@ -491,8 +499,9 @@ impl<'a> Reader<'a> {
                 .map_or(Known::Nothing, Known::Recorded),
         };
         let listed = match unit {
-            UnitPath::Declared(UnitSite::Listed(_)) => declared.as_ref().zip(held),
-            UnitPath::Declared(UnitSite::Value(_)) | UnitPath::Element { .. } => None,
+            UnitPath::Declared(UnitSite::Field(_)) => declared.as_ref().zip(held),
+            UnitPath::Declared(UnitSite::Value(_) | UnitSite::Listed(_))
+            | UnitPath::Element { .. } => None,
         };
         UnitPart {
             unit: unit.clone(),
@@ -587,15 +596,16 @@ fn set(setting: &Setting, declared: Option<&HeldValue>, places: &Places) -> Set<
 
 /// Whether a declared value is owned whole: a table, or a list not owned element by element.
 fn frozen(value: &HeldValue, claimed: Option<&ClaimedValues>, unit: &UnitPath) -> bool {
-    let unit = match unit {
-        UnitPath::Declared(UnitSite::Value(unit)) => unit,
+    let container = match unit {
+        UnitPath::Declared(UnitSite::Value(unit)) => {
+            claimed.and_then(|claimed| claimed.containers.get(unit))
+        }
+        UnitPath::Declared(UnitSite::Field(_)) => None,
         UnitPath::Declared(UnitSite::Listed(_)) | UnitPath::Element { .. } => return false,
     };
     match value {
         HeldValue::Table(_) => true,
-        HeldValue::List(_) => claimed
-            .and_then(|claimed| claimed.containers.get(unit))
-            .is_none_or(|container| *container != Container::Set),
+        HeldValue::List(_) => container.is_none_or(|container| *container != Container::Set),
         HeldValue::Null
         | HeldValue::Boolean(_)
         | HeldValue::Integer(_)
@@ -1447,6 +1457,10 @@ impl UnitPart {
             UnitPath::Declared(UnitSite::Value(_)) => (below, Cell::Value(held.clone())),
             UnitPath::Declared(UnitSite::Listed(listed)) => (
                 format!("{below}{}", listed.selector()),
+                Cell::Value(held.clone()),
+            ),
+            UnitPath::Declared(UnitSite::Field(field)) => (
+                format!("{below}{}", field.selector()),
                 Cell::Value(held.clone()),
             ),
         }

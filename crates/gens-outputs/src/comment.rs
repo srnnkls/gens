@@ -14,6 +14,14 @@ pub struct Comment {
     pub text: String,
 }
 
+impl Comment {
+    /// The comment as one in the value around, where `step` leads to its own.
+    pub(crate) fn inside(mut self, step: Within) -> Self {
+        self.within.insert(0, step);
+        self
+    }
+}
+
 /// A step into a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Within {

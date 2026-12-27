@@ -37,7 +37,8 @@ $ cat > base/gens.ncl <<'NCL'
 $ gens -C base sync && cat base/.gens/state.ncl
 m.toml#a: created 1, kit default
 m.toml#names[="x"]: created "x", kit default
-m.toml#rules[id="one"]: created { id = "one", level = "warn" }, kit default
+m.toml#rules[id="one"]: created { id = "one" }, kit default
+m.toml#rules[id="one"].level: created "warn", kit default
 m.toml#t.c: created 3, kit default
 # Written by gens sync: what it wrote into each file, and where each value came from.
 {
@@ -47,12 +48,14 @@ m.toml#t.c: created 3, kit default
       entries = {
         a = { owned = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
         "names[=\"x\"]" = { owned = "ba2df4903a2c14e86dc3bcca58911b44ac1d2514b7227bf6eb08cfb978f55a1b" },
-        "rules[id=\"one\"]" = { owned = "65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6" },
+        "rules[id=\"one\"]" = { owned = "a053645aeca08b45534651dc61cac87ba29cc8ecde8736a51d60cb607010602e" },
+        "rules[id=\"one\"].level" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
         "t.c" = { owned = "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce" },
       },
       containers = [
         "names",
         "rules",
+        "rules[id=\"one\"]",
         "t",
       ],
     },
@@ -60,6 +63,7 @@ m.toml#t.c: created 3, kit default
       a = "kit/kit.a",
       "names[=\"x\"]" = "kit/kit.names",
       "rules[id=\"one\"]" = "kit/kit.outputs.\"m.toml\".rules.one",
+      "rules[id=\"one\"].level" = "kit/kit.outputs.\"m.toml\".rules.one.level",
       "t.c" = "kit/kit.c",
     },
     registries = {
@@ -160,26 +164,30 @@ m.toml#a = 1
 
 ```scrut
 $ for edit in "s/entries = \{.*?\n      \},/entries = {},/s" "s/'meros-1/'meros-9/"; do edited "$edit"; gens -C "$at" trace m.toml; gens -C "$at" sync; tail -n 1 "$at/.gens/state.ncl"; done
-m.toml: 4 values
+m.toml: 5 values
   created by gens; it goes once nothing gens wrote is left
-  a                = 1                               default, kit main.ncl:3; holds what gens writes, but gens did not write it
-  names            "x"                               default, kit main.ncl:5; holds what gens writes, but gens did not write it
-  rules[id="one"]  = { id = "one", level = "warn" }  default, kit main.ncl:6; holds what gens writes, but gens did not write it
-  t.c              = 3                               default, kit main.ncl:4; holds what gens writes, but gens did not write it
+  a                      = 1               default, kit main.ncl:3; holds what gens writes, but gens did not write it
+  names                  "x"               default, kit main.ncl:5; holds what gens writes, but gens did not write it
+  rules[id="one"]        = { id = "one" }  default, kit main.ncl:6; holds what gens writes, but gens did not write it
+  rules[id="one"].level  = "warn"          default, kit main.ncl:6; holds what gens writes, but gens did not write it
+  t.c                    = 3               default, kit main.ncl:4; holds what gens writes, but gens did not write it
   a = 1: to have gens keep it in sync, run gens sync --adopt
   names "x": to have gens keep it in sync, run gens sync --adopt
-  rules[id="one"] = { id = "one", level = "warn" }: to have gens keep it in sync, run gens sync --adopt
+  rules[id="one"] = { id = "one" }: to have gens keep it in sync, run gens sync --adopt
+  rules[id="one"].level = "warn": to have gens keep it in sync, run gens sync --adopt
   t.c = 3: to have gens keep it in sync, run gens sync --adopt
 {}
-m.toml: 4 values
+m.toml: 5 values
   created by gens; it goes once nothing gens wrote is left
-  a                = 1                               default, kit main.ncl:3; holds what gens writes, but gens did not write it
-  names            "x"                               default, kit main.ncl:5; holds what gens writes, but gens did not write it
-  rules[id="one"]  = { id = "one", level = "warn" }  default, kit main.ncl:6; holds what gens writes, but gens did not write it
-  t.c              = 3                               default, kit main.ncl:4; holds what gens writes, but gens did not write it
+  a                      = 1               default, kit main.ncl:3; holds what gens writes, but gens did not write it
+  names                  "x"               default, kit main.ncl:5; holds what gens writes, but gens did not write it
+  rules[id="one"]        = { id = "one" }  default, kit main.ncl:6; holds what gens writes, but gens did not write it
+  rules[id="one"].level  = "warn"          default, kit main.ncl:6; holds what gens writes, but gens did not write it
+  t.c                    = 3               default, kit main.ncl:4; holds what gens writes, but gens did not write it
   a = 1: to have gens keep it in sync, run gens sync --adopt
   names "x": to have gens keep it in sync, run gens sync --adopt
-  rules[id="one"] = { id = "one", level = "warn" }: to have gens keep it in sync, run gens sync --adopt
+  rules[id="one"] = { id = "one" }: to have gens keep it in sync, run gens sync --adopt
+  rules[id="one"].level = "warn": to have gens keep it in sync, run gens sync --adopt
   t.c = 3: to have gens keep it in sync, run gens sync --adopt
 {}
 ```
@@ -371,11 +379,11 @@ $ sed -n '/"m.yml"/,/^    }/p' pinned/.gens/state.ncl
 ## What an older gens or a hand left
 
 Up to 0.4.4 gens recorded the tables and lists its values lay in as well. gens reads past them, past
-an origin without a value, and past a value at an address inside a table of a keyed list, where it
-writes none:
+an origin without a value, and past a value at an address inside a field of a keyed list's table,
+where it writes none:
 
 ```scrut
-$ containers="s/^    created = true,/    containers = {\n      names = 'Set,\n      rules = { Keyed = \"id\" },\n      t = 'Members,\n    },\n\$&/m" origin="$(with origins 'zz = "kit\/kit.zz"')" inside="$(with entries '"rules[id=\\"one\\"].level" = { owned = "65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6" }')"
+$ containers="s/^    created = true,/    containers = {\n      names = 'Set,\n      rules = { Keyed = \"id\" },\n      t = 'Members,\n    },\n\$&/m" origin="$(with origins 'zz = "kit\/kit.zz"')" inside="$(with entries '"rules[id=\\"one\\"].level.max" = { owned = "65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6" }')"
 ```
 
 ```scrut
@@ -389,7 +397,7 @@ They stay in the file while there is nothing to record, and go with the next cha
 
 ```scrut
 $ edited "$containers; $origin; $inside"; cp "$at/.gens/state.ncl" before.ncl; gens -C "$at" sync && cmp before.ncl "$at/.gens/state.ncl" && grep -vxFf base/.gens/state.ncl before.ncl
-"rules[id=\"one\"].level" = { owned = "65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6" },
+"rules[id=\"one\"].level.max" = { owned = "65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6" },
 zz = "kit/kit.zz",
     containers = {
       names = 'Set,
@@ -403,17 +411,28 @@ m.toml#a: 1 → 2, set in gens.ncl:3
 m.toml#a: 1 → 2, set in gens.ncl:3
 ```
 
+Up to 0.4.7 it recorded a table of a keyed list as one value. The next sync records the fields that
+still hold what gens wrote:
+
+```scrut
+$ edited "$(without entries '"rules[id=\\"one\\"].level"'); $(without origins '"rules[id=\\"one\\"].level"'); s/\n +"rules\[id=\\\\"one\\\\"\]",//; s/a053645aeca08b45534651dc61cac87ba29cc8ecde8736a51d60cb607010602e/65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6/"; cp -R "$at" whole; gens -C whole sync && cmp base/.gens/state.ncl whole/.gens/state.ncl
+```
+
+```scrut
+$ cp -R "$at" grown && perl -pi -e 's/^id = "one"/$&\nnote = "mine"/' grown/m.toml && gens -C grown sync && cmp base/.gens/state.ncl grown/.gens/state.ncl
+```
+
 ## What is refused
 
 A value has one spelling, and an origin a package:
 
 ```scrut
 $ check "s/\"t.c\" = \{/\"t.\\\\\"c\\\\\"\" = {/" "$(with entries '"a..b" = { owned = "00" }')" "$(with origins '"a..b" = "kit\/kit.a"')" "$(with origins 'zz = "kit"')" 's/owned = "6b/owned = "zz/' 2>&1 | sed "s|$(pwd -P)/||"
-error: edited.21/.gens/state.ncl: Deser(Other("`t.\"c\"` is not a canonical unit key"))
-error: edited.22/.gens/state.ncl: Deser(Other("`a..b` is not a canonical unit key"))
-error: .gens/state.ncl: m.toml: a..b: a value's address is written `a.b`, a list element's `a.b[="x"]`, a table's in a keyed list `a.b[name="x"]`
+error: edited.22/.gens/state.ncl: Deser(Other("`t.\"c\"` is not a canonical unit key"))
+error: edited.23/.gens/state.ncl: Deser(Other("`a..b` is not a canonical unit key"))
+error: .gens/state.ncl: m.toml: a..b: a value's address is written `a.b`, a list element's `a.b[="x"]`, a table's in a keyed list `a.b[name="x"]`, a value's in that table `a.b[name="x"].c`
 error: .gens/state.ncl: m.toml: kit: an origin is written package/path
-error: edited.25/.gens/state.ncl: Deser(Other("hash is not 64 hex digits"))
+error: edited.26/.gens/state.ncl: Deser(Other("hash is not 64 hex digits"))
 ```
 
 A file is recorded as written whole or by its values, never both:

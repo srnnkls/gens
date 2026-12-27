@@ -215,7 +215,8 @@ $ cat > lint/gens.ncl <<'NCL'
 $ gens -C lint sync
 lint.toml#select[="E"]: removed "E", from no registry entry
 lint.toml#select[="F"]: removed "F", from no registry entry
-lint.toml#select[rule="E"]: created { level = "warn", rule = "E" }, from no registry entry
+lint.toml#select[rule="E"]: created { rule = "E" }, from no registry entry
+lint.toml#select[rule="E"].level: created "warn", from no registry entry
 ```
 
 ```scrut
@@ -234,7 +235,8 @@ $ cat > lint/gens.ncl <<'NCL'
 ```scrut
 $ gens -C lint sync
 lint.toml#select.E: conflict, the file holds something of another kind there that gens did not write
-lint.toml#select[rule="E"]: removed { level = "warn", rule = "E" }, from no registry entry
+lint.toml#select[rule="E"]: removed { rule = "E" }, from no registry entry
+lint.toml#select[rule="E"].level: removed "warn", from no registry entry
 [1]
 ```
 

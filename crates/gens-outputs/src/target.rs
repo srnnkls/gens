@@ -1,6 +1,8 @@
 //! What a declaration and the last state together ask of one file.
 
+use alloc::borrow::ToOwned as _;
 use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::comment::{Comment, Within};
@@ -10,7 +12,7 @@ use crate::output::Policy;
 use crate::record::Record;
 use crate::state::{Written, WrittenValues};
 use crate::unit::{Container, Keys, UnitSite};
-use crate::value::{Undeclarable, Value};
+use crate::value::{Unfit, Value};
 
 /// The values to plan in one file.
 #[derive(Debug, Clone, PartialEq)]
@@ -98,41 +100,68 @@ impl<'a> ValuesFile<'a> {
     }
 }
 
+/// A table of a keyed list, with the comments in it.
+#[derive(Debug, Default)]
+struct Table {
+    fields: BTreeMap<String, Value>,
+    comments: Vec<Comment>,
+}
+
 /// The declared units with the tables of each keyed list gathered into it.
-fn whole(claimed: &ClaimedValues) -> Result<BTreeMap<Keys, Declared>, &Undeclarable> {
+fn whole(claimed: &ClaimedValues) -> Result<BTreeMap<Keys, Declared>, Unfit> {
     let mut whole = BTreeMap::new();
-    let mut lists: BTreeMap<&Keys, (Vec<Value>, Vec<Comment>)> = BTreeMap::new();
+    let mut lists = BTreeMap::<&Keys, BTreeMap<String, Table>>::new();
     for (site, claim) in &claimed.units {
-        let value = claim.value.as_ref()?.clone();
+        let value = claim.value.as_ref().map_err(|value| value.why)?.clone();
+        let comments = claim.comments.iter().cloned();
         match site {
             UnitSite::Value(keys) => {
                 let declared = Declared {
                     value,
                     policy: claim.policy,
-                    comments: claim.comments.clone(),
+                    comments: comments.collect(),
                 };
                 whole.insert(keys.clone(), declared);
             }
-            UnitSite::Listed(_) => {
-                let (tables, comments) = lists.entry(site.keys()).or_default();
-                let index = Within::Index(tables.len());
-                comments.extend(claim.comments.iter().cloned().map(|comment| Comment {
-                    within: [index.clone()].into_iter().chain(comment.within).collect(),
-                    ..comment
-                }));
-                tables.push(value);
+            UnitSite::Listed(listed) => {
+                let tables = lists.entry(site.keys()).or_default();
+                let table = tables.entry(listed.selector()).or_default();
+                let id = Value::try_from(&listed.id())?;
+                table.fields.insert(listed.key().to_owned(), id);
+                table.comments.extend(comments);
+            }
+            UnitSite::Field(field) => {
+                let tables = lists.entry(site.keys()).or_default();
+                let table = tables.entry(field.table().selector()).or_default();
+                table.fields.insert(field.name().to_owned(), value);
+                let name = Within::Key(field.name().to_owned());
+                table
+                    .comments
+                    .extend(comments.map(|comment| comment.inside(name.clone())));
             }
         }
     }
-    whole.extend(lists.into_iter().map(|(keys, (tables, comments))| {
-        let list = Declared {
-            value: Value::List(tables),
-            policy: Policy::Enforce,
-            comments,
-        };
-        (keys.clone(), list)
-    }));
+    whole.extend(
+        lists
+            .into_iter()
+            .map(|(keys, tables)| (keys.clone(), listed(tables))),
+    );
     Ok(whole)
+}
+
+/// The keyed list of the `tables`.
+fn listed(tables: BTreeMap<String, Table>) -> Declared {
+    let mut comments = Vec::new();
+    let tables = tables.into_values().enumerate().map(|(index, table)| {
+        let inside = table.comments.into_iter();
+        comments.extend(inside.map(|comment| comment.inside(Within::Index(index))));
+        Value::Table(table.fields)
+    });
+    Declared {
+        value: Value::List(tables.collect()),
+        policy: Policy::Enforce,
+        comments,
+    }
 }
 
 /// How a file is written that gens writes values into, or wrote some last.

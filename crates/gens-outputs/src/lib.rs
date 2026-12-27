@@ -68,7 +68,7 @@ pub use trace::{
     Basis, Line, Offset, PlannedTracing, Terminal, TextTracing, Trace, TraceError, TraceStep,
     Tracing, ValuesTracing, markdown,
 };
-pub use unit::{Container, Keys, Listed, MalformedUnit, Misnamed, UnitPath, UnitSite};
+pub use unit::{Container, Keys, Listed, ListedField, MalformedUnit, Misnamed, UnitPath, UnitSite};
 pub use value::{Finite, HeldValue, Integer, Undeclarable, Unfit, Value};
 pub use writing::{
     Attempt, Carried, Clearing, Ended, Stop, WriteStep, Writes, Writing, holds_nothing,

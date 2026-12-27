@@ -163,19 +163,19 @@ impl ClaimedValues {
 
     /// Adds the values another output declares.
     fn join(&mut self, file: &ProjectFile, more: Self) -> Result<(), Box<Overlap>> {
-        for (unit, claim) in more.units {
+        for (unit, claim) in &more.units {
             if let Some((other, owner)) = self.units.iter().find(|(other, _)| unit.overlaps(other))
             {
                 return Err(Box::new(Overlap::Unit {
                     file: file.clone(),
-                    unit,
-                    origin: claim.origin,
+                    unit: unit.clone(),
+                    origin: claim.origin.clone(),
                     other: other.clone(),
                     owner: owner.origin.clone(),
                 }));
             }
-            self.units.insert(unit, claim);
         }
+        self.units.extend(more.units);
         self.containers.extend(more.containers);
         self.refused.extend(more.refused);
         Ok(())

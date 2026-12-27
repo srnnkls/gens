@@ -795,14 +795,14 @@ Text that is no address fails, saying how one is written:
 
 ```scrut
 $ gens -C quoted trace 'ruff.toml#lint..select' 2>&1 | head -n 1
-error: invalid value 'ruff.toml#lint..select' for '<ADDRESS>': lint..select: a value's address is written `a.b`, a list element's `a.b[="x"]`, a table's in a keyed list `a.b[name="x"]`
+error: invalid value 'ruff.toml#lint..select' for '<ADDRESS>': lint..select: a value's address is written `a.b`, a list element's `a.b[="x"]`, a table's in a keyed list `a.b[name="x"]`, a value's in that table `a.b[name="x"].c`
 ```
 
 ## Lists of tables
 
 A list of tables has no order gens could edit by, so a package declares one as a record marked
 `gens.Keyed` with the field that tells its tables apart. gens writes the record as the list, each
-table with that field set to its key, and owns each table on its own.
+table with that field set to its key, and owns each field of a table on its own.
 
 ```scrut
 $ mkdir -p keyed/deny listed && echo '{ name = "keyed", packages = { deny = "deny" } }' > keyed/gens.ncl
@@ -851,8 +851,11 @@ $ cat > listed/deny.toml <<'TOML'
 
 ```scrut
 $ gens -C listed sync
-deny.toml#bans.deny[crate="openssl"]: created { crate = "openssl", reason = "use rust…, keyed default
-deny.toml#bans.deny[crate="redb"]: created { crate = "redb", wrappers = ["store"] }, set in gens.ncl:4
+deny.toml#bans.deny[crate="openssl"]: created { crate = "openssl" }, keyed default
+deny.toml#bans.deny[crate="openssl"].reason: created "use rustls", keyed default
+deny.toml#bans.deny[crate="openssl"].wrappers: created ["native-tls"], keyed default
+deny.toml#bans.deny[crate="redb"]: created { crate = "redb" }, set in gens.ncl:4
+deny.toml#bans.deny[crate="redb"].wrappers: created ["store"], set in gens.ncl:4
 ```
 
 ```scrut
@@ -876,44 +879,50 @@ $ gens -C listed sync --check
 
 ```scrut
 $ gens -C listed trace 'deny.toml#bans.deny'
-deny.toml#bans.deny: 2 values, as gens wrote them
-  [crate="openssl"]  = { crate = "openssl", reason = "use rust…  default, keyed deny/deny.toml:2
-  [crate="redb"]     = { crate = "redb", wrappers = ["store"] }  set in gens.ncl:4
+deny.toml#bans.deny: 5 values, as gens wrote them
+  [crate="openssl"]           = { crate = "openssl" }  default, keyed deny/deny.toml:2
+  [crate="openssl"].reason    = "use rustls"           default, keyed deny/deny.toml:3
+  [crate="openssl"].wrappers  = ["native-tls"]         default, keyed deny/deny.toml:2
+  [crate="redb"]              = { crate = "redb" }     set in gens.ncl:4
+  [crate="redb"].wrappers     = ["store"]              set in gens.ncl:4
 ```
 
 ```scrut
 $ gens -C listed trace 'deny.toml#bans.deny[crate="redb"]'
-deny.toml#bans.deny[crate="redb"] = { crate = "redb", wrappers = ["store"] }
-  as gens wrote it
-  set in   gens.ncl:4
-  default  none, the project adds it
-  path     cargo-deny.bans.deny.redb, kept in sync
+deny.toml#bans.deny[crate="redb"]: 2 values, as gens wrote them
+  [crate="redb"]           = { crate = "redb" }  set in gens.ncl:4
+  [crate="redb"].wrappers  = ["store"]           set in gens.ncl:4
 ```
 
-`--keep` writes an edited table into `gens.ncl` as an override, unless the table lacks a value the
-package declares, since an override adds values and takes none away.
+`--keep` writes an edited field into `gens.ncl` as an override, but not a deleted one, since an
+override adds values and takes none away.
 
 ```scrut
 $ sed -i.bak 's/use rustls/rustls only/' listed/deny.toml && gens -C listed sync --keep
-deny.toml#bans.deny[crate="openssl"]: kept in gens.ncl as cargo-deny.bans.deny.openssl
+deny.toml#bans.deny[crate="openssl"].reason: kept in gens.ncl as cargo-deny.bans.deny.openssl.reason
 ```
 
 ```scrut
 $ grep -A3 'openssl' listed/gens.ncl
         openssl = {
           reason = "rustls only",
-          wrappers = [
-            "native-tls",
+        },
+      },
 ```
 
 ```scrut
 $ sed -i.bak '/^& {$/,$d' listed/gens.ncl && gens -C listed sync
-deny.toml#bans.deny[crate="openssl"]: { crate = "openssl", reason = "rustls o… → { crate = "openssl", reason = "use rust…, keyed default
+deny.toml#bans.deny[crate="openssl"].reason: "rustls only" → "use rustls", keyed default
+```
+
+```scrut
+$ gens -C listed trace 'deny.toml#bans.deny[crate="openssl"]' | head -n 1
+deny.toml#bans.deny[crate="openssl"]: 3 values, as gens wrote them
 ```
 
 ```scrut
 $ sed -i.bak '/^reason/d' listed/deny.toml && gens -C listed sync --keep
-deny.toml#bans.deny[crate="openssl"]: conflict, edited to { crate = "openssl", wrappers = ["nativ… since gens wrote it; gens would write { crate = "openssl", reason = "use rust…, keyed default; --replace replaces it
+deny.toml#bans.deny[crate="openssl"].reason: conflict, deleted since gens wrote it; gens would write "use rustls", keyed default; --replace writes it again
 [1]
 ```
 
@@ -921,14 +930,40 @@ A table `gens.ncl` no longer declares goes, and the one written by hand stays.
 
 ```scrut
 $ sed -i.bak '/redb/d' listed/gens.ncl && gens -C listed sync --replace
-deny.toml#bans.deny[crate="openssl"]: { crate = "openssl", wrappers = ["nativ… → { crate = "openssl", reason = "use rust…, keyed default
-deny.toml#bans.deny[crate="redb"]: removed { crate = "redb", wrappers = ["store"] }, set in gens.ncl
+deny.toml#bans.deny[crate="openssl"].reason: created "use rustls", keyed default
+deny.toml#bans.deny[crate="redb"]: removed { crate = "redb" }, set in gens.ncl
+deny.toml#bans.deny[crate="redb"].wrappers: removed ["store"], set in gens.ncl
 ```
 
 ```scrut
 $ grep crate listed/deny.toml
 crate = "regex" # by hand
 crate = "openssl"
+```
+
+A field the project adds to a table gens wrote stays the project's, and the table stays with it once
+no package declares it.
+
+```scrut
+$ mkdir grown && echo 'let gens = import gens in { own.outputs."deny.toml".bans.deny | gens.Keyed "crate" = { atty = {}, redb.reason = "one writer" } }' > grown/gens.ncl && gens -C grown sync > /dev/null
+```
+
+```scrut
+$ perl -pi -e 's/^crate = .*/$&\nversion = "1"/' grown/deny.toml && gens -C grown sync --check
+```
+
+```scrut
+$ sed -i.bak 's/one writer/one opener/; s/atty = {}, //' grown/gens.ncl && gens -C grown sync && cat grown/deny.toml
+deny.toml#bans.deny[crate="atty"]: released to the project, from no registry entry
+deny.toml#bans.deny[crate="redb"].reason: "one writer" → "one opener", from no registry entry
+[[bans.deny]]
+crate = "atty"
+version = "1"
+
+[[bans.deny]]
+crate = "redb"
+version = "1"
+reason = "one opener"
 ```
 
 A table needs no value but its key, and two in the file sharing a key gens declares are a conflict.
@@ -940,9 +975,11 @@ deny.toml#bans.deny[crate="atty"]: created { crate = "atty" }, keyed default
 
 ```scrut
 $ gens -C listed trace 'deny.toml#bans.deny'
-deny.toml#bans.deny: 2 values, as gens wrote them
-  [crate="atty"]     = { crate = "atty" }                        keyed default
-  [crate="openssl"]  = { crate = "openssl", reason = "use rust…  default, keyed deny/deny.toml:2
+deny.toml#bans.deny: 4 values, as gens wrote them
+  [crate="atty"]              = { crate = "atty" }     keyed default
+  [crate="openssl"]           = { crate = "openssl" }  default, keyed deny/deny.toml:2
+  [crate="openssl"].reason    = "use rustls"           default, keyed deny/deny.toml:3
+  [crate="openssl"].wrappers  = ["native-tls"]         default, keyed deny/deny.toml:2
 ```
 
 ```scrut
@@ -988,15 +1025,18 @@ $ cat > thawed/gens.ncl <<'NCL'
 ```scrut
 $ gens -C thawed sync
 Cargo.toml#bin[name="old"]: removed { name = "old" }, from no registry entry
-Cargo.toml#bin[name="work"]: created { name = "work", path = "work.rs" }, from no registry entry
+Cargo.toml#bin[name="work"]: created { name = "work" }, from no registry entry
+Cargo.toml#bin[name="work"].path: created "work.rs", from no registry entry
 Cargo.toml#features.extra: removed [], from no registry entry
 ```
 
 ```scrut
 $ gens -C thawed trace 'Cargo.toml#bin'
-Cargo.toml#bin: 2 values, as gens wrote them
-  [name="serve"]  = { name = "serve", path = "serve.rs" }  from no registry entry
-  [name="work"]   = { name = "work", path = "work.rs" }    from no registry entry
+Cargo.toml#bin: 4 values, as gens wrote them
+  [name="serve"]       = { name = "serve" }  from no registry entry
+  [name="serve"].path  = "serve.rs"          from no registry entry
+  [name="work"]        = { name = "work" }   from no registry entry
+  [name="work"].path   = "work.rs"           from no registry entry
 ```
 
 A comment beside a table in a data file goes with it, and two packages may each write tables of
@@ -1022,7 +1062,8 @@ $ cat > shared/gens.ncl <<'NCL'
 
 ```scrut
 $ gens -C shared sync && cat shared/deny.toml
-deny.toml#bans.deny[crate="redb"]: created { crate = "redb", reason = "one writer"…, from no registry entry
+deny.toml#bans.deny[crate="redb"]: created { crate = "redb" }, from no registry entry
+deny.toml#bans.deny[crate="redb"].reason: created "one writer", from no registry entry
 deny.toml#bans.deny[crate="regex"]: created { crate = "regex" }, from no registry entry
 [[bans.deny]]
 crate = "redb"
@@ -1152,6 +1193,14 @@ $ gens -C agree trace 'rustfmt.toml#max_width' | sed -n 2p
 $ for take in keep replace; do mkdir "agree-$take" && cp agree/gens.ncl agree/rustfmt.toml "agree-$take" && gens -C "agree-$take" sync "--$take" && gens -C "agree-$take" trace 'rustfmt.toml#max_width' | sed -n 2p; done
   adopted by gens as the file held it
   adopted by gens as the file held it
+```
+
+A list that holds an element several times holds it too:
+
+```scrut
+$ mkdir again && echo 'allow = ["MIT", "MIT"]' > again/deny.toml && echo '{ own.outputs."deny.toml".allow = ["MIT", "ISC"] }' > again/gens.ncl && gens -C again sync && cat again/deny.toml
+deny.toml#allow[="ISC"]: created "ISC", from no registry entry
+allow = ["MIT", "MIT", "ISC"]
 ```
 
 The value stays adopted until gens writes it: once the package declares another, the sync replaces
