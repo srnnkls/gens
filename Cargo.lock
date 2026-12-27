@@ -3027,9 +3027,9 @@ dependencies = [
 
 [[package]]
 name = "phora"
-version = "0.8.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4741d2038b74bb497c4d73db69422d1a0eb7ac578c2761207ebb0d324faffb78"
+checksum = "7cff5185ad1f7d9fc3c677a4c5eec9f9895bbb163e5f6590e1796bb36e22a10a"
 dependencies = [
  "blake3",
  "chrono",
@@ -3047,6 +3047,7 @@ dependencies = [
  "reflink-copy",
  "rustix",
  "same-file",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",

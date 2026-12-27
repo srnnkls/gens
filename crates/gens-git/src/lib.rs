@@ -103,7 +103,9 @@ impl Store {
                 why,
             })?;
         match resolved.revision {
-            ResolvedRevision::Commit(commit) => Ok(commit.to_string().parse()?),
+            ResolvedRevision::Commit(commit) | ResolvedRevision::Version { tag: _, commit } => {
+                Ok(commit.to_string().parse()?)
+            }
             ResolvedRevision::WorktreeHead(_) => Err(StoreError::NoRepository {
                 key: key.clone(),
                 url: source.url.clone(),
