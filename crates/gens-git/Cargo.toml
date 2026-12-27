@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 gens-registries.workspace = true
-phora = "0.8.0"
+phora = "0.10.0"
 thiserror.workspace = true
 
 [lints]
