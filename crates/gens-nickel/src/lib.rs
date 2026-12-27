@@ -34,7 +34,7 @@ pub use defaults::{BadPackage, keep_marks};
 pub use error::Error;
 pub use evaluation::{Evaluated, Loaded};
 pub use lookups::lookup_names;
-pub use nickel::{INDEX, Nickel, data_at};
+pub use nickel::{INDEX, Nickel};
 pub use outputs::BadOutput;
 pub use sources::{BadManifest, BadRegistry, MANIFEST, manifest_in};
 pub use units::BadUnit;

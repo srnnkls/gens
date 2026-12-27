@@ -298,7 +298,11 @@ gens owns, traces and removes each field of a table on its own, addressed as
 `deny.toml#bans.deny[crate="redb"].wrappers`, and the table by its key as
 `deny.toml#bans.deny[crate="redb"]`. A field the project adds in the file stays the project's, and
 the table stays with it. The mark goes beside `gens.defaults`, after any other contract
-on the field. A list whose order matters, as a workflow's steps, is owned whole and as written
+on the field. A field of such a table may be a keyed list too, as a pre-commit repository's hooks:
+marked in every table, `repos | { _ | { hooks | gens.Keyed "id" | optional, .. } } | gens.Keyed
+"repo"`, it is owned table by table in turn, as `repos[repo="…"].hooks[id="lint"].args`. Several
+packages may write one table, each field from one of them, and the table goes with the last that
+declares it. A list whose order matters, as a workflow's steps, is owned whole and as written
 through `gens.freeze`.
 
 A file only gens writes is data too, when gens can parse it: `".config/mise/conf.d/loqui.toml" =

@@ -1040,7 +1040,7 @@ Cargo.toml#bin: 4 values, as gens wrote them
 ```
 
 A comment beside a table in a data file goes with it, and two packages may each write tables of
-one list, but not the same table.
+one list.
 
 ```scrut
 $ mkdir shared && cat > shared/tables.toml <<'TOML'
@@ -1075,8 +1075,72 @@ crate = "regex"
 ```
 
 ```scrut
-$ sed -i.bak 's/{ regex = {} }/{ redb = {} }/' shared/gens.ncl && gens -C shared sync 2>&1
-error: deny.toml#bans.deny[crate="redb"]: written by b.outputs."deny.toml".bans.deny.redb and by a.outputs."deny.toml".bans.deny.redb as bans.deny[crate="redb"]
+$ sed -i.bak 's/{ regex = {} }/import "store.yaml"/' shared/gens.ncl && cat > shared/store.yaml <<'YAML'
+> # the store's own database
+> redb:
+>   wrappers: [store]
+> YAML
+```
+
+They may write one table too, each its own fields, and the comments of both go with it.
+
+```scrut
+$ gens -C shared sync && cat shared/deny.toml
+deny.toml#bans.deny[crate="redb"].wrappers: created ["store"], from no registry entry
+deny.toml#bans.deny[crate="regex"]: removed { crate = "regex" }, from no registry entry
+# the store's own database
+[[bans.deny]]
+crate = "redb"
+# the store alone opens it
+reason = "one writer" # see STORE.md
+wrappers = ["store"]
+```
+
+```scrut
+$ cp -R shared left && sed -i.bak '/ b.outputs/d' shared/gens.ncl && gens -C shared sync && cat shared/deny.toml
+deny.toml#bans.deny[crate="redb"].wrappers: removed ["store"], from no registry entry
+[[bans.deny]]
+crate = "redb"
+# the store alone opens it
+reason = "one writer" # see STORE.md
+```
+
+The table stays for the package left, and goes with the last.
+
+```scrut
+$ sed -i.bak '/ a.outputs/d' left/gens.ncl && gens -C left sync && gens -C left trace deny.toml
+deny.toml#bans.deny[crate="redb"].reason: removed "one writer", from no registry entry
+deny.toml: 2 values, as gens wrote them
+  created by gens; it goes once nothing gens wrote is left
+  bans.deny[crate="redb"]           = { crate = "redb" }  from no registry entry
+  bans.deny[crate="redb"].wrappers  = ["store"]           from no registry entry
+```
+
+```scrut
+$ echo '{}' > left/gens.ncl && gens -C left sync && ls left
+deny.toml#bans.deny[crate="redb"]: removed { crate = "redb" }, from no registry entry
+deny.toml#bans.deny[crate="redb"].wrappers: removed ["store"], from no registry entry
+gens.ncl
+gens.ncl.bak
+store.yaml
+tables.toml
+```
+
+A field has one package, and a list one field telling its tables apart.
+
+```scrut
+$ mkdir claimed && claim() { echo "let gens = import gens in { a.outputs.\"a.toml\".list | gens.Keyed \"id\" = $1, b.outputs.\"a.toml\".list | gens.Keyed \"$2\" = $3 }" > claimed/gens.ncl; gens -C claimed sync 2>&1; }
+```
+
+```scrut
+$ claim '{ x.on = true }' id '{ x.on = true }'
+error: a.toml#list[id="x"].on: written by b.outputs."a.toml".list.x.on and by a.outputs."a.toml".list.x.on as list[id="x"].on
+[1]
+```
+
+```scrut
+$ claim '{ x.on = true }' name '{ y.on = true }'
+error: a.toml#list[name="y"]: written by b.outputs."a.toml".list.y and by a.outputs."a.toml".list.x as list[id="x"]
 [1]
 ```
 
@@ -1104,6 +1168,153 @@ reason = "one writer"
 crate = "regex"
 # slow to compile
 reason = "use memchr"
+```
+
+A field of a table may hold such a list too, marked the same way, and gens owns each table in it
+on its own.
+
+```scrut
+$ mkdir -p hooks/pre-commit linted && echo '{ name = "hooks", packages = { pre-commit = "pre-commit" } }' > hooks/gens.ncl
+```
+
+```scrut
+$ cat > hooks/pre-commit/hooks.toml <<'TOML'
+> ["https://ruff.test"]
+> rev = "v0.14.0"
+> [ "https://ruff.test".hooks.check ]
+> args = ["--fix"]
+> [ "https://ruff.test".hooks.format ]
+> TOML
+```
+
+```scrut
+$ cat > hooks/pre-commit/main.ncl <<'NCL'
+> let gens = import gens in
+> {
+>   pre-commit =
+>     gens.defaults { repos = import "hooks.toml" }
+>     & {
+>       repos
+>         | { _ | { hooks | gens.Keyed "id" | optional, .. } }
+>         | gens.Keyed "repo"
+>         | optional,
+>       outputs.".pre-commit-config.yaml" = { repos = pre-commit.repos },
+>     },
+> }
+> NCL
+```
+
+```scrut
+$ cat > linted/gens.ncl <<'NCL'
+> let hooks = import hooks in
+> { registries.hooks.path = "../hooks" }
+> & hooks.pre-commit
+> & { pre-commit.repos."https://ruff.test".hooks.format.stages = ["pre-push"] }
+> NCL
+```
+
+```scrut
+$ gens -C linted sync && cat linted/.pre-commit-config.yaml
+.pre-commit-config.yaml#repos[repo="https://ruff.test"]: created {"repo": "https://ruff.test"}, hooks default
+.pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks[id="check"]: created {"id": "check"}, hooks default
+.pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks[id="check"].args: created ["--fix"], hooks default
+.pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks[id="format"]: created {"id": "format"}, hooks default
+.pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks[id="format"].stages: created ["pre-push"], set in gens.ncl:4
+.pre-commit-config.yaml#repos[repo="https://ruff.test"].rev: created "v0.14.0", hooks default
+repos:
+  - hooks:
+      - args:
+          - "--fix"
+        id: check
+      - id: format
+        stages:
+          - pre-push
+    repo: "https://ruff.test"
+    rev: v0.14.0
+```
+
+```scrut
+$ gens -C linted trace '.pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks'
+.pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks: 4 values, as gens wrote them
+  [repo="https://ruff.test"].hooks[id="check"]          = {"id": "check"}   default, hooks pre-commit/hooks.toml:4
+  [repo="https://ruff.test"].hooks[id="check"].args     = ["--fix"]         default, hooks pre-commit/hooks.toml:4
+  [repo="https://ruff.test"].hooks[id="format"]         = {"id": "format"}  hooks default
+  [repo="https://ruff.test"].hooks[id="format"].stages  = ["pre-push"]      set in gens.ncl:4
+```
+
+The project adds a table to the inner list, or a field to one of its tables.
+
+```scrut
+$ cat > linted/.pre-commit-config.yaml <<'YAML'
+> repos:
+>   - repo: "https://ruff.test"
+>     rev: v0.14.0
+>     hooks:
+>       - id: check
+>         args:
+>           - "--unsafe-fixes"
+>         verbose: true
+>       - id: mine # by hand
+>       - id: format
+>         stages:
+>           - pre-push
+> YAML
+```
+
+```scrut
+$ gens -C linted sync --keep && grep -A3 check linted/gens.ncl
+.pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks[id="check"].args: kept in gens.ncl as pre-commit.repos."https://ruff.test".hooks.check.args
+          check = {
+            args = [
+              "--unsafe-fixes",
+            ],
+```
+
+```scrut
+$ gens -C linted sync --check
+```
+
+What it added stays once the package drops the rest.
+
+```scrut
+$ sed -i.bak '/^& {/,$d; /hooks.pre-commit/d' linted/gens.ncl && gens -C linted sync && cat linted/.pre-commit-config.yaml
+.pre-commit-config.yaml#repos[repo="https://ruff.test"]: released to the project, hooks default
+.pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks[id="check"]: released to the project, hooks default
+.pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks[id="check"].args: removed ["--unsafe-fixes"], set in gens.ncl
+.pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks[id="format"]: removed {"id": "format"}, hooks default
+.pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks[id="format"].stages: removed ["pre-push"], set in gens.ncl
+.pre-commit-config.yaml#repos[repo="https://ruff.test"].rev: removed "v0.14.0", hooks default
+repos:
+  - repo: "https://ruff.test"
+    hooks:
+      - id: check
+        verbose: true
+      - id: mine # by hand
+```
+
+Every table of a list holds a field the same way: whole, or as a list keyed by one field. A list
+further inside a field is part of its value.
+
+```scrut
+$ unlike() { mkdir -p unlike && echo "let gens = import gens in { own.outputs.\"a.toml\".list | gens.Keyed \"id\" = { a.of | gens.Keyed \"id\" = { x = {} }, $1 } }" > unlike/gens.ncl; gens -C unlike sync 2>&1; }
+```
+
+```scrut
+$ unlike 'b.of = ["x"]'
+error: a.toml#list.b.of: another table of the list holds this field marked otherwise; mark it gens.Keyed with one field in every table, or in none
+[1]
+```
+
+```scrut
+$ unlike 'b.of | gens.Keyed "name" = { x = {} }'
+error: a.toml#list.b.of: another table of the list holds this field marked otherwise; mark it gens.Keyed with one field in every table, or in none
+[1]
+```
+
+```scrut
+$ unlike 'b.deep.of | gens.Keyed "id" = { x = {} }'
+error: a.toml#list.b.deep.of: gens.Keyed marks no list inside a value written whole; write the list
+[1]
 ```
 
 What gens cannot write as such a list fails, naming the table: one whose own field contradicts its

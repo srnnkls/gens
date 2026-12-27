@@ -94,13 +94,15 @@ for the kind it was and the kind it turns into.
 
 ```scrut
 $ cat > values.sh <<'SH'
-> kinds="value list table keyed frozen-list frozen-tables frozen-table"
+> kinds="value list table keyed inner nested frozen-list frozen-tables frozen-table"
 > old() {
 >   case $1 in
 >     value) echo '= false' ;;
 >     list) echo '= ["a", "b"]' ;;
 >     table) echo '= { a.k = 1, b = 1 }' ;;
 >     keyed) echo '| gens.Keyed "id" = { a.n = 1, b.n = 1 }' ;;
+>     inner) echo '| gens.Keyed "id" = { a.of = [{ k = "p", v = 1 }, { k = "q" }], b.n = 1 }' ;;
+>     nested) echo '| gens.Keyed "id" = { a.of | gens.Keyed "k" = { p.v = 1, q = {} }, b.n = 1 }' ;;
 >     frozen-list) echo '= gens.freeze ["a", "b"]' ;;
 >     frozen-tables) echo '= gens.freeze [{ id = "a", n = 1 }, { id = "b", n = 1 }]' ;;
 >     frozen-table) echo '= gens.freeze { a = { k = 1 }, b = 1 }' ;;
@@ -112,6 +114,8 @@ $ cat > values.sh <<'SH'
 >     list) echo '= ["a", "c"]' ;;
 >     table) echo '= { a.k = 1, c = 2 }' ;;
 >     keyed) echo '| gens.Keyed "id" = { a.n = 1, c.n = 2 }' ;;
+>     inner) echo '| gens.Keyed "id" = { a.of = [{ k = "p", v = 1 }, { k = "r", v = 2 }], c.n = 2 }' ;;
+>     nested) echo '| gens.Keyed "id" = { a.of | gens.Keyed "k" = { p.v = 1, r.v = 2 }, c.n = 2 }' ;;
 >     frozen-list) echo '= gens.freeze ["a", "c"]' ;;
 >     frozen-tables) echo '= gens.freeze [{ id = "a", n = 1 }, { id = "c", n = 2 }]' ;;
 >     frozen-table) echo '= gens.freeze { a = { k = 1 }, c = 2 }' ;;

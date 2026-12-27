@@ -3,8 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gens_outputs::{
-    Comment, Container, DataFormat, Definition, HeldValue, Holds, Keys, Listed, Misnamed,
-    OutputUnit, OutputValues, Policy, ProjectFile, Refusal, Slot, UnitSite, Within,
+    Comment, Container, DataFormat, Definition, HeldValue, Holds, Keys, ListSite, Listed,
+    ListedField, Misnamed, OutputUnit, OutputValues, Policy, ProjectFile, Refusal, Slot, UnitSite,
+    Within,
 };
 use nickel_lang_core::eval::value::NickelValue;
 use nickel_lang_core::position::TermPos;
@@ -50,6 +51,11 @@ enum Unfit {
     Misnamed(#[from] Misnamed),
     #[error("gens.Keyed marks no list inside a value written whole; write the list")]
     KeyedInside,
+    #[error(
+        "another table of the list holds this field marked otherwise; mark it gens.Keyed with one \
+         field in every table, or in none"
+    )]
+    ToldApartTwice,
     #[error("'{0} has no form in a data file; match it to plain data")]
     Tag(String),
     #[error("holds a value no data file can, such as a function")]
@@ -94,6 +100,7 @@ pub(crate) fn files_declared(
                     refused: BTreeMap::new(),
                 },
                 comments: &mut comments,
+                lists: BTreeMap::new(),
             };
             for (key, name, field) in nickel::named_fields(values) {
                 if let Err(why) = split.field(Keys::top(key), name, field, policy) {
@@ -110,6 +117,9 @@ pub(crate) fn files_declared(
 struct Split<'s, 'n> {
     into: OutputValues,
     comments: &'s mut Comments<'n>,
+    /// The field telling apart the tables of each list in a table, by its address with no table
+    /// picked; none for a value owned whole.
+    lists: BTreeMap<String, Option<String>>,
 }
 
 impl Split<'_, '_> {
@@ -145,7 +155,7 @@ impl Split<'_, '_> {
         policy: Policy,
     ) -> Result<(), BadUnit> {
         if let Some((by, tables)) = nickel::keyed(expr) {
-            return self.tables(path, by, tables, policy);
+            return self.tables(&path.into(), by, tables, policy);
         }
         if let Some(variant) = expr.as_enum_variant() {
             return match (variant.tag.label(), &variant.arg) {
@@ -208,44 +218,79 @@ impl Split<'_, '_> {
         Ok(())
     }
 
-    /// Splits the record declaring a keyed list into its tables, and each into its fields.
+    /// Splits the record declaring a keyed list into its tables, each into its fields, and those
+    /// that are keyed lists too.
     fn tables(
         &mut self,
-        list: Keys,
+        list: &ListSite,
         by: &str,
         tables: &NickelValue,
         policy: Policy,
     ) -> Result<(), BadUnit> {
+        let at = list.declared_at();
         if tables.as_record().is_none() {
-            return Err(Unfit::KeyedList(by.to_owned()).at(&list));
+            return Err(Unfit::KeyedList(by.to_owned()).at(&at));
         }
-        for (name, at, field) in nickel::named_fields(tables) {
+        self.told_apart(list.path(), Some(by), &at)?;
+        for (name, named, field) in nickel::named_fields(tables) {
             let Some(expr) = &field.value else { continue };
-            let path = list.child(name);
+            let path = at.child(name);
             if policy == Policy::Seed || seeded(field) {
                 return Err(Unfit::SeededTable.at(&path));
             }
-            let HeldValue::Table(mut table) = value(&path, expr)? else {
+            if expr.as_record().is_none() {
+                value(&path, expr)?;
                 return Err(Unfit::KeyedValue(by.to_owned()).at(&path));
-            };
+            }
+            let own = nickel::fields(expr)
+                .find(|(key, _)| *key == by)
+                .and_then(|(_, field)| field.value.as_ref())
+                .map(|own| value(&path.child(by), own))
+                .transpose()?;
             let listed = list
-                .listed(by, name, &table)
+                .listed(by, name, own.as_ref())
                 .map_err(|why| Unfit::from(why).at(&path))?;
-            self.table(&listed, at, expr, policy);
+            self.table(&listed, named, expr, policy);
             for (key, key_name, field) in nickel::named_fields(expr) {
                 if let Some(site) = listed.field(key)
                     && let Some(expr) = &field.value
-                    && let Some(declared) = table.remove(key)
                 {
-                    let own = written(&self.comments.sources, key_name, expr);
-                    self.unit(site.into(), key_name, expr, own, declared, policy);
+                    self.table_field(site, key_name, expr, policy)?;
                 }
             }
         }
-        self.into
-            .containers
-            .insert(list, Container::Keyed(by.to_owned()));
         Ok(())
+    }
+
+    /// Declares a field of a table, or splits the keyed list in it.
+    fn table_field(
+        &mut self,
+        field: ListedField,
+        name: TermPos,
+        expr: &NickelValue,
+        policy: Policy,
+    ) -> Result<(), BadUnit> {
+        if let Some((by, tables)) = nickel::keyed(expr) {
+            return self.tables(&field.into(), by, tables, policy);
+        }
+        let at = field.declared_at();
+        self.told_apart(field.path(), None, &at)?;
+        let declared = value(&at, expr)?;
+        let own = written(&self.comments.sources, name, expr);
+        self.unit(field.into(), name, expr, own, declared, policy);
+        Ok(())
+    }
+
+    /// Notes the field telling apart the tables of the list at `path`, none for a value owned
+    /// whole, declared `at` in one table: every table of a list holds it the same way.
+    fn told_apart(&mut self, path: String, by: Option<&str>, at: &Keys) -> Result<(), BadUnit> {
+        let by = by.map(ToOwned::to_owned);
+        let before = self.lists.entry(path).or_insert_with(|| by.clone());
+        if *before == by {
+            Ok(())
+        } else {
+            Err(Unfit::ToldApartTwice.at(at))
+        }
     }
 
     /// Declares a table of a keyed list, read from `expr` and named at `name`, with nothing but
@@ -325,6 +370,7 @@ fn written(sources: &Sources<'_>, name: TermPos, value: &NickelValue) -> Vec<Def
 
 /// The positions of the values in a record, whose own a merge or `gens.defaults` gives away.
 fn written_in(sources: &Sources<'_>, value: &NickelValue, into: &mut Vec<Definition>) {
+    let value = nickel::keyed(value).map_or(value, |(_, tables)| tables);
     if value.as_record().is_none() {
         into.extend(sources.written_at(value));
     }

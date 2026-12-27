@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use codespan_reporting::diagnostic::{self, Diagnostic, LabelStyle};
 use codespan_reporting::term::termcolor::NoColor;
 use gens_editor::{Finding, Label as Labelled, Raised, Report, Role, Severity, SourceFile};
-use gens_outputs::{Definition, HeldValue, Keys};
+use gens_outputs::Definition;
 use gens_project::FieldPath;
 use gens_registries::FilePath;
 use nickel_lang_core::ast::primop::PrimOp;
@@ -29,7 +29,6 @@ use nickel_lang_core::term::record::{Field, FieldMetadata, RecordData};
 use nickel_lang_core::term::{BinaryOp, MergePriority, Term};
 
 use crate::error::{Error, Result};
-use crate::units;
 
 /// The file `import <package>` loads.
 pub const INDEX: &str = "main.ncl";
@@ -442,26 +441,6 @@ impl Nickel {
         }
         .into()
     }
-}
-
-/// The value at a path of keys in a data file whose text is `text`, evaluated as plain data;
-/// nothing where a key is missing.
-///
-/// # Errors
-///
-/// The text is no data in the format the file's name gives it.
-pub fn data_at(path: &Path, text: String, keys: &Keys) -> Result<Option<HeldValue>> {
-    let mut nickel = Nickel::default();
-    nickel.source(path, text);
-    let mut value = nickel.load(path)?;
-    for key in keys.as_slice() {
-        let record = nickel.shallow(value)?;
-        let Some(inner) = field(&record, key) else {
-            return Ok(None);
-        };
-        value = inner;
-    }
-    Ok(Some(units::value(keys, &nickel.deep(value)?)?))
 }
 
 fn finding(files: &Files, diagnostic: Diagnostic<FileId>) -> Finding {

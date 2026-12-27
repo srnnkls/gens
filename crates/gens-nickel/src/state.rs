@@ -197,7 +197,7 @@ fn units(
         })
         .collect::<Result<_>>()?;
     let from = |unit: &UnitPath| {
-        let around = || origins.iter().find(|(whole, _)| whole.covers(unit));
+        let around = || origins.iter().rfind(|(whole, _)| whole.covers(unit));
         let from = origins.get(unit).or_else(|| Some(around()?.1));
         from.cloned().unwrap_or(Whence::Unrecorded)
     };
