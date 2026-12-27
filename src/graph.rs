@@ -85,7 +85,7 @@ fn contents(key: &RegistryKey, dir: &Path) -> Result<Contents> {
 }
 
 /// Moves the pins of the named registries `gens.ncl` declares, and of the registries they
-/// import, or every pin when none is named, to their revisions' current commits.
+/// import, or every pin when none is named, to what their revisions resolve to now.
 pub(crate) fn update(
     root: &Path,
     declared: BTreeMap<RegistryName, Registry>,
@@ -105,7 +105,7 @@ pub(crate) fn name(root: &Path, registry: &Registry) -> Result<RegistryName> {
             let (key, commit) = match lock::read(root)?.unwrap_or_default().naming(source) {
                 Naming::Pinned { key, commit } => (key, commit),
                 Naming::Current { key } => {
-                    let commit = store.current(&key, source)?;
+                    let commit = store.current(&key, source)?.commit;
                     (key, commit)
                 }
             };

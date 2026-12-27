@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
 
-use crate::{Commit, Inside, LocalPath, NotACommit};
+use crate::{Commit, Inside, LocalPath, NotACommit, NotARange, VersionRange};
 
 /// Where a registry comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +32,8 @@ pub struct Fields {
     pub tag: Option<String>,
     /// The commit to take.
     pub rev: Option<String>,
+    /// The versions to take the newest tag of.
+    pub version: Option<String>,
     /// The registry's directory in the repository.
     pub dir: Option<String>,
 }
@@ -42,7 +44,7 @@ pub enum NotARegistry {
     /// `git` is no repository.
     #[error(transparent)]
     Url(#[from] NotAUrl),
-    /// `branch`, `tag` and `rev` name no revision.
+    /// `branch`, `tag`, `rev` and `version` name no revision.
     #[error(transparent)]
     Revision(#[from] NotARevision),
     /// `dir` leaves the repository.
@@ -71,10 +73,11 @@ impl Registry {
             branch,
             tag,
             rev,
+            version,
             dir,
         } = fields;
         let url = git.map(|url| GitUrl::expand(&url, forges)).transpose()?;
-        let revision = Revision::named(branch, tag, rev)?;
+        let revision = Revision::named(branch, tag, rev, version)?;
         let dir = dir
             .map(Inside::try_from)
             .transpose()
@@ -82,7 +85,9 @@ impl Registry {
         match (url, path) {
             (Some(url), None) => Ok(Self::Git(Source { url, revision, dir })),
             (None, Some(_)) if dir.is_some() => Err(NotARegistry::DirOfPath),
-            (None, Some(_)) if revision != Revision::Default => Err(NotARegistry::RevisionOfPath),
+            (None, Some(_)) if revision != Revision::Ref(Ref::Default) => {
+                Err(NotARegistry::RevisionOfPath)
+            }
             (None, Some(path)) => Ok(Self::Path(path.into())),
             (None, None) | (Some(_), Some(_)) => Err(NotARegistry::Origin),
         }
@@ -103,6 +108,15 @@ pub struct Source {
 /// The revision of a repository a registry is taken at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Revision {
+    /// What a ref names.
+    Ref(Ref),
+    /// The newest version tag in a range.
+    Version(VersionRange),
+}
+
+/// What names one commit of a repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ref {
     /// The head of the repository's default branch.
     Default,
     /// A branch's head.
@@ -117,15 +131,37 @@ pub enum Revision {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NotARevision {
     /// More than one of them is set.
-    #[error("set one of `branch`, `tag` and `rev`")]
+    #[error("set one of `branch`, `tag`, `rev` and `version`")]
     Several,
     /// The commit is none.
     #[error(transparent)]
     Commit(#[from] NotACommit),
+    /// The version is no range.
+    #[error(transparent)]
+    Version(#[from] NotARange),
 }
 
 impl Revision {
-    /// The revision the fields `branch`, `tag` and `rev` of a declaration name.
+    /// The revision the fields `branch`, `tag`, `rev` and `version` of a declaration name.
+    ///
+    /// # Errors
+    /// More than one is set, `rev` is no commit's full id, or `version` no range.
+    pub fn named(
+        branch: Option<String>,
+        tag: Option<String>,
+        rev: Option<String>,
+        version: Option<String>,
+    ) -> Result<Self, NotARevision> {
+        match (version, branch, tag, rev) {
+            (None, branch, tag, rev) => Ok(Self::Ref(Ref::named(branch, tag, rev)?)),
+            (Some(range), None, None, None) => Ok(Self::Version(range.parse()?)),
+            (Some(_), _, _, _) => Err(NotARevision::Several),
+        }
+    }
+}
+
+impl Ref {
+    /// The ref the fields `branch`, `tag` and `rev` of a declaration name.
     ///
     /// # Errors
     /// More than one is set, or `rev` is no commit's full id.
@@ -145,6 +181,15 @@ impl Revision {
 }
 
 impl fmt::Display for Revision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ref(named) => named.fmt(f),
+            Self::Version(range) => write!(f, "version {range}"),
+        }
+    }
+}
+
+impl fmt::Display for Ref {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Default => f.write_str("the default branch"),
@@ -285,19 +330,33 @@ mod tests {
     #[test]
     fn a_declaration_names_one_revision() {
         let [a, b] = ["a", "b"].map(|name| Some(name.to_owned()));
+        let range = Some("0.3".to_owned());
         assert_eq!(
-            Revision::named(a.clone(), None, None),
-            Ok(Revision::Branch("a".to_owned()))
+            Revision::named(a.clone(), None, None, None),
+            Ok(Revision::Ref(Ref::Branch("a".to_owned())))
         );
         assert_eq!(
-            Revision::named(a, b.clone(), None),
-            Err(NotARevision::Several)
+            Revision::named(None, None, None, range.clone()),
+            Ok(Revision::Version("0.3".parse().unwrap()))
         );
-        let refused = Revision::named(None, None, b).unwrap_err();
+        for (branch, tag, rev, version) in [
+            (a.clone(), b.clone(), None, None),
+            (a.clone(), None, None, range.clone()),
+            (None, b.clone(), None, range.clone()),
+            (None, None, b.clone(), range),
+        ] {
+            assert_eq!(
+                Revision::named(branch, tag, rev, version),
+                Err(NotARevision::Several)
+            );
+        }
+        let refused = Revision::named(None, None, b, None).unwrap_err();
         assert_eq!(
             format!("{refused}"),
             "`b` is not a commit id, 40 or 64 hex digits"
         );
+        let refused = Revision::named(None, None, None, a).unwrap_err();
+        assert!(format!("{refused}").starts_with("`a` is not a version range"));
     }
 
     #[test]
@@ -313,6 +372,7 @@ mod tests {
                 branch: field("branch"),
                 tag: field("tag"),
                 rev: field("rev"),
+                version: field("version"),
                 dir: field("dir"),
             };
             Registry::declared(fields, &forges())
@@ -321,7 +381,7 @@ mod tests {
             declared(&[("git", "hub:a/b"), ("tag", "v1"), ("dir", "core")]),
             Ok(Registry::Git(Source {
                 url: "https://hub.example/a/b.git".to_owned().into(),
-                revision: Revision::Tag("v1".to_owned()),
+                revision: Revision::Ref(Ref::Tag("v1".to_owned())),
                 dir: Some("core".to_owned().try_into().unwrap()),
             }))
         );
@@ -336,6 +396,10 @@ mod tests {
             (&[("path", "b"), ("dir", "c")], NotARegistry::DirOfPath),
             (
                 &[("path", "b"), ("tag", "v1")],
+                NotARegistry::RevisionOfPath,
+            ),
+            (
+                &[("path", "b"), ("version", "0.3")],
                 NotARegistry::RevisionOfPath,
             ),
         ] {

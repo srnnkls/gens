@@ -19,10 +19,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::string::FromUtf8Error;
 
-use gens_registries::{Commit, Forges, GitUrl, NotACommit, RegistryKey, Revision, Source};
+use gens_registries::{
+    Commit, Forges, GitUrl, NotACommit, Ref, RegistryKey, Resolution, Resolved, Revision, Source,
+    VersionRange,
+};
 use phora::source::{
     GitBackend, ResolvePolicy, ResolveRequest, ResolvedRevision, RevisionSpec, SourceEntryKind,
-    SourceError, SourceLocation, SourceStore as _,
+    SourceError, SourceLocation, SourceStore as _, VersionRangeError,
 };
 
 /// The store of registry checkouts, filled from phora's git mirrors.
@@ -51,6 +54,17 @@ pub enum StoreError {
         /// The URL.
         url: GitUrl,
     },
+    /// Its revision is a range, and phora resolves it to a commit without a tag.
+    #[error("registry {key}: phora names no tag for version {range}")]
+    NoTag {
+        /// The registry.
+        key: RegistryKey,
+        /// The range.
+        range: VersionRange,
+    },
+    /// Its revision is a range phora does not read.
+    #[error(transparent)]
+    Range(#[from] VersionRangeError),
     /// Its commit cannot be read from the mirror.
     #[error(transparent)]
     Git(#[from] SourceError),
@@ -82,16 +96,17 @@ impl Store {
         })
     }
 
-    /// The commit a registry's revision names now.
+    /// What a registry's revision resolves to now.
     ///
     /// # Errors
     /// The repository cannot be reached, or lacks the revision.
-    pub fn current(&self, key: &RegistryKey, source: &Source) -> Result<Commit, StoreError> {
+    pub fn current(&self, key: &RegistryKey, source: &Source) -> Result<Resolved, StoreError> {
         let revision = match &source.revision {
-            Revision::Default => RevisionSpec::Default,
-            Revision::Branch(branch) => RevisionSpec::Branch(branch.clone()),
-            Revision::Tag(tag) => RevisionSpec::Tag(tag.clone()),
-            Revision::Commit(commit) => at(commit)?,
+            Revision::Ref(Ref::Default) => RevisionSpec::Default,
+            Revision::Ref(Ref::Branch(branch)) => RevisionSpec::Branch(branch.clone()),
+            Revision::Ref(Ref::Tag(tag)) => RevisionSpec::Tag(tag.clone()),
+            Revision::Ref(Ref::Commit(commit)) => at(commit)?,
+            Revision::Version(range) => RevisionSpec::Version(range.as_str().parse()?),
         };
         let request = request(key, &source.url, revision)?;
         fs::create_dir_all(&self.mirrors)?;
@@ -102,15 +117,32 @@ impl Store {
                 key: key.clone(),
                 why,
             })?;
-        match resolved.revision {
-            ResolvedRevision::Commit(commit) | ResolvedRevision::Version { tag: _, commit } => {
-                Ok(commit.to_string().parse()?)
+        let (resolution, commit) = match (&source.revision, resolved.revision) {
+            (
+                Revision::Ref(named),
+                ResolvedRevision::Commit(commit) | ResolvedRevision::Version { tag: _, commit },
+            ) => (Resolution::Ref(named.clone()), commit),
+            (Revision::Version(range), ResolvedRevision::Version { tag, commit }) => {
+                let range = range.clone();
+                (Resolution::Version { range, tag }, commit)
             }
-            ResolvedRevision::WorktreeHead(_) => Err(StoreError::NoRepository {
-                key: key.clone(),
-                url: source.url.clone(),
-            }),
-        }
+            (Revision::Version(range), ResolvedRevision::Commit(_)) => {
+                return Err(StoreError::NoTag {
+                    key: key.clone(),
+                    range: range.clone(),
+                });
+            }
+            (Revision::Ref(_) | Revision::Version(_), ResolvedRevision::WorktreeHead(_)) => {
+                return Err(StoreError::NoRepository {
+                    key: key.clone(),
+                    url: source.url.clone(),
+                });
+            }
+        };
+        Ok(Resolved {
+            resolution,
+            commit: commit.to_string().parse()?,
+        })
     }
 
     /// A commit's directory, if the store holds it.
@@ -268,6 +300,74 @@ mod tests {
     fn a_key_git_holds_nothing_at_has_no_setting() {
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
         assert_eq!(setting(here, "gens.unset").unwrap(), None);
+    }
+
+    #[test]
+    fn a_range_allows_the_tags_phora_allows() {
+        let ranges = [
+            "0.3",
+            "^0.3",
+            "~0.3.1",
+            "=0.3",
+            "=0.3.1",
+            "0",
+            "0.0.3",
+            "1.2",
+            "*",
+            "0.*",
+            ">0.2",
+            ">=0.2, <0.4",
+            ">=0.2 <0.4",
+            "<=0.3",
+            "0.3.0-rc.1",
+            ">=0.3.0-rc.1, <0.4",
+            " 0.3 ",
+            "0.3.1+build",
+            "",
+            "v0.3",
+            "0.3 || 0.4",
+            "newest",
+            "01.2",
+        ];
+        let tags = [
+            "v0.3.0",
+            "0.3.0",
+            "v0.3.1",
+            "v0.3.12",
+            "v0.2.9",
+            "v0.4.0",
+            "v1.2.0",
+            "v2.0.0",
+            "v0.0.3",
+            "v0.0.4",
+            "v0.3.0-rc.1",
+            "v0.3.0-rc.2",
+            "v0.3.1-rc.1",
+            "v0.4.0-rc.1",
+            "v0.3.1+build.5",
+            "v0",
+            "v0.3",
+            "vv0.3.0",
+            "V0.3.0",
+            " v0.3.0",
+            "loqui-v0.3.0",
+            "v0.3.0.1",
+            "v00.3.0",
+            "main",
+            "",
+        ];
+        for range in ranges {
+            let ours = range.parse::<VersionRange>().ok();
+            let phoras = range.parse::<phora::source::VersionRange>().ok();
+            assert_eq!(ours.is_some(), phoras.is_some(), "`{range}`");
+            for tag in tags {
+                assert_eq!(
+                    ours.as_ref().map(|range| range.allows(tag)),
+                    phoras.as_ref().map(|range| range.allows(tag)),
+                    "`{range}` and {tag}"
+                );
+            }
+        }
     }
 
     #[test]

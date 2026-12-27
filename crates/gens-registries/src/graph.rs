@@ -3,7 +3,7 @@
 use alloc::collections::{BTreeMap, BTreeSet, btree_map};
 use alloc::vec::Vec;
 
-use crate::{Commit, Dir, Entries, Lock, MinVersion, Moved, RegistryKey, RegistryName, Scope};
+use crate::{Dir, Entries, Lock, MinVersion, Moved, RegistryKey, RegistryName, Resolved, Scope};
 
 /// A registry a project uses, where it was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,7 +11,7 @@ pub struct Found {
     /// The registry's directory.
     pub dir: Dir,
     /// The commit it was checked out at, in a git repository.
-    pub commit: Option<Commit>,
+    pub resolved: Option<Resolved>,
     /// The oldest gens it works with.
     pub gens: Option<MinVersion>,
     /// How it holds its entries.
@@ -99,8 +99,8 @@ impl Graph {
             .filter_map(|(key, found)| {
                 Some(Moved {
                     key: key.clone(),
-                    from: before.get(key).map(|pin| pin.commit.clone()),
-                    to: found.commit.clone()?,
+                    from: before.get(key).map(|pin| pin.resolved.clone()),
+                    to: found.resolved.clone()?,
                 })
             })
             .collect()

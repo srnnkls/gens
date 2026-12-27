@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use gens_registries::{
     Commit, Contents, Dir, GitUrl, Graph, Lock, LockChange, Manifest, Oldest, Pin, Pins, Project,
-    Registry, RegistryName, Revision, Roots, Scope, Source, Step, WalkError,
+    Ref, Registry, RegistryName, Resolution, Resolved as At, Revision, Roots, Scope, Source, Step,
+    WalkError,
 };
 
 const NOTHING: [&str; 0] = [];
@@ -34,17 +35,41 @@ fn source(repository: &str, revision: Revision) -> Source {
 }
 
 fn git(repository: &str) -> Registry {
-    Registry::Git(source(repository, Revision::Default))
+    Registry::Git(source(repository, Revision::Ref(Ref::Default)))
 }
 
 fn branch(repository: &str, name: &str) -> Registry {
-    Registry::Git(source(repository, Revision::Branch(name.to_owned())))
+    let named = Ref::Branch(name.to_owned());
+    Registry::Git(source(repository, Revision::Ref(named)))
+}
+
+fn version(repository: &str, range: &str) -> Registry {
+    Registry::Git(source(
+        repository,
+        Revision::Version(range.parse().unwrap()),
+    ))
+}
+
+/// What a revision resolves to at a commit, `OLD` being tagged v0.2.0 and `NEW` v0.3.0.
+fn at(revision: Revision, id: &str) -> At {
+    let resolution = match revision {
+        Revision::Ref(named) => Resolution::Ref(named),
+        Revision::Version(range) => {
+            let tag = if id == OLD { "v0.2.0" } else { "v0.3.0" };
+            let tag = tag.to_owned();
+            Resolution::Version { range, tag }
+        }
+    };
+    At {
+        resolution,
+        commit: commit(id),
+    }
 }
 
 fn within(repository: &str, inside: &str) -> Registry {
     Registry::Git(Source {
         dir: Some(inside.to_owned().try_into().unwrap()),
-        ..source(repository, Revision::Default)
+        ..source(repository, Revision::Ref(Ref::Default))
     })
 }
 
@@ -60,8 +85,9 @@ fn pinned<const N: usize>(pins: [(&str, Registry, &str); N]) -> Lock {
         Registry::Git(source) => (
             key.into(),
             Pin {
-                source,
-                commit: commit(id),
+                url: source.url,
+                dir: source.dir,
+                resolved: at(source.revision, id),
             },
         ),
         Registry::Path(_) => panic!("{key} is no git registry"),
@@ -154,7 +180,8 @@ impl World {
             step = match step {
                 Step::Resolve { key, source, next } => {
                     asked.push(format!("resolve {key}"));
-                    next.resolved(commit(self.heads[source.url.repository()]))
+                    let head = self.heads[source.url.repository()];
+                    next.resolved(at(source.revision, head))
                 }
                 Step::CheckOut {
                     key, commit, next, ..
@@ -280,7 +307,7 @@ fn a_directory_written_two_ways_is_one_source() {
     let at = |inside: &str, name: &str| {
         Registry::Git(Source {
             dir: Some(inside.to_owned().try_into().unwrap()),
-            ..source("bolts", Revision::Branch(name.to_owned()))
+            ..source("bolts", Revision::Ref(Ref::Branch(name.to_owned())))
         })
     };
     for spelled in ["in/two", "in//two", "in/./two", "in/two/"] {
@@ -382,7 +409,10 @@ fn a_path_in_a_repository_stays_in_it() {
         .graph
         .iter()
         .find(|(key, _)| key.as_str() == "a/base");
-    assert_eq!(base.unwrap().1.commit, Some(commit(OLD)));
+    assert_eq!(
+        base.unwrap().1.resolved,
+        Some(at(Revision::Ref(Ref::Default), OLD))
+    );
 
     let (asked, refused) = world("../../base").walk();
     assert_eq!(
@@ -428,6 +458,102 @@ fn a_pin_holds_until_its_declaration_changes() {
     assert_eq!(asked[0], "resolve a");
     let moved = pinned([("a", branch("a", "next"), NEW)]);
     assert_eq!(resolved.unwrap().lock, LockChange::Replace(moved));
+}
+
+#[test]
+fn a_range_keeps_its_pin_until_it_refuses_the_tag() {
+    let world = |range| {
+        World::new([("a", version("a", range))])
+            .written(pinned([("a", version("a", "0.2"), OLD)]))
+            .head("a", NEW)
+    };
+    for (range, asked_first, id) in [
+        ("0.2", "check out a 0000000", OLD),
+        (">=0.2, <0.4", "check out a 0000000", OLD),
+        ("0.3", "resolve a", NEW),
+    ] {
+        let (asked, resolved) = world(range).walk();
+        assert_eq!(asked[0], asked_first, "{range}");
+        let lock = pinned([("a", version("a", range), id)]);
+        assert_eq!(resolved.unwrap().lock, LockChange::Replace(lock), "{range}");
+    }
+}
+
+#[test]
+fn a_range_in_place_of_a_ref_is_resolved_afresh() {
+    for (before, after) in [
+        (git("a"), version("a", "0.3")),
+        (version("a", "0.2"), branch("a", "next")),
+    ] {
+        let (asked, resolved) = World::new([("a", after.clone())])
+            .written(pinned([("a", before, OLD)]))
+            .head("a", NEW)
+            .walk();
+        assert_eq!(asked[0], "resolve a");
+        let lock = pinned([("a", after, NEW)]);
+        assert_eq!(resolved.unwrap().lock, LockChange::Replace(lock));
+    }
+}
+
+#[test]
+fn an_update_moves_a_range_to_its_newest_tag() {
+    let declared = || version("a", ">=0.2, <0.4");
+    let before = pinned([("a", declared(), OLD)]);
+    let (asked, resolved) = World::new([("a", declared())])
+        .written(before.clone())
+        .pins(Pins::Move(Scope::Every))
+        .head("a", NEW)
+        .walk();
+    assert_eq!(asked[0], "resolve a");
+    let resolved = resolved.unwrap();
+    let moved: Vec<_> = resolved.graph.moved(&before, &Scope::Every);
+    let [moved] = moved.as_slice() else {
+        panic!("one registry moved: {moved:?}");
+    };
+    assert_eq!(moved.to_string(), "a: 0000000 (v0.2.0) → 1111111 (v0.3.0)");
+    let lock = pinned([("a", declared(), NEW)]);
+    assert_eq!(resolved.lock, LockChange::Replace(lock));
+}
+
+#[test]
+fn a_pin_that_may_not_move_holds_for_a_range_allowing_its_tag() {
+    for pins in [Pins::Locked, Pins::Offline] {
+        let world = |range| World {
+            checked_out: true,
+            pins: pins.clone(),
+            written: Some(pinned([("a", version("a", "0.2"), OLD)])),
+            ..World::new([("a", version("a", range))])
+        };
+        let (_, resolved) = world(">=0.2, <0.4").walk();
+        assert_eq!(resolved.unwrap().lock, LockChange::Keep);
+
+        let (asked, refused) = world("0.3").walk();
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "registry a is not pinned in gens.lock; a sync pins it"
+        );
+        assert_eq!(asked, NOTHING);
+    }
+}
+
+#[test]
+fn registries_importing_a_source_agree_on_its_range() {
+    let world = |other| {
+        World::new([("a", path("../a")), ("b", path("../b"))])
+            .importing("/a", [("shared", version("shared", "0.2"))])
+            .importing("/b", [("shared", version("shared", other))])
+            .head("shared", OLD)
+    };
+    let (_, resolved) = world("0.2").walk();
+    let lock = pinned([("a/shared", version("shared", "0.2"), OLD)]);
+    assert_eq!(resolved.unwrap().lock, LockChange::Replace(lock));
+
+    let (_, refused) = world(">=0.2, <0.4").walk();
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "registries a/shared and b/shared are one source at different revisions, \
+         version 0.2 and version >=0.2, <0.4"
+    );
 }
 
 #[test]

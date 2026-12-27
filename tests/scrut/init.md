@@ -174,6 +174,32 @@ $ grep -c 'commit =' fetched/gens.lock
 1
 ```
 
+`--version` declares the versions to take the newest tag of, for `init` alone; elsewhere it prints
+gens's own.
+
+```scrut
+$ git -C loqui-git tag v0.3.0 && mkdir ranged && gens -C ranged init --git "$PWD/loqui-git" --version 0.3 rust | tail -n 1
+rustfmt.toml#use_try_shorthand: created true, loqui default
+```
+
+```scrut
+$ grep -E 'git|version = "0.3' ranged/gens.ncl && grep -E 'version|tag' ranged/gens.lock
+      git = "*/loqui-git", (glob)
+      version = "0.3",
+      version = "0.3",
+      tag = "v0.3.0",
+```
+
+```scrut
+$ gens --version
+gens * (glob)
+```
+
+```scrut
+$ mkdir twice && gens -C twice init --git "$PWD/loqui-git" --version 0.3 --tag v0.3.0 rust 2>&1 | head -n 1
+error: the argument '--version <RANGE>' cannot be used with '--tag <TAG>'
+```
+
 A pinned registry is called what its pinned commit calls it, though the branch renames it since:
 
 ```scrut

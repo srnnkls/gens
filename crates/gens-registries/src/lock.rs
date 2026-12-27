@@ -1,17 +1,75 @@
 //! The commits a project pins its git registries to.
 
 use alloc::collections::{BTreeMap, BTreeSet, btree_map};
+use alloc::string::String;
 use core::fmt;
 
-use crate::{Commit, Registry, RegistryKey, RegistryName, Source};
+use crate::{
+    Commit, GitUrl, Inside, Ref, Registry, RegistryKey, RegistryName, Revision, Source,
+    VersionRange,
+};
 
-/// A git registry as declared, and the commit it is pinned to.
+/// A git registry, and the commit it is pinned to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pin {
-    /// Where the registry comes from.
-    pub source: Source,
-    /// The commit it is pinned to.
+    /// The repository.
+    pub url: GitUrl,
+    /// The registry's directory in the repository; its root when none is named.
+    pub dir: Option<Inside>,
+    /// The commit, and the revision it was pinned for.
+    pub resolved: Resolved,
+}
+
+/// A commit a revision was resolved to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    /// How the revision led to it.
+    pub resolution: Resolution,
+    /// The commit.
     pub commit: Commit,
+}
+
+/// How a revision led to a commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resolution {
+    /// A ref named it.
+    Ref(Ref),
+    /// A range's newest tag named it.
+    Version {
+        /// The range.
+        range: VersionRange,
+        /// The tag.
+        tag: String,
+    },
+}
+
+impl Resolution {
+    /// The same commit's resolution for a revision declared since, if that keeps the commit.
+    fn kept_for(&self, revision: &Revision) -> Option<Self> {
+        match (self, revision) {
+            (Self::Ref(named), Revision::Ref(asked)) => {
+                (named == asked).then(|| Self::Ref(asked.clone()))
+            }
+            (Self::Version { range: _, tag }, Revision::Version(range)) => {
+                range.allows(tag).then(|| Self::Version {
+                    range: range.clone(),
+                    tag: tag.clone(),
+                })
+            }
+            (Self::Ref(_), Revision::Version(_))
+            | (Self::Version { range: _, tag: _ }, Revision::Ref(_)) => None,
+        }
+    }
+}
+
+impl fmt::Display for Resolved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { resolution, commit } = self;
+        match resolution {
+            Resolution::Ref(_) => f.write_str(commit.short()),
+            Resolution::Version { range: _, tag } => write!(f, "{} ({tag})", commit.short()),
+        }
+    }
 }
 
 /// Which commit of a git registry says what the registry calls itself.
@@ -42,21 +100,33 @@ impl Lock {
         self.0.get(key)
     }
 
-    /// The commit a registry is pinned to, when it was pinned for this source.
+    /// What a source resolves to by the registry's pin; none where the pin is not for it.
     #[must_use]
-    pub fn commit(&self, key: &RegistryKey, source: &Source) -> Option<&Commit> {
-        self.0
-            .get(key)
-            .filter(|pin| pin.source == *source)
-            .map(|pin| &pin.commit)
+    pub fn resolved(&self, key: &RegistryKey, source: &Source) -> Option<Resolved> {
+        let Source {
+            url: asked,
+            revision,
+            dir: inside,
+        } = source;
+        let Pin { url, dir, resolved } = self.0.get(key)?;
+        if (url, dir) != (asked, inside) {
+            return None;
+        }
+        Some(Resolved {
+            resolution: resolved.resolution.kept_for(revision)?,
+            commit: resolved.commit.clone(),
+        })
     }
 
     /// Where to read the name of a registry `gens.ncl` does not declare yet.
     #[must_use]
     pub fn naming(&self, source: &Source) -> Naming {
         let key = RegistryKey::from(source.url.repository());
-        match self.commit(&key, source).cloned() {
-            Some(commit) => Naming::Pinned { key, commit },
+        match self.resolved(&key, source) {
+            Some(Resolved {
+                resolution: _,
+                commit,
+            }) => Naming::Pinned { key, commit },
             None => Naming::Current { key },
         }
     }
@@ -96,9 +166,9 @@ impl From<BTreeMap<RegistryKey, Pin>> for Lock {
 /// Which pins a command may move.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pins {
-    /// Keeps every pin that still matches its declaration; pins the others.
+    /// Keeps every pin that still fits its declaration; pins the others.
     Keep,
-    /// Keeps every pin; a registry without a matching pin is an error.
+    /// Keeps every pin; a registry without a fitting pin is an error.
     Locked,
     /// Keeps every pin and fetches nothing; a commit not fetched yet is an error too.
     Offline,
@@ -155,19 +225,19 @@ impl Scope {
 pub struct Moved {
     /// The registry.
     pub key: RegistryKey,
-    /// The commit it was pinned to, if any.
-    pub from: Option<Commit>,
-    /// The commit it is pinned to now.
-    pub to: Commit,
+    /// What it was pinned to, if it was.
+    pub from: Option<Resolved>,
+    /// What it is pinned to now.
+    pub to: Resolved,
 }
 
 impl fmt::Display for Moved {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { key, from, to } = self;
         match from {
-            None => write!(f, "{key}: pinned to {}", to.short()),
-            Some(from) if from == to => write!(f, "{key}: {} is current", to.short()),
-            Some(from) => write!(f, "{key}: {} → {}", from.short(), to.short()),
+            None => write!(f, "{key}: pinned to {to}"),
+            Some(from) if from.commit == to.commit => write!(f, "{key}: {to} is current"),
+            Some(from) => write!(f, "{key}: {from} → {to}"),
         }
     }
 }
@@ -177,12 +247,25 @@ mod tests {
     use alloc::string::ToString as _;
 
     use super::*;
-    use crate::{GitUrl, Revision};
+
+    fn at(range: &str) -> Revision {
+        Revision::Version(range.parse().unwrap())
+    }
+
+    fn picked(range: &str, tag: &str, digit: &str) -> Resolved {
+        Resolved {
+            resolution: Resolution::Version {
+                range: range.parse().unwrap(),
+                tag: tag.to_string(),
+            },
+            commit: digit.repeat(40).parse().unwrap(),
+        }
+    }
 
     fn declared() -> BTreeMap<RegistryName, Registry> {
         let source = Source {
             url: GitUrl::from("https://example.com/loqui".to_string()),
-            revision: Revision::Default,
+            revision: Revision::Ref(Ref::Default),
             dir: None,
         };
         BTreeMap::from([
@@ -215,8 +298,12 @@ mod tests {
         let key = RegistryKey::from("loqui");
         assert_eq!(lock.naming(&source), Naming::Current { key: key.clone() });
         let pin = Pin {
-            source: source.clone(),
-            commit: commit.clone(),
+            url: source.url.clone(),
+            dir: None,
+            resolved: Resolved {
+                resolution: Resolution::Ref(Ref::Default),
+                commit: commit.clone(),
+            },
         };
         lock.insert(key.clone(), pin);
         assert_eq!(
@@ -227,10 +314,63 @@ mod tests {
             }
         );
         let tagged = Source {
-            revision: Revision::Tag("v1".to_string()),
+            revision: Revision::Ref(Ref::Tag("v1".to_string())),
             ..source
         };
         assert_eq!(lock.naming(&tagged), Naming::Current { key });
+    }
+
+    #[test]
+    fn a_range_keeps_the_commit_of_a_tag_it_allows() {
+        let pinned = picked("0.2", "v0.2.1", "1").resolution;
+        for range in ["0.2", "^0.2", "0.2.1", ">=0.2, <0.4", "*"] {
+            assert_eq!(
+                pinned.kept_for(&at(range)),
+                Some(picked(range, "v0.2.1", "1").resolution),
+                "{range}"
+            );
+        }
+        for range in ["0.2.2", "0.3", ">=0.1, <0.2.1"] {
+            assert_eq!(pinned.kept_for(&at(range)), None, "{range}");
+        }
+    }
+
+    #[test]
+    fn a_ref_and_a_range_leading_to_one_tag_are_two_revisions() {
+        let tag = Ref::Tag("v0.2.1".to_string());
+        let pinned = picked("0.2", "v0.2.1", "1").resolution;
+        assert_eq!(pinned.kept_for(&Revision::Ref(tag.clone())), None);
+        assert_eq!(Resolution::Ref(tag).kept_for(&at("0.2")), None);
+    }
+
+    #[test]
+    fn a_range_moves_from_one_tag_to_another() {
+        let moved = |from, to| {
+            let key = "loqui".into();
+            Moved { key, from, to }.to_string()
+        };
+        let [old, new] = [("v0.2.0", "1"), ("v0.3.0", "2")]
+            .map(|(tag, digit)| picked(">=0.2, <0.4", tag, digit));
+        assert_eq!(
+            moved(None, old.clone()),
+            "loqui: pinned to 1111111 (v0.2.0)"
+        );
+        assert_eq!(
+            moved(Some(old.clone()), new.clone()),
+            "loqui: 1111111 (v0.2.0) → 2222222 (v0.3.0)"
+        );
+        assert_eq!(
+            moved(Some(picked("0.2", "v0.2.0", "1")), old.clone()),
+            "loqui: 1111111 (v0.2.0) is current"
+        );
+        let followed = Resolved {
+            resolution: Resolution::Ref(Ref::Default),
+            commit: new.commit,
+        };
+        assert_eq!(
+            moved(Some(old), followed),
+            "loqui: 1111111 (v0.2.0) → 2222222"
+        );
     }
 
     #[test]
