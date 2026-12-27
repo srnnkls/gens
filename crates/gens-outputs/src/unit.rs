@@ -2,6 +2,7 @@
 
 use alloc::borrow::ToOwned as _;
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::string::{String, ToString as _};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -34,13 +35,15 @@ pub enum UnitPath {
     },
 }
 
-/// Where a unit is declared: a value at its keys, as `a.b`, or a table of a keyed list.
+/// Where a unit is declared: a value at its keys, as `a.b`, or in a keyed list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnitSite {
     /// The value at its keys.
     Value(Keys),
-    /// A table of a keyed list.
+    /// A table of a keyed list, with nothing but the field telling it apart.
     Listed(Listed),
+    /// Any other field of such a table.
+    Field(ListedField),
 }
 
 /// The table of a list whose field `by` holds `id`, as `a.b[name="x"]`.
@@ -49,6 +52,13 @@ pub struct Listed {
     list: Keys,
     by: String,
     id: Id,
+}
+
+/// A field of a table of a keyed list but the one telling it apart, as `a.b[name="x"].c`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedField {
+    table: Listed,
+    name: String,
 }
 
 /// What tells a table of a keyed list from the others.
@@ -63,7 +73,7 @@ pub(crate) enum Id {
 #[derive(Debug, thiserror::Error)]
 #[error(
     "{0}: a value's address is written `a.b`, a list element's `a.b[=\"x\"]`, a table's in \
-     a keyed list `a.b[name=\"x\"]`"
+     a keyed list `a.b[name=\"x\"]`, a value's in that table `a.b[name=\"x\"].c`"
 )]
 pub struct MalformedUnit(String);
 
@@ -96,7 +106,7 @@ impl Keys {
         }
     }
 
-    /// The table declared under `name` in the list here; one leaving out its field `by` gets it.
+    /// The table declared under `name` in the list here, whose own field `by` may be left out.
     ///
     /// # Errors
     ///
@@ -105,12 +115,11 @@ impl Keys {
         &self,
         by: &str,
         name: &str,
-        table: &mut BTreeMap<String, HeldValue>,
+        table: &BTreeMap<String, HeldValue>,
     ) -> Result<Listed, Misnamed> {
-        let held = table
-            .entry(by.to_owned())
-            .or_insert_with(|| HeldValue::Text(name.to_owned()));
-        Id::held(held)
+        table
+            .get(by)
+            .map_or_else(|| Some(Id::Text(name.to_owned())), Id::held)
             .filter(|id| id.to_string() == name)
             .map(|id| Listed {
                 list: self.clone(),
@@ -189,6 +198,16 @@ impl Id {
     }
 }
 
+impl From<&Id> for HeldValue {
+    fn from(id: &Id) -> Self {
+        match id {
+            Id::Text(text) => Self::Text(text.clone()),
+            Id::Integer(number) => Self::Integer(*number),
+            Id::Boolean(boolean) => Self::Boolean(*boolean),
+        }
+    }
+}
+
 impl fmt::Display for Id {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -221,6 +240,47 @@ impl Listed {
     pub fn key(&self) -> &str {
         &self.by
     }
+
+    /// What that field holds.
+    #[must_use]
+    pub fn id(&self) -> HeldValue {
+        (&self.id).into()
+    }
+
+    /// The table with nothing but that field.
+    #[must_use]
+    pub fn identity(&self) -> HeldValue {
+        HeldValue::Table([(self.by.clone(), self.id())].into())
+    }
+
+    /// The table's field `name`, none for the one telling it apart.
+    #[must_use]
+    pub fn field(&self, name: &str) -> Option<ListedField> {
+        (name != self.by).then(|| ListedField {
+            table: self.clone(),
+            name: name.to_owned(),
+        })
+    }
+}
+
+impl ListedField {
+    /// The table.
+    #[must_use]
+    pub fn table(&self) -> &Listed {
+        &self.table
+    }
+
+    /// The field's name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The field in its list, as `[name="x"].c`.
+    #[must_use]
+    pub fn selector(&self) -> String {
+        format!("{}.{}", self.table.selector(), syntax::key(&self.name))
+    }
 }
 
 impl UnitSite {
@@ -228,7 +288,21 @@ impl UnitSite {
     #[must_use]
     pub fn keys(&self) -> &Keys {
         match self {
-            Self::Value(keys) | Self::Listed(Listed { list: keys, .. }) => keys,
+            Self::Value(keys)
+            | Self::Listed(Listed { list: keys, .. })
+            | Self::Field(ListedField {
+                table: Listed { list: keys, .. },
+                ..
+            }) => keys,
+        }
+    }
+
+    /// The table of a keyed list the unit is or lies in.
+    #[must_use]
+    pub fn table(&self) -> Option<&Listed> {
+        match self {
+            Self::Value(_) => None,
+            Self::Listed(table) | Self::Field(ListedField { table, .. }) => Some(table),
         }
     }
 
@@ -238,6 +312,9 @@ impl UnitSite {
         match self {
             Self::Value(keys) => keys.clone(),
             Self::Listed(listed) => listed.list.child(&listed.id.to_string()),
+            Self::Field(ListedField { table, name }) => {
+                table.list.child(&table.id.to_string()).child(name)
+            }
         }
     }
 
@@ -251,16 +328,15 @@ impl UnitSite {
         held
     }
 
-    /// Whether one file cannot hold both: equal, nested, or keying one list by two fields.
+    /// Whether two outputs cannot declare both: equal, nested, in one table of a keyed list, or
+    /// keying one list by two fields.
     #[must_use]
     pub fn overlaps(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Listed(one), Self::Listed(other)) if one.list == other.list => {
+        match (self.table(), other.table()) {
+            (Some(one), Some(other)) if one.list == other.list => {
                 one.by != other.by || one.id == other.id
             }
-            (Self::Value(_) | Self::Listed(_), Self::Value(_) | Self::Listed(_)) => {
-                self.keys().overlaps(other.keys())
-            }
+            (Some(_) | None, Some(_) | None) => self.keys().overlaps(other.keys()),
         }
     }
 }
@@ -289,11 +365,31 @@ impl UnitPath {
     pub fn covers(&self, other: &Self) -> bool {
         match self {
             Self::Declared(UnitSite::Value(keys)) => keys.covers(other.keys()),
-            Self::Declared(UnitSite::Listed(_)) | Self::Element { .. } => self == other,
+            Self::Declared(UnitSite::Listed(table)) => {
+                other.site().and_then(UnitSite::table) == Some(table)
+            }
+            Self::Declared(UnitSite::Field(_)) | Self::Element { .. } => self == other,
+        }
+    }
+
+    /// Whether a record of this unit holds all there is of `other`: one of a table holds nothing
+    /// of its fields.
+    pub(crate) fn replaces(&self, other: &Self) -> bool {
+        match self {
+            Self::Declared(UnitSite::Value(_)) => self.covers(other),
+            Self::Declared(UnitSite::Listed(_) | UnitSite::Field(_)) | Self::Element { .. } => {
+                self == other
+            }
         }
     }
 
     fn of(mut steps: Vec<Step>) -> Option<Self> {
+        if let [.., Step::Table { .. }, Step::Key(_)] = steps.as_slice()
+            && let Some(Step::Key(name)) = steps.pop()
+        {
+            let table = Self::of(steps)?;
+            return Some(UnitSite::from(table.site()?.table()?.field(&name)?).into());
+        }
         let picked = steps.pop_if(|step| !matches!(step, Step::Key(_)));
         let keys = steps.into_iter().map(|step| match step {
             Step::Key(key) => Some(key),
@@ -320,6 +416,12 @@ impl From<Listed> for UnitSite {
     }
 }
 
+impl From<ListedField> for UnitSite {
+    fn from(field: ListedField) -> Self {
+        Self::Field(field)
+    }
+}
+
 impl From<UnitSite> for UnitPath {
     fn from(site: UnitSite) -> Self {
         Self::Declared(site)
@@ -343,13 +445,17 @@ impl TryFrom<&UnitKey> for UnitPath {
 impl From<&UnitPath> for UnitKey {
     fn from(unit: &UnitPath) -> Self {
         let Keys(keys) = unit.keys();
+        let table = |table: &Listed| Step::Table {
+            by: table.by.clone(),
+            id: table.id.clone(),
+        };
         let picked = match unit {
-            UnitPath::Declared(UnitSite::Value(_)) => None,
-            UnitPath::Declared(UnitSite::Listed(table)) => Some(Step::Table {
-                by: table.by.clone(),
-                id: table.id.clone(),
-            }),
-            UnitPath::Element { literal, .. } => Some(Step::Element(literal.clone())),
+            UnitPath::Declared(UnitSite::Value(_)) => vec![],
+            UnitPath::Declared(UnitSite::Listed(listed)) => vec![table(listed)],
+            UnitPath::Declared(UnitSite::Field(field)) => {
+                vec![table(&field.table), Step::Key(field.name.clone())]
+            }
+            UnitPath::Element { literal, .. } => vec![Step::Element(literal.clone())],
         };
         let keys = keys.iter().cloned().map(Step::Key);
         keys.chain(picked).collect::<Vec<_>>().into()
@@ -381,9 +487,8 @@ impl TryFrom<String> for Keys {
     fn try_from(text: String) -> Result<Self, MalformedUnit> {
         match text.parse()? {
             UnitPath::Declared(UnitSite::Value(keys)) => Ok(keys),
-            UnitPath::Declared(UnitSite::Listed(_)) | UnitPath::Element { .. } => {
-                Err(MalformedUnit(text))
-            }
+            UnitPath::Declared(UnitSite::Listed(_) | UnitSite::Field(_))
+            | UnitPath::Element { .. } => Err(MalformedUnit(text)),
         }
     }
 }
@@ -435,6 +540,7 @@ impl fmt::Display for UnitSite {
         match self {
             Self::Value(keys) => write!(f, "{keys}"),
             Self::Listed(listed) => write!(f, "{}{}", listed.list, listed.selector()),
+            Self::Field(field) => write!(f, "{}{}", field.table.list, field.selector()),
         }
     }
 }
@@ -533,7 +639,10 @@ mod tests {
             "a[id=x]",
             "a[id=1.5]",
             "a[id=9223372036854775808]",
-            r#"a[id="x"].b"#,
+            r#"a[id="x"].id"#,
+            r#"a[id="x"].b.c"#,
+            r#"a[id="x"].b[="y"]"#,
+            r#"a[id="x"].b[id="y"]"#,
             r#"[="x"]"#,
             r#"a[= "x"]"#,
             r#"'a'[="x"]"#,
@@ -552,6 +661,42 @@ mod tests {
             UnitPath::Declared(site) => Ok(site),
             UnitPath::Element { .. } => Err(text.into()),
         }
+    }
+
+    #[test]
+    fn a_field_of_a_table_reads_back_as_written() -> TestResult {
+        for (text, declared_at) in [
+            (r#"bans.deny[crate="redb"].reason"#, "bans.deny.redb.reason"),
+            (r#"a[id="x"]."b.c""#, r#"a.x."b.c""#),
+            ("ports[port=8080].host", "ports.8080.host"),
+        ] {
+            let field = site(text)?;
+            assert!(matches!(field, UnitSite::Field(_)), "{text}");
+            assert_eq!(field.to_string(), text);
+            assert_eq!(field.declared_at().to_string(), declared_at);
+            let field = UnitPath::from(field);
+            assert_eq!(UnitKey::from(&field).as_str(), text);
+            assert_eq!(UnitPath::try_from(&UnitKey::from(&field))?, field);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_table_covers_its_fields_and_replaces_none() -> TestResult {
+        let table: UnitPath = r#"deny[crate="redb"]"#.parse()?;
+        for (other, covered) in [
+            (r#"deny[crate="redb"]"#, true),
+            (r#"deny[crate="redb"].reason"#, true),
+            (r#"deny[crate="regex"].reason"#, false),
+            ("deny", false),
+        ] {
+            let other: UnitPath = other.parse()?;
+            assert_eq!(table.covers(&other), covered, "{other}");
+            assert_eq!(table.replaces(&other), table == other, "{other}");
+        }
+        let list = UnitPath::from(keys(&["deny"]));
+        assert!(list.covers(&table) && list.replaces(&table));
+        Ok(())
     }
 
     #[test]
@@ -576,13 +721,11 @@ mod tests {
     #[test]
     fn a_table_is_identified_by_its_key_unless_its_own_field_disagrees() -> TestResult {
         let list = keys(&["deny"]);
-        let mut unnamed = BTreeMap::new();
-        let table = UnitSite::from(list.listed("crate", "redb", &mut unnamed)?);
+        let table = UnitSite::from(list.listed("crate", "redb", &BTreeMap::new())?);
         assert_eq!(table.to_string(), r#"deny[crate="redb"]"#);
-        assert_eq!(unnamed["crate"], HeldValue::Text("redb".to_owned()));
 
-        let mut numbered = BTreeMap::from([("port".to_owned(), HeldValue::Integer(8080))]);
-        let table = UnitSite::from(list.listed("port", "8080", &mut numbered)?);
+        let numbered = BTreeMap::from([("port".to_owned(), HeldValue::Integer(8080))]);
+        let table = UnitSite::from(list.listed("port", "8080", &numbered)?);
         assert_eq!(table.to_string(), "deny[port=8080]");
         assert_eq!(table.declared_at(), list.child("8080"));
 
@@ -590,8 +733,8 @@ mod tests {
             HeldValue::Text("regex".to_owned()),
             HeldValue::List(Vec::new()),
         ] {
-            let mut other = BTreeMap::from([("crate".to_owned(), held)]);
-            assert!(list.listed("crate", "redb", &mut other).is_err());
+            let other = BTreeMap::from([("crate".to_owned(), held)]);
+            assert!(list.listed("crate", "redb", &other).is_err());
         }
         Ok(())
     }
@@ -601,7 +744,9 @@ mod tests {
         let redb = site(r#"bans.deny[crate="redb"]"#)?;
         for (other, overlaps) in [
             (r#"bans.deny[crate="redb"]"#, true),
+            (r#"bans.deny[crate="redb"].reason"#, true),
             (r#"bans.deny[crate="regex"]"#, false),
+            (r#"bans.deny[crate="regex"].reason"#, false),
             (r#"bans.deny[name="regex"]"#, true),
             (r#"bans.skip[crate="redb"]"#, false),
             ("bans", true),

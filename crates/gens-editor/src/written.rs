@@ -7,7 +7,7 @@ use alloc::vec::{IntoIter, Vec};
 use core::ops::Range;
 
 use gens_outputs::{
-    Address, DataFormat, HeldValue, Keys, ProjectFile, UnitPath, UnitSite, Whence, Written,
+    Address, DataFormat, HeldValue, Keys, Listed, ProjectFile, UnitPath, UnitSite, Whence, Written,
 };
 
 /// One key on the way to a position in a data file, and the bytes it is written at.
@@ -142,16 +142,11 @@ impl InList {
             &[]
         };
         let table = tables.get(index).and_then(|table| {
-            let mut tables = search.written.iter();
-            tables.find(|unit| match unit {
-                UnitPath::Declared(UnitSite::Listed(listed)) => {
-                    *unit.keys() == list && listed.names(table)
-                }
-                UnitPath::Declared(UnitSite::Value(_)) | UnitPath::Element { .. } => false,
-            })
+            let mut tables = search.tables(&list);
+            tables.find(|listed| listed.names(table)).cloned()
         });
-        if let Some(table) = table.cloned() {
-            search.units.push((table, key));
+        if let Some(table) = table {
+            search.units.push((UnitSite::from(table).into(), key));
         }
         search.go_on()
     }
@@ -168,8 +163,14 @@ impl Values {
                 (Some(UnitPath::Declared(UnitSite::Value(above))), KeyName::Element(literal)) => {
                     above.element(literal)
                 }
+                (Some(UnitPath::Declared(UnitSite::Listed(table))), KeyName::Field(name)) => {
+                    match table.field(name) {
+                        Some(field) => UnitSite::from(field).into(),
+                        None => break,
+                    }
+                }
                 (Some(UnitPath::Declared(UnitSite::Value(list))), KeyName::Item(index)) => {
-                    if !self.keyed(list) {
+                    if self.tables(list).next().is_none() {
                         continue;
                     }
                     return Search::List(InList {
@@ -179,9 +180,12 @@ impl Values {
                         search: self,
                     });
                 }
-                (None, KeyName::Element(_) | KeyName::Item(_))
+                (
+                    None | Some(UnitPath::Declared(UnitSite::Listed(_))),
+                    KeyName::Element(_) | KeyName::Item(_),
+                )
                 | (
-                    Some(UnitPath::Declared(UnitSite::Listed(_)) | UnitPath::Element { .. }),
+                    Some(UnitPath::Declared(UnitSite::Field(_)) | UnitPath::Element { .. }),
                     KeyName::Field(_) | KeyName::Element(_) | KeyName::Item(_),
                 ) => break,
             };
@@ -190,12 +194,10 @@ impl Values {
         Search::Found(self.found())
     }
 
-    /// Whether gens wrote tables into the list.
-    fn keyed(&self, list: &Keys) -> bool {
-        self.written.iter().any(|unit| match unit {
-            UnitPath::Declared(UnitSite::Listed(_)) => unit.keys() == list,
-            UnitPath::Declared(UnitSite::Value(_)) | UnitPath::Element { .. } => false,
-        })
+    /// The tables of the list gens wrote, or wrote into.
+    fn tables(&self, list: &Keys) -> impl Iterator<Item = &Listed> {
+        let written = self.written.iter().filter(move |unit| unit.keys() == list);
+        written.filter_map(|unit| unit.site()?.table())
     }
 
     /// The innermost unit gens wrote on the way, or else the innermost table or list if gens
@@ -324,6 +326,31 @@ mod tests {
             let found = unit(found(&units, keys.clone(), &["regex", "redb"]));
             assert_eq!(found.as_deref(), expected, "{keys:?}");
         }
+    }
+
+    #[test]
+    fn a_position_in_a_table_is_in_the_field_gens_wrote_or_the_table() {
+        let units = [
+            r#"deny[crate="redb"]"#,
+            r#"deny[crate="redb"].reason"#,
+            r#"deny[crate="regex"].reason"#,
+        ];
+        let redb = Some(r#"deny[crate="redb"]"#);
+        let reason = Some(r#"deny[crate="redb"].reason"#);
+        for (index, key, expected) in [
+            (0, "crate", redb),
+            (0, "reason", reason),
+            (0, "mine", redb),
+            (1, "reason", Some(r#"deny[crate="regex"].reason"#)),
+            (1, "crate", Some(r#"deny[crate="regex"]"#)),
+            (1, "mine", None),
+        ] {
+            let keys = vec![field("deny"), item(index), field(key)];
+            let found = unit(found(&units, keys, &["redb", "regex"]));
+            assert_eq!(found.as_deref(), expected, "{index} {key}");
+        }
+        let nested = vec![field("deny"), item(0), field("reason"), field("deep")];
+        assert_eq!(unit(found(&units, nested, &["redb"])).as_deref(), reason);
     }
 
     #[test]

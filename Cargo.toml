@@ -19,7 +19,7 @@ gens-nickel = { path = "crates/gens-nickel" }
 gens-outputs = { path = "crates/gens-outputs" }
 gens-project = { path = "crates/gens-project" }
 gens-registries = { path = "crates/gens-registries" }
-meros = { version = "0.7.0", git = "https://github.com/srnnkls/meros", tag = "v0.7.0" }
+meros = { version = "0.8.0", git = "https://github.com/srnnkls/meros", tag = "v0.8.0" }
 semver = { version = "1.0.28", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

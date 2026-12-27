@@ -162,13 +162,12 @@ impl WrittenValues {
         self.units.is_empty()
     }
 
-    /// Records the units of `more` too, each in place of those recorded at or inside it.
+    /// Records the units of `more` too, each in place of those it replaces.
     fn absorb(&mut self, more: Self) {
-        let around: Vec<UnitKey> = more.units.keys().map(UnitKey::from).collect();
-        let inside = |key: &UnitKey| around.iter().any(|around| around.covers(key));
-        self.units
-            .retain(|unit, _| !more.units.keys().any(|around| around.covers(unit)));
-        self.comments.retain(|key, _| !inside(key));
+        let replaced = |unit: &UnitPath| more.units.keys().any(|by| by.replaces(unit));
+        self.units.retain(|unit, _| !replaced(unit));
+        self.comments
+            .retain(|key, _| !UnitPath::try_from(key).is_ok_and(|unit| replaced(&unit)));
 
         self.units.extend(more.units);
         self.comments.extend(more.comments);

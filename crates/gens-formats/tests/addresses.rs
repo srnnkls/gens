@@ -114,12 +114,13 @@ const DIGITS: &[&str] = &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /// Whether segments lead through keys to a unit gens can declare or own.
 fn lead_to_unit(segments: &[Segment]) -> bool {
-    let [
-        keys @ ..,
-        Segment::Key(_) | Segment::Select { .. } | Segment::Element(_),
-    ] = segments
-    else {
-        return false;
+    let keys = match segments {
+        [keys @ .., Segment::Select { field, .. }, Segment::Key(name)] if name != field => keys,
+        [
+            keys @ ..,
+            Segment::Key(_) | Segment::Select { .. } | Segment::Element(_),
+        ] => keys,
+        _ => return false,
     };
     keys.iter().all(|step| matches!(step, Segment::Key(_)))
 }

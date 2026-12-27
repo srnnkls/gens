@@ -55,11 +55,6 @@ impl UnitKey {
     pub(crate) fn steps(&self) -> &[Step] {
         &self.steps
     }
-
-    /// Whether `other` is this address or lies inside it.
-    pub(crate) fn covers(&self, other: &Self) -> bool {
-        other.steps.starts_with(&self.steps)
-    }
 }
 
 impl From<Vec<Step>> for UnitKey {

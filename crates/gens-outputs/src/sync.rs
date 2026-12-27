@@ -467,12 +467,6 @@ impl<'a> Sync<'a> {
         else {
             return Ok(None);
         };
-        let adopted: Vec<&UnitPath> = last
-            .into_iter()
-            .flat_map(|last| &last.units)
-            .filter(|(_, written)| written.acquired() == Acquired::Adopted)
-            .map(|(unit, _)| unit)
-            .collect();
         let mut units = BTreeMap::new();
         let mut registries = BTreeMap::new();
         for (key, entry) in record.entries {
@@ -486,7 +480,7 @@ impl<'a> Sync<'a> {
                     Whence::Recorded {
                         origin: lineage.origin,
                         source: lineage.source,
-                        acquired: if owned && untouched.adopts(file, &key, &unit, &adopted) {
+                        acquired: if owned && untouched.adopts(file, &key, &unit, last) {
                             Acquired::Adopted
                         } else {
                             Acquired::Wrote
@@ -650,17 +644,25 @@ impl Untouched {
         self.leaves(file, key) && self.taken(file, key)
     }
 
-    /// Whether gens holds a unit as the file held it: taken now, or lying in or around one
-    /// `adopted` before.
+    /// Whether gens holds a unit as the file held it: taken now, or adopted before, by itself or,
+    /// if not recorded then, with one it lies in or around.
     fn adopts(
         &self,
         file: &ProjectFile,
         key: &UnitKey,
         unit: &UnitPath,
-        adopted: &[&UnitPath],
+        last: Option<&WrittenValues>,
     ) -> bool {
-        let before = |other: &&UnitPath| other.covers(unit) || unit.covers(other);
-        self.leaves(file, key) && (self.taken(file, key) || adopted.iter().any(before))
+        let adopted = |written: &WrittenUnit| written.acquired() == Acquired::Adopted;
+        let before = || {
+            last.is_some_and(|last| match last.units.get(unit) {
+                Some(written) => adopted(written),
+                None => last.units.iter().any(|(other, written)| {
+                    adopted(written) && (other.covers(unit) || unit.covers(other))
+                }),
+            })
+        };
+        self.leaves(file, key) && (self.taken(file, key) || before())
     }
 }
 

@@ -142,7 +142,8 @@ So is one table of a keyed list, told from the project's by what it holds:
 
 ```scrut
 $ mkdir keyed && echo 'let gens = import gens in { own.outputs."tool.toml".rules | gens.Keyed "id" = { one.level = "warn" } }' > keyed/gens.ncl && gens -C keyed sync && printf '[[rules]]\nid = "mine"\n\n' | cat - keyed/tool.toml > tool.toml && mv tool.toml keyed/ && cat keyed/tool.toml
-tool.toml#rules[id="one"]: created { id = "one", level = "warn" }, from no registry entry
+tool.toml#rules[id="one"]: created { id = "one" }, from no registry entry
+tool.toml#rules[id="one"].level: created "warn", from no registry entry
 [[rules]]
 id = "mine"
 
@@ -154,7 +155,7 @@ level = "warn"
 ```scrut
 $ for line in 1 5; do asks hover "$here/keyed/tool.toml" "[$line, 0]"; done | lsp | jq -r '.result.contents.value | tostring | split("\n")[0]'
 null
-`{ id = "one", level = "warn" }`, from no registry entry, as gens wrote it
+`"warn"`, from no registry entry, as gens wrote it
 ```
 
 A hover on a table tells how many values gens wrote into it, and each of them:
