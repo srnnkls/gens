@@ -32,7 +32,8 @@ pub(crate) enum Command {
     Init(InitArgs),
     /// Writes the declared values into the project's files.
     Sync(SyncArgs),
-    /// Moves registry pins in `gens.lock` to their revisions' current commits.
+    /// Moves registry pins in `gens.lock` to their revisions' current commits, and those of a
+    /// `version` to the newest tag in its range.
     Update(UpdateArgs),
     /// Traces the values at an address to where they come from: who set each, the registries'
     /// default, and whether the file holds what gens wrote and what the next sync writes.
@@ -120,14 +121,17 @@ pub(crate) struct RegistryFlags {
     #[arg(long, requires = "git")]
     dir: Option<String>,
     /// The branch to follow; the repository's default branch when no revision is given.
-    #[arg(long, requires = "git", conflicts_with_all = ["tag", "rev"])]
+    #[arg(long, requires = "git", conflicts_with_all = ["tag", "rev", "version"])]
     branch: Option<String>,
     /// The tag to pin.
-    #[arg(long, requires = "git", conflicts_with = "rev")]
+    #[arg(long, requires = "git", conflicts_with_all = ["rev", "version"])]
     tag: Option<String>,
     /// The commit to pin.
-    #[arg(long, requires = "git")]
+    #[arg(long, requires = "git", conflicts_with = "version")]
     rev: Option<String>,
+    /// The versions to take the newest tag of, as Cargo reads them: `0.3` allows every `0.3.x`.
+    #[arg(long, requires = "git", value_name = "RANGE")]
+    version: Option<String>,
 }
 
 impl RegistryFlags {
@@ -140,6 +144,7 @@ impl RegistryFlags {
             branch,
             tag,
             rev,
+            version,
         } = self;
         if git.is_none() && path.is_none() {
             return Ok(None);
@@ -150,6 +155,7 @@ impl RegistryFlags {
             branch,
             tag,
             rev,
+            version,
             dir,
         };
         Registry::declared(fields, forges).map(Some)
@@ -265,6 +271,7 @@ fn named<T: From<String>>(argument: &str) -> Result<(String, T), String> {
 
 #[cfg(test)]
 mod tests {
+    use clap::error::ErrorKind;
     use clap::{CommandFactory, Parser as _};
 
     use super::{Cli, Command, Settling};
@@ -272,6 +279,35 @@ mod tests {
     #[test]
     fn cli_is_well_formed() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn a_registry_is_declared_at_one_revision() {
+        let parsed = |flags: &[&str]| {
+            let init = ["gens", "init", "--git", "github:srnnkls/loqui", "rust"];
+            Cli::try_parse_from(init.iter().chain(flags)).map_err(|error| error.kind())
+        };
+        let flags = [
+            ["--branch", "main"],
+            ["--tag", "v0.3.0"],
+            ["--rev", "33f75e5"],
+            ["--version", "0.3"],
+        ];
+        for (at, flag) in flags.iter().enumerate() {
+            assert!(parsed(flag).is_ok(), "{flag:?}");
+            for other in &flags[at + 1..] {
+                assert_eq!(
+                    parsed(&[flag.as_slice(), other].concat()).err(),
+                    Some(ErrorKind::ArgumentConflict),
+                    "{flag:?} {other:?}"
+                );
+            }
+        }
+        let alone = Cli::try_parse_from(["gens", "--version"]);
+        assert_eq!(
+            alone.err().map(|error| error.kind()),
+            Some(ErrorKind::DisplayVersion)
+        );
     }
 
     #[test]

@@ -12,8 +12,8 @@ use semver::Version;
 
 use crate::{
     CORE, Commit, Contents, Dir, Entries, Found, GENERATED, GitUrl, Graph, Inside, LocalPath, Lock,
-    NeedsNewer, NotAVersion, Pin, Pins, Registry, RegistryKey, RegistryName, Reserved, Revision,
-    Source, Unfit,
+    NeedsNewer, NotAVersion, Pin, Pins, Registry, RegistryKey, RegistryName, Reserved, Resolved,
+    Revision, Source, Unfit,
 };
 
 /// The registries a walk starts from: those `gens.ncl` declares, and gens's core library.
@@ -52,13 +52,13 @@ pub struct Project {
 #[derive(Debug)]
 #[must_use]
 pub enum Step {
-    /// The commit the source's revision names now.
+    /// What the source's revision resolves to now.
     Resolve {
         /// The registry.
         key: RegistryKey,
         /// Where it comes from.
         source: Source,
-        /// Takes the commit.
+        /// Takes what it resolves to.
         next: Resolving,
     },
     /// The checkout of a commit, fetched if need be.
@@ -178,9 +178,9 @@ pub enum WalkError {
         /// The other one.
         second: RegistryKey,
         /// The first one's revision.
-        at: Revision,
+        at: Box<Revision>,
         /// The other one's.
-        asked: Revision,
+        asked: Box<Revision>,
     },
     /// A path of a registry in a git repository leads out of it.
     #[error("registry {0}: `path` leaves the repository; a `git` registry names another")]
@@ -219,8 +219,8 @@ impl Served {
             Some(first) => Err(WalkError::Revisions {
                 first: first.key.clone(),
                 second: key.clone(),
-                at: first.revision.clone(),
-                asked: source.revision.clone(),
+                at: Box::new(first.revision.clone()),
+                asked: Box::new(source.revision.clone()),
             }),
         }
     }
@@ -308,7 +308,7 @@ struct Located {
 #[derive(Debug, Clone)]
 struct Checkout {
     dir: Dir,
-    commit: Commit,
+    resolved: Resolved,
 }
 
 /// A registry whose imports are being located.
@@ -423,20 +423,18 @@ impl Walk {
 
     fn fetch(self, wanted: Wanted) -> Result<Step, WalkError> {
         let written = self.project.written.as_ref();
-        let pinned = written
-            .and_then(|lock| lock.commit(&wanted.key, &wanted.source))
-            .cloned();
+        let pinned = written.and_then(|lock| lock.resolved(&wanted.key, &wanted.source));
         match (&self.project.pins, pinned) {
             (Pins::Move(scope), Some(_)) if scope.covers(&wanted.key) => Ok(self.resolve(wanted)),
-            (Pins::Keep | Pins::Locked | Pins::Move(_), Some(commit)) => {
-                Ok(self.check_out(wanted, commit))
+            (Pins::Keep | Pins::Locked | Pins::Move(_), Some(resolved)) => {
+                Ok(self.check_out(wanted, resolved))
             }
-            (Pins::Offline, Some(commit)) => Ok(Step::LookUp {
-                commit: commit.clone(),
+            (Pins::Offline, Some(resolved)) => Ok(Step::LookUp {
+                commit: resolved.commit.clone(),
                 next: LookingUp {
                     walk: self,
                     wanted,
-                    commit,
+                    resolved,
                 },
             }),
             (Pins::Keep | Pins::Move(_), None) => Ok(self.resolve(wanted)),
@@ -452,20 +450,25 @@ impl Walk {
         }
     }
 
-    fn check_out(self, wanted: Wanted, commit: Commit) -> Step {
+    fn check_out(self, wanted: Wanted, resolved: Resolved) -> Step {
         Step::CheckOut {
             key: wanted.key.clone(),
             url: wanted.source.url.clone(),
-            commit: commit.clone(),
+            commit: resolved.commit.clone(),
             next: CheckingOut {
                 walk: self,
                 wanted,
-                commit,
+                resolved,
             },
         }
     }
 
-    fn fetched(mut self, wanted: Wanted, commit: Commit, checkout: Dir) -> Result<Step, WalkError> {
+    fn fetched(
+        mut self,
+        wanted: Wanted,
+        resolved: Resolved,
+        checkout: Dir,
+    ) -> Result<Step, WalkError> {
         let Wanted { key, source, by } = wanted;
         let dir = match &source.dir {
             Some(inside) => checkout.join(inside),
@@ -475,12 +478,21 @@ impl Walk {
             dir: dir.clone(),
             checkout: Some(Checkout {
                 dir: checkout,
-                commit: commit.clone(),
+                resolved: resolved.clone(),
             }),
         };
         let place = place(&source);
-        let revision = source.revision.clone();
-        self.lock.insert(key.clone(), Pin { source, commit });
+        let Source {
+            url,
+            revision,
+            dir: inside,
+        } = source;
+        let pin = Pin {
+            url,
+            dir: inside,
+            resolved,
+        };
+        self.lock.insert(key.clone(), pin);
         match by {
             Importer::Project(rest) => {
                 self.served.declared.insert(place, dir);
@@ -555,7 +567,7 @@ impl Walk {
     }
 }
 
-/// A walk waiting for the commit a revision names now.
+/// A walk waiting for what a revision resolves to now.
 #[derive(Debug)]
 #[must_use]
 pub struct Resolving {
@@ -564,9 +576,9 @@ pub struct Resolving {
 }
 
 impl Resolving {
-    /// Goes on with the commit.
-    pub fn resolved(self, commit: Commit) -> Step {
-        self.walk.check_out(self.wanted, commit)
+    /// Goes on with what it resolves to.
+    pub fn resolved(self, resolved: Resolved) -> Step {
+        self.walk.check_out(self.wanted, resolved)
     }
 }
 
@@ -576,7 +588,7 @@ impl Resolving {
 pub struct CheckingOut {
     walk: Walk,
     wanted: Wanted,
-    commit: Commit,
+    resolved: Resolved,
 }
 
 impl CheckingOut {
@@ -585,7 +597,7 @@ impl CheckingOut {
     /// # Errors
     /// What the project or a registry declares next cannot be used.
     pub fn checked_out(self, dir: Dir) -> Result<Step, WalkError> {
-        self.walk.fetched(self.wanted, self.commit, dir)
+        self.walk.fetched(self.wanted, self.resolved, dir)
     }
 }
 
@@ -595,7 +607,7 @@ impl CheckingOut {
 pub struct LookingUp {
     walk: Walk,
     wanted: Wanted,
-    commit: Commit,
+    resolved: Resolved,
 }
 
 impl LookingUp {
@@ -605,10 +617,10 @@ impl LookingUp {
     /// There is no checkout, or what the project or a registry declares next cannot be used.
     pub fn looked_up(self, dir: Option<Dir>) -> Result<Step, WalkError> {
         match dir {
-            Some(dir) => self.walk.fetched(self.wanted, self.commit, dir),
+            Some(dir) => self.walk.fetched(self.wanted, self.resolved, dir),
             None => Err(WalkError::NotFetched {
                 key: self.wanted.key,
-                commit: self.commit,
+                commit: self.resolved.commit,
             }),
         }
     }
@@ -644,12 +656,12 @@ impl Reading {
         if key.as_str() != CORE {
             imports.insert(CORE.into(), walk.graph.core.clone());
         }
-        let commit = checkout.as_ref().map(|checkout| checkout.commit.clone());
+        let resolved = checkout.as_ref().map(|checkout| checkout.resolved.clone());
         walk.locate_imports(Box::new(Visit {
             key,
             found: Found {
                 dir,
-                commit,
+                resolved,
                 gens,
                 entries,
                 imports,

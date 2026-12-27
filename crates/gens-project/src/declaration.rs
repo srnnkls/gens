@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::cmp::Reverse;
 use core::ops::Range;
 
-use gens_registries::{Registry, RegistryName, Revision};
+use gens_registries::{Ref, Registry, RegistryName, Revision};
 
 use crate::captured::Captured;
 use crate::entry::Entry;
@@ -266,10 +266,11 @@ fn written(registry: &Registry) -> impl Iterator<Item = (&'static str, &str)> {
         Registry::Path(path) => [Some(("path", path.as_str())), None, None],
         Registry::Git(source) => {
             let revision = match &source.revision {
-                Revision::Default => None,
-                Revision::Branch(name) => Some(("branch", name.as_str())),
-                Revision::Tag(name) => Some(("tag", name.as_str())),
-                Revision::Commit(commit) => Some(("rev", commit.as_str())),
+                Revision::Ref(Ref::Default) => None,
+                Revision::Ref(Ref::Branch(name)) => Some(("branch", name.as_str())),
+                Revision::Ref(Ref::Tag(name)) => Some(("tag", name.as_str())),
+                Revision::Ref(Ref::Commit(commit)) => Some(("rev", commit.as_str())),
+                Revision::Version(range) => Some(("version", range.as_str())),
             };
             let dir = source.dir.as_ref().map(|dir| ("dir", dir.as_str()));
             [Some(("git", source.url.as_written())), revision, dir]
@@ -331,7 +332,7 @@ mod tests {
     fn a_new_gens_ncl_declares_its_registry_as_it_was_given() {
         let source = Source {
             url: "https://example.com/tools".to_owned().into(),
-            revision: Revision::Tag("v\"1\"".to_owned()),
+            revision: Revision::Ref(Ref::Tag("v\"1\"".to_owned())),
             dir: Some("in/core".to_owned().try_into().unwrap()),
         };
         let entries = ["format", "my lint"].map(|key| Entry::of("tools".into(), key));
@@ -356,6 +357,31 @@ mod tests {
 & tools.format
 & tools."my lint"
 "#
+        );
+    }
+
+    #[test]
+    fn a_registry_is_declared_with_its_range_as_given() {
+        let source = |range: &str| Source {
+            url: "https://example.com/tools".to_owned().into(),
+            revision: Revision::Version(range.parse().unwrap()),
+            dir: None,
+        };
+        let given = named("tools", Registry::Git(source(">=0.2, <0.4")));
+        let draft = Draft::new("0.6.0", Some(&given), &[]).unwrap();
+        let text = draft.text().unwrap();
+        assert!(
+            text.contains("      version = \">=0.2, <0.4\",\n"),
+            "{text}"
+        );
+
+        let declared = TopLevel {
+            declared: [("tools".into(), Registry::Git(source("0.2")))].into(),
+            ..top()
+        };
+        assert_eq!(
+            Draft::of(held(Vec::new()), &declared, Some(&given), &[]),
+            Err(InitError::Differs("tools".into()))
         );
     }
 

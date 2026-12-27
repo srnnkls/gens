@@ -206,6 +206,7 @@ fn registry(spec: HeldValue, forges: &Forges) -> Result<Registry, BadRegistry> {
         branch: text("branch")?,
         tag: text("tag")?,
         rev: text("rev")?,
+        version: text("version")?,
     };
     if let Some((key, _)) = given.pop_first() {
         return Err(BadRegistry::Unknown(key));
@@ -323,7 +324,7 @@ fn insert(
 
 #[cfg(test)]
 mod tests {
-    use gens_registries::{Revision, Source};
+    use gens_registries::{Ref, Revision, Source};
 
     use super::*;
 
@@ -351,7 +352,7 @@ mod tests {
                     "loqui".into(),
                     Registry::Git(Source {
                         url: "https://example.com/loqui".to_owned().into(),
-                        revision: Revision::Tag("v1".to_owned()),
+                        revision: Revision::Ref(Ref::Tag("v1".to_owned())),
                         dir: None,
                     }),
                 ),
@@ -373,6 +374,24 @@ mod tests {
         let declared =
             declared_in(r#"{ registries.loqui = { git = "u", branch = "a", tag = "b" } }"#);
         assert!(declared.is_err_and(|error| error.to_string().contains("one of `branch`")));
+    }
+
+    #[test]
+    fn a_registry_takes_a_version_range() -> TestResult {
+        let declared =
+            declared_in(r#"{ registries.loqui = { git = "u", version = ">=0.2, <0.4" } }"#)?;
+        assert_eq!(
+            declared,
+            BTreeMap::from([(
+                "loqui".into(),
+                Registry::Git(Source {
+                    url: "u".to_owned().into(),
+                    revision: Revision::Version(">=0.2, <0.4".parse()?),
+                    dir: None,
+                }),
+            )])
+        );
+        Ok(())
     }
 
     #[test]
@@ -406,6 +425,23 @@ mod tests {
             ("{ registries.r = true }", "registry r: expected a record"),
             ("{ registries.r.git = [] }", "registry r: `git` is a string"),
             ("{ registries.r.tag = 2 }", "registry r: `tag` is a string"),
+            (
+                "{ registries.r.version = 0.3 }",
+                "registry r: `version` is a string",
+            ),
+            (
+                r#"{ registries.r = { git = "u", version = "0.2 <0.4" } }"#,
+                "registry r: `0.2 <0.4` is not a version range, as in \"0.3\" or \
+                 \">=0.2, <0.4\": expected comma after minor version number, found '<'",
+            ),
+            (
+                r#"{ registries.r = { git = "u", tag = "v0.3.0", version = "0.3" } }"#,
+                "registry r: set one of `branch`, `tag`, `rev` and `version`",
+            ),
+            (
+                r#"{ registries.r = { path = "r", version = "0.3" } }"#,
+                "registry r: a `path` has no revision",
+            ),
             (
                 r#"{ registries.r = { path = "r", url = "u" } }"#,
                 "registry r: unknown field `url`",

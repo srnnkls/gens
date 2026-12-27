@@ -105,7 +105,8 @@ pub(crate) fn declaration(
     let (outputs, providers) = evaluated.proposals(&registries, &taken)?;
     let provided = providers.into_iter().map(|(package, registry)| {
         let found = graph.get(registry.as_str());
-        let commit = found.and_then(|found| found.commit.clone());
+        let resolved = found.and_then(|found| found.resolved.as_ref());
+        let commit = resolved.map(|resolved| resolved.commit.clone());
         (package, Provenance { registry, commit })
     });
     let proposals = Proposals {

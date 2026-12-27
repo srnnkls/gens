@@ -3049,6 +3049,167 @@ $ perl -pi -e "s/rev = \"main\"/rev = \"$(git -C loqui-git rev-parse HEAD)\"/" f
 $ mv gens.ncl.keep fetched/gens.ncl && gens -C fetched sync && cmp fetched/gens.lock gens.lock.keep
 ```
 
+## A version range
+
+`version` takes the newest tag in a range of versions, `X.Y.Z` or `vX.Y.Z`, read as Cargo reads
+one. The `screws` registry tags its releases:
+
+```scrut
+$ mkdir screws fixed && echo '{ screws = { screws = { size | default = 1, outputs."screws.toml" = { size = screws.size } } } }' > screws/main.ncl
+```
+
+```scrut
+$ release() { git -C screws commit -qam "$1" && git -C screws tag "$1"; }; resize() { perl -pi -e "s/size \| default = \d+/size | default = $1/" screws/main.ncl; }
+```
+
+```scrut
+$ git -C screws init -q -b main && git -C screws add . && release v0.1.0 && git -C screws tag v0.9 && git -C screws tag nightly
+```
+
+```scrut
+$ cat > fixed/gens.ncl <<NCL
+> let screws = import screws in
+> { registries.screws = { git = "$PWD/screws", version = "0.1" } }
+> & screws.screws
+> NCL
+```
+
+```scrut
+$ gens -C fixed sync
+screws.toml#size: created 1, screws default
+```
+
+The lock records the range, the tag it picked and the tag's commit.
+
+```scrut
+$ sed -n '/registries/,$p' fixed/gens.lock
+  registries = {
+    screws = {
+      git = "*/screws", (glob)
+      version = "0.1",
+      tag = "v0.1.0",
+      commit = "[0-9a-f]{40}", (regex)
+    },
+  },
+}
+```
+
+A sync keeps the pin when the registry releases again; `update` takes the newest tag in the range,
+by version and not by date, and names both.
+
+```scrut
+$ resize 10 && release v0.1.10 && resize 9 && release v0.1.9 && resize 20 && release v0.2.0 && resize 11 && release v0.1.11-rc.1
+```
+
+```scrut
+$ cp fixed/gens.lock first.lock && gens -C fixed sync && cmp fixed/gens.lock first.lock
+```
+
+```scrut
+$ gens -C fixed update
+screws: [0-9a-f]{7} \(v0\.1\.0\) → [0-9a-f]{7} \(v0\.1\.10\) (regex)
+```
+
+```scrut
+$ gens -C fixed sync && gens -C fixed update
+screws.toml#size: 1 → 10, screws default
+screws: [0-9a-f]{7} \(v0\.1\.10\) is current (regex)
+```
+
+A range edited to one that still allows the tag keeps the pin, and the lock takes the new range.
+
+```scrut
+$ perl -pi -e 's/version = "0.1"/version = ">=0.1, <0.3"/' fixed/gens.ncl && gens -C fixed sync --check && gens -C fixed sync && grep -E 'version|tag' fixed/gens.lock
+      version = ">=0.1, <0.3",
+      tag = "v0.1.10",
+```
+
+One that does not is resolved again, which a check never does.
+
+```scrut
+$ perl -pi -e 's/version = ".*?"/version = "0.2"/' fixed/gens.ncl && gens -C fixed sync --check 2>&1
+error: registry screws is not pinned in gens.lock; a sync pins it
+[1]
+```
+
+```scrut
+$ gens -C fixed sync && grep -E 'version|tag' fixed/gens.lock
+screws.toml#size: 10 → 20, screws default
+      version = "0.2",
+      tag = "v0.2.0",
+```
+
+A range no tag matches leaves the lock alone and names the newest version there is.
+
+```scrut
+$ cp fixed/gens.lock second.lock && cp fixed/gens.ncl fixed.keep && perl -pi -e 's/version = "0.2"/version = "0.3"/' fixed/gens.ncl && gens -C fixed sync 2>&1
+error: registry screws: source screws: no version tag matches `0.3`; the newest is v0.2.0
+[1]
+```
+
+```scrut
+$ cmp fixed/gens.lock second.lock
+```
+
+A tag and a range are two revisions, even where the range picks that tag.
+
+```scrut
+$ perl -pi -e 's/version = "0.3"/tag = "v0.2.0"/' fixed/gens.ncl && gens -C fixed sync --check 2>&1
+error: registry screws is not pinned in gens.lock; a sync pins it
+[1]
+```
+
+```scrut
+$ gens -C fixed sync && grep -E 'version|tag' fixed/gens.lock
+      tag = "v0.2.0",
+```
+
+A registry is declared at one revision, and a range is written as in Cargo.
+
+```scrut
+$ perl -pi -e 's/tag = /version = "0.2", tag = /' fixed/gens.ncl && gens -C fixed sync 2>&1
+error: registry screws: set one of `branch`, `tag`, `rev` and `version`
+[1]
+```
+
+```scrut
+$ perl -pi -e 's/version = "0.2", tag = "v0.2.0"/version = "0.1 <0.3"/' fixed/gens.ncl && gens -C fixed sync 2>&1
+error: registry screws: `0.1 <0.3` is not a version range, as in "0.3" or ">=0.2, <0.4": expected comma after minor version number, found '<'
+[1]
+```
+
+```scrut
+$ mv fixed.keep fixed/gens.ncl && gens -C fixed sync && cmp fixed/gens.lock second.lock
+```
+
+A registry's manifest takes a range for a registry it imports, and the project's lock pins its tag
+too.
+
+```scrut
+$ mkdir drill box && echo "{ registries.screws = { git = \"$PWD/screws\", version = \"0.1\" } }" > drill/gens.ncl
+```
+
+```scrut
+$ echo 'let screws = import screws in { drill = { drill = { size | default = screws.screws.screws.size, outputs."drill.toml" = { size = drill.size } } } }' > drill/main.ncl
+```
+
+```scrut
+$ cat > box/gens.ncl <<NCL
+> let drill = import drill in
+> { registries.drill.path = "../drill" }
+> & drill.drill
+> NCL
+```
+
+```scrut
+$ gens -C box sync && grep -E 'screws|version|tag' box/gens.lock
+drill.toml#size: created 10, drill default
+    "drill/screws" = {
+      git = "*/screws", (glob)
+      version = "0.1",
+      tag = "v0.1.10",
+```
+
 ## A registry's own registries
 
 A registry's manifest, its `gens.ncl`, declares the registries it imports under names of its

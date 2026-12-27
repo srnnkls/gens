@@ -92,7 +92,7 @@ pub(crate) fn answer(file: &Path) -> Result<Answer> {
             watch.extend(
                 pinned
                     .iter()
-                    .map(|(_, pin)| store.join(pin.commit.as_str())),
+                    .map(|(_, pin)| store.join(pin.resolved.commit.as_str())),
             );
             watch.extend(path_registries(&root));
             remaining(&last)

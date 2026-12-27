@@ -46,15 +46,27 @@ let loqui = import loqui in
 ```
 
 `registries` is read before anything is imported, so it holds literal data: `git` with one of
-`branch`, `tag` or `rev` and optionally the `dir` inside the repository, or a `path` relative to
-the project. `git` takes a URL or a forge's short form, as `github:srnnkls/loqui`, for the forges
-phora knows: `github`, `gitlab`, `codeberg`, `sr.ht` and `bitbucket`.
+`branch`, `tag`, `rev` or `version` and optionally the `dir` inside the repository, or a `path`
+relative to the project. `git` takes a URL or a forge's short form, as `github:srnnkls/loqui`, for
+the forges phora knows: `github`, `gitlab`, `codeberg`, `sr.ht` and `bitbucket`.
 
-`gens init` writes that file, declaring the registry by the name its manifest gives it, and
-syncs; run again with more packages, it appends them to the chain of `&`. A failed sync leaves
-`gens.ncl` and `gens.lock` as they were. In a project that already has its setup, the values it
-holds where packages declare others conflict; `--keep` and `--replace` resolve them, and
-`--adopt` takes over those that already agree, as for a sync ([Conflicts](#conflicts)), so
+`version` takes the newest tag in a range of versions:
+
+```nickel
+registries.loqui = { git = "github:srnnkls/loqui", version = "0.3" }
+```
+
+A range reads as in Cargo, so a bare version is a caret range: `"0.3"` allows every `0.3.x`, and
+`">=0.2, <0.4"` combines bounds. Only a tag that is a whole version counts, `X.Y.Z` or `vX.Y.Z`,
+and a prerelease only where the range names one of the same version. gens 0.5.0 and older refuse
+`version` as an unknown field, so a project or registry using it names a newer gens in its `gens`.
+
+`gens init` writes that file, declaring the registry by the name its manifest gives it, at the
+`--branch`, `--tag`, `--rev` or `--version` given, and syncs; run again with more packages, it
+appends them to the chain of `&`. A failed sync leaves `gens.ncl` and `gens.lock` as they were. In a
+project that already has its setup, the values it holds where packages declare others conflict;
+`--keep` and `--replace` resolve them, and `--adopt` takes over those that already agree, as for a
+sync ([Conflicts](#conflicts)), so
 `--keep` lists the project's deviations from the registry in `gens.ncl`. `--set go.module=example.com/demo` writes a value
 into `gens.ncl`, as for one a package leaves to the project, `--set go.module=@env:MODULE` takes
 it from the environment, and `--set "license.terms:='Mit { holder = \"Ines Bakker\", year =
@@ -70,7 +82,7 @@ Every command works on the nearest directory holding `gens.ncl`, from the curren
 repository's root, or on `-C DIR`.
 
 ```console
-$ gens init --git github:srnnkls/loqui rust
+$ gens init --git github:srnnkls/loqui --version 0.3 rust
 $ gens init loqui.python
 ```
 
@@ -87,8 +99,10 @@ Cargo.toml#lints.clippy.todo: created "warn", set in gens.ncl:4
 
 A git registry is pinned to a commit in `gens.lock`, committed with the project, and fetched
 into a store every project shares: one read-only directory per commit under
-`$XDG_CACHE_HOME/gens/sources`. A sync keeps every pin that still matches `gens.ncl`;
-`gens update [NAME…]` moves pins to their revisions' current commits. gens fetches through
+`$XDG_CACHE_HOME/gens/sources`. A sync keeps every pin that still fits `gens.ncl`, though a branch
+moves on or a newer tag comes into a range; a range edited to another that allows the pinned tag
+keeps the pin too, and any other change of the revision pins anew. `gens update [NAME…]` moves
+pins to their revisions' current commits, a range's to its newest tag. gens fetches through
 [phora](https://github.com/srnnkls/phora)'s git mirrors, shared with a system phora.
 `--registry NAME=DIR` stands in a local directory for a registry, for one run, without
 fetching it or touching its pin.
@@ -255,7 +269,8 @@ the registry finds them, `import base` in the project does not. A `path` there i
 registry and stays in its checkout. Every registry imports `gens` without declaring it. The
 project's `gens.lock` pins every registry, its own and those registries import; a registry
 `gens.ncl` declares serves every registry importing the same repository and directory, and two
-registries asking for one at different revisions conflict.
+registries asking for one at different revisions conflict, as two ranges are, even where they
+overlap.
 
 The same `gens.ncl` is a project's declaration once evaluated, so a registry's repository can
 use its own packages: it imports itself by its own name, `let loqui = import loqui in { name =
