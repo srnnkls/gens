@@ -176,7 +176,7 @@ $ asks hover "$here/nested/tool.toml" '[0, 1]' | lsp | jq -r '.result.contents.v
 Nor does gens know a value whose origin an older gens lost:
 
 ```scrut
-$ cp -R nested lost && perl -0pi -e 's/    origins = \{.*?\n    \},\n//s' lost/.gens/state.ncl && asks hover "$here/lost/tool.toml" '[1, 0]' | lsp | jq -c '.result'
+$ cp -R nested lost && mv lost/.gens/state.ncl lost/.gens/before.ncl && echo '(import "before.ncl") |> std.record.map (fun _ written => std.record.remove "origins" written)' > lost/.gens/state.ncl && asks hover "$here/lost/tool.toml" '[1, 0]' | lsp | jq -c '.result'
 null
 ```
 

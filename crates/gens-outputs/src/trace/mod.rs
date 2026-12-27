@@ -22,7 +22,7 @@ use crate::origin::{Lineage, Provenance, Reach, Source};
 use crate::output::{Definition, Policy, Proposal, Setting};
 use crate::places::Places;
 use crate::plan::Planned;
-use crate::state::{Acquired, Kept, State, WrittenUnit};
+use crate::state::{Acquired, Kept, State};
 use crate::sync::{self, Settle, SyncError, UnitChange, UnitConflict};
 use crate::target::{self, Target, Unwritable, ValuesFile};
 use crate::text::{PlannedText, TextChange, TextConflict, TextStep, WholeFile, Wrote};
@@ -440,11 +440,12 @@ impl<'a> Reader<'a> {
     /// The part of a unit the sync changes, if it does, with what the file holds there.
     pub(crate) fn unit(
         &self,
-        file: &ProjectFile,
+        planned: &Planned,
         unit: &UnitPath,
         change: Option<&UnitChange>,
         held: Option<&HeldValue>,
     ) -> UnitPart<Offset> {
+        let file = &planned.file;
         let places = self.declaration.map(|declaration| &declaration.places);
         let claimed = self
             .declaration
@@ -460,13 +461,13 @@ impl<'a> Reader<'a> {
         let held = held.as_ref();
         let written = self.state.values(file);
         let format = target::format(claimed, written).unwrap_or(DataFormat::Json);
-        let recorded = written.and_then(|written| written.units.get(unit));
-        let last = recorded.map(|recorded| recorded.entry.policy);
+        let last = written.and_then(|written| Some(written.units.get(unit)?.entry.policy));
+        let left = planned.record.entries.get(&unit.into());
         let standing = match (self.declaration, change) {
             (None, Some(UnitChange::Released)) if table.and(held).is_some() => Standing::Written,
             (None, change) => recorded_standing(change, last, held),
             (Some(_), Some(change)) => changed_standing(change),
-            (Some(_), None) => standing(last),
+            (Some(_), None) => standing(left.map(|left| left.policy)),
         };
         let coming = declared.as_ref().filter(|_| !standing.gone());
         let next = coming.map(|declared| match unit {
@@ -510,7 +511,7 @@ impl<'a> Reader<'a> {
             drops_declared: listed.is_some_and(|(declared, held)| !reaches(declared, held)),
             undeclarable: held.and_then(|held| Value::try_from(held).err()),
             standing,
-            acquired: recorded.map_or(Acquired::Wrote, WrittenUnit::acquired),
+            acquired: written.map_or(Acquired::Wrote, |written| written.acquired(unit)),
             hold: keeping,
             known,
         }
@@ -628,9 +629,9 @@ fn reaches(declared: &HeldValue, held: &HeldValue) -> bool {
     }
 }
 
-/// Where a unit the next sync leaves as it is stands, by how gens held it `last`.
-fn standing(last: Option<Policy>) -> Standing {
-    match last {
+/// Where a unit the next sync leaves as it is stands, by how the sync records it.
+fn standing(recorded: Option<Policy>) -> Standing {
+    match recorded {
         Some(Policy::Seed) => Standing::Seeded,
         Some(Policy::Enforce) => Standing::Written,
         None => Standing::Declared,
@@ -881,12 +882,10 @@ impl PlannedTracing<'_> {
             None => BTreeMap::new(),
         };
         let reader = asked.reader();
-        let units = sync::unit_changes(&planned, &refused, last)?.into_iter();
+        let units = sync::unit_changes(&planned, &refused)?.into_iter();
         let parts: Vec<UnitPart<Offset>> = units
             .filter(|(unit, _)| asked.covers(unit))
-            .map(|(unit, change)| {
-                reader.unit(&planned.file, &unit, change.as_ref(), held.at(&unit))
-            })
+            .map(|(unit, change)| reader.unit(&planned, &unit, change.as_ref(), held.at(&unit)))
             .collect();
         if parts.is_empty() {
             return Err(TraceError::NotOwned(asked.address.clone()));
