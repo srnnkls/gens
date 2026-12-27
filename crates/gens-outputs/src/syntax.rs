@@ -25,6 +25,16 @@ pub(crate) enum Step {
     Element(String),
 }
 
+impl Step {
+    /// Whether both lead to the same place, in the same table of a list or in another.
+    pub(crate) fn leads_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Table { by: one, .. }, Self::Table { by: two, .. }) => one == two,
+            (Self::Key(_) | Self::Table { .. } | Self::Element(_), _) => self == other,
+        }
+    }
+}
+
 /// The steps a text writes; an element only as `written` gives it, the rest in any form TOML has.
 pub(crate) fn steps(text: &str) -> Option<Vec<Step>> {
     let element = element(text).filter(|steps| written(steps) == text);

@@ -12,7 +12,7 @@ use core::ops;
 use core::time::Duration;
 
 use gens_outputs::{
-    Address, Basis, DataFormat, Declaration, Definition, HeldValue, Keys, ProjectFile, Written,
+    Address, Basis, DataFormat, Declaration, Definition, HeldValue, ProjectFile, UnitPath, Written,
 };
 use gens_project::DECLARATION;
 use gens_registries::{Dir, FilePath};
@@ -148,12 +148,12 @@ pub enum Step {
     },
     /// Read a list a file holds, as data.
     List {
-        /// The file.
-        file: FilePath,
+        /// How the file is written.
+        format: DataFormat,
         /// Its text.
         text: String,
-        /// The keys leading to the list.
-        list: Keys,
+        /// The address of the list.
+        list: UnitPath,
         /// Takes the list.
         next: Listing,
     },
@@ -596,9 +596,9 @@ impl Session {
         let here = match search {
             Search::List(list) => {
                 return Step::List {
-                    file: asked.file.clone(),
+                    format: list.format,
                     text: text.clone(),
-                    list: list.list().clone(),
+                    list: list.list(),
                     next: Listing {
                         session: self,
                         asked,
@@ -970,9 +970,8 @@ mod tests {
     use alloc::vec;
 
     use gens_outputs::{
-        Acquired, Origin, Output, OutputFile, OutputUnit, OutputValues, Places, Policy, Reach,
-        Source, Text, UnitPath, UnitSite, Value, Whence, Written, WrittenText, WrittenUnit,
-        WrittenValues,
+        Acquired, Keys, Origin, Output, OutputFile, OutputUnit, OutputValues, Places, Policy,
+        Reach, Source, Text, UnitSite, Value, Whence, WrittenText, WrittenUnit, WrittenValues,
     };
 
     use super::*;

@@ -158,6 +158,20 @@ null
 `"warn"`, from no registry entry, as gens wrote it
 ```
 
+In a list inside such a table, too:
+
+```scrut
+$ mkdir inner && echo 'let gens = import gens in { own.outputs."tool.yaml".rules | gens.Keyed "id" = { one.on | gens.Keyed "path" = { src.level = "warn" } } }' > inner/gens.ncl && gens -C inner sync > /dev/null && printf 'rules:\n  - id: mine\n  - id: one\n    on:\n      - path: tests\n        level: off\n      - path: src\n        level: warn\n' > inner/tool.yaml && gens -C inner sync --check
+```
+
+```scrut
+$ for at in '1, 6' '5, 9' '7, 9' '6, 9'; do asks hover "$here/inner/tool.yaml" "[$at]"; done | lsp | jq -r '.result.contents.value | tostring | split("\n")[0]'
+null
+3 values, as gens wrote them
+`"warn"`, from no registry entry, as gens wrote it
+2 values, as gens wrote them
+```
+
 A hover on a table tells how many values gens wrote into it, and each of them:
 
 ```scrut

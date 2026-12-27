@@ -112,17 +112,28 @@ const JSON: &[&str] = &[
 
 const DIGITS: &[&str] = &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
-/// Whether segments lead through keys to a unit gens can declare or own.
+/// Whether segments lead to a unit gens can declare or own.
 fn lead_to_unit(segments: &[Segment]) -> bool {
-    let keys = match segments {
-        [keys @ .., Segment::Select { field, .. }, Segment::Key(name)] if name != field => keys,
-        [
-            keys @ ..,
-            Segment::Key(_) | Segment::Select { .. } | Segment::Element(_),
-        ] => keys,
-        _ => return false,
-    };
-    keys.iter().all(|step| matches!(step, Segment::Key(_)))
+    match segments {
+        [list @ .., Segment::Element(_)] => lead_to_value(list),
+        [list @ .., Segment::Select { .. }] => lead_to_value(list) || lead_to_field(list),
+        value => lead_to_value(value) || lead_to_field(value),
+    }
+}
+
+fn lead_to_value(segments: &[Segment]) -> bool {
+    segments.iter().all(|step| matches!(step, Segment::Key(_)))
+}
+
+/// Whether segments lead to a field of a table of a keyed list but the one telling it apart.
+fn lead_to_field(segments: &[Segment]) -> bool {
+    match segments {
+        [table @ .., Segment::Key(name)] => {
+            matches!(table.last(), Some(Segment::Select { field, .. }) if field != name)
+                && lead_to_unit(table)
+        }
+        _ => false,
+    }
 }
 
 fn read_by_meros(text: &str) -> Option<String> {
@@ -160,6 +171,20 @@ fn an_address_reads_in_gens_as_in_meros() {
         read += usize::from(address.is_some());
     }
     assert!(read > 10_000, "only {read} addresses");
+}
+
+#[test]
+fn an_address_in_a_nested_list_reads_in_gens_as_in_meros() {
+    let steps = &[".a", ".b", "[a=1]", "[b=\"x\"]", "[=1]", "[]"];
+    let mut random = Random(0x1B87_3593_CC9E_2D51);
+    let mut read = 0;
+    for _ in 0..300_000 {
+        let text = format!("a{}", random.text(steps, 6));
+        let address = read_by_gens(&text);
+        assert_eq!(address, read_by_meros(&text), "{text:?}");
+        read += usize::from(address.is_some_and(|address| address.matches('=').count() > 1));
+    }
+    assert!(read > 1_000, "only {read} nested addresses");
 }
 
 #[test]

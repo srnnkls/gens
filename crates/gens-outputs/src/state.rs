@@ -195,8 +195,8 @@ impl WrittenValues {
     pub fn lineage(&self, unit: &UnitPath) -> Option<Lineage> {
         let own = self.units.get(unit).and_then(WrittenUnit::defined);
         let (origin, source) = own.or_else(|| {
-            let mut around = self.units.iter().filter(|(whole, _)| whole.covers(unit));
-            around.find_map(|(_, written)| written.defined())
+            let around = self.units.iter().filter(|(whole, _)| whole.covers(unit));
+            around.rev().find_map(|(_, written)| written.defined())
         })?;
         Some(Lineage {
             origin: origin.clone(),

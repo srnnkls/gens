@@ -4,10 +4,12 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::{IntoIter, Vec};
+use core::iter::successors;
 use core::ops::Range;
 
 use gens_outputs::{
-    Address, DataFormat, HeldValue, Keys, Listed, ProjectFile, UnitPath, UnitSite, Whence, Written,
+    Address, DataFormat, HeldValue, Keys, ListSite, Listed, ProjectFile, UnitPath, UnitSite,
+    Whence, Written,
 };
 
 /// One key on the way to a position in a data file, and the bytes it is written at.
@@ -61,7 +63,8 @@ pub(crate) struct InFile {
 /// the others.
 #[derive(Debug)]
 pub(crate) struct InList {
-    list: Keys,
+    pub(crate) format: DataFormat,
+    list: ListSite,
     index: usize,
     key: Key,
     search: Values,
@@ -69,6 +72,7 @@ pub(crate) struct InList {
 
 #[derive(Debug)]
 struct Values {
+    format: DataFormat,
     file: ProjectFile,
     /// The units gens wrote and recorded the origin of.
     written: BTreeSet<UnitPath>,
@@ -111,8 +115,14 @@ pub(crate) fn here(file: ProjectFile, written: Written, offset: Option<usize>) -
 impl InFile {
     /// Goes on with the keys leading to the position, outermost first.
     pub(crate) fn located(self, keys: Vec<Key>) -> Search {
-        let Self { file, written, .. } = self;
+        let Self {
+            format,
+            file,
+            written,
+            ..
+        } = self;
         let search = Values {
+            format,
             file,
             written,
             keys: keys.into_iter(),
@@ -123,9 +133,9 @@ impl InFile {
 }
 
 impl InList {
-    /// The keys leading to the list.
-    pub(crate) fn list(&self) -> &Keys {
-        &self.list
+    /// The address of the list.
+    pub(crate) fn list(&self) -> UnitPath {
+        UnitSite::from(self.list.clone()).into()
     }
 
     /// Goes on with what the file holds at the list; none where that cannot be read.
@@ -135,6 +145,7 @@ impl InList {
             index,
             key,
             mut search,
+            ..
         } = self;
         let tables = if let Some(HeldValue::List(tables)) = held {
             tables.as_slice()
@@ -170,11 +181,26 @@ impl Values {
                     }
                 }
                 (Some(UnitPath::Declared(UnitSite::Value(list))), KeyName::Item(index)) => {
-                    if self.tables(list).next().is_none() {
+                    let list = ListSite::from(list.clone());
+                    if self.tables(&list).next().is_none() {
                         continue;
                     }
                     return Search::List(InList {
-                        list: list.clone(),
+                        format: self.format,
+                        list,
+                        index: *index,
+                        key,
+                        search: self,
+                    });
+                }
+                (Some(UnitPath::Declared(UnitSite::Field(field))), KeyName::Item(index)) => {
+                    let list = ListSite::from(field.clone());
+                    if self.tables(&list).next().is_none() {
+                        break;
+                    }
+                    return Search::List(InList {
+                        format: self.format,
+                        list,
                         index: *index,
                         key,
                         search: self,
@@ -185,7 +211,11 @@ impl Values {
                     KeyName::Element(_) | KeyName::Item(_),
                 )
                 | (
-                    Some(UnitPath::Declared(UnitSite::Field(_)) | UnitPath::Element { .. }),
+                    Some(UnitPath::Declared(UnitSite::Field(_))),
+                    KeyName::Field(_) | KeyName::Element(_),
+                )
+                | (
+                    Some(UnitPath::Element { .. }),
                     KeyName::Field(_) | KeyName::Element(_) | KeyName::Item(_),
                 ) => break,
             };
@@ -195,9 +225,13 @@ impl Values {
     }
 
     /// The tables of the list gens wrote, or wrote into.
-    fn tables(&self, list: &Keys) -> impl Iterator<Item = &Listed> {
-        let written = self.written.iter().filter(move |unit| unit.keys() == list);
-        written.filter_map(|unit| unit.site()?.table())
+    fn tables(&self, list: &ListSite) -> impl Iterator<Item = &Listed> {
+        let written = self.written.iter();
+        let tables = written.flat_map(|unit| {
+            let table = unit.site().and_then(UnitSite::table);
+            successors(table, |table| table.around())
+        });
+        tables.filter(move |table| table.list() == list)
     }
 
     /// The innermost unit gens wrote on the way, or else the innermost table or list if gens

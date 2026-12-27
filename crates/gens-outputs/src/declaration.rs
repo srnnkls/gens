@@ -2,6 +2,7 @@
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::collections::btree_map::Entry;
 use alloc::vec::Vec;
 use core::ops::Range;
 
@@ -121,6 +122,15 @@ impl Claim {
         lineage(&self.origin, self.reach, &self.setting)
     }
 
+    /// Adds the comments another output writes beside the unit, where this one writes none.
+    fn share(&mut self, comments: Vec<Comment>) {
+        let places = |comment: &Comment| (comment.within.clone(), comment.slot);
+        let taken: Vec<_> = self.comments.iter().map(places).collect();
+        let free = comments.into_iter();
+        let free = free.filter(|comment| !taken.contains(&places(comment)));
+        self.comments.extend(free);
+    }
+
     fn holds(&self, at: impl Fn(&Definition) -> bool) -> bool {
         let defined = self.defined.iter().chain(self.setting.default_at());
         defined.into_iter().any(at)
@@ -175,7 +185,14 @@ impl ClaimedValues {
                 }));
             }
         }
-        self.units.extend(more.units);
+        for (unit, claim) in more.units {
+            match self.units.entry(unit) {
+                Entry::Vacant(first) => {
+                    first.insert(claim);
+                }
+                Entry::Occupied(mut shared) => shared.get_mut().share(claim.comments),
+            }
+        }
         self.containers.extend(more.containers);
         self.refused.extend(more.refused);
         Ok(())

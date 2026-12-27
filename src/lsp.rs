@@ -2,7 +2,7 @@
 //! go to definition and its registries' default on go to declaration; in a Nickel file, what gens
 //! writes from the value there; in `gens.ncl`, the errors evaluating the project.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use gens_editor::{
     Answer, Diagnostic, Drafts, Encoding, Evaluation, Failure, Place, Position, Question, Range,
     Record, Refused, Related, Session, Severity, Step,
 };
-use gens_nickel::{data_at, state};
+use gens_nickel::state;
 use gens_outputs::Declaration;
 use gens_registries::{FilePath, Pins};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
@@ -303,13 +303,14 @@ impl Server<'_> {
                     next,
                 } => next.located(gens_formats::keys_at(format, &text, offset)),
                 Step::List {
-                    file,
+                    format,
                     text,
                     list,
                     next,
                 } => {
-                    let held = data_at(paths::of_file(&file), text, &list);
-                    next.held(held.ok().flatten().as_ref())
+                    let asked = BTreeSet::from([list.clone()]);
+                    let held = gens_formats::held(format, Some(text.as_bytes()), &asked);
+                    next.held(held.ok().as_ref().and_then(|held| held.at(&list)))
                 }
                 Step::Trace {
                     root,

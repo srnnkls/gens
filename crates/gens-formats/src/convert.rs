@@ -3,8 +3,9 @@
 use std::path::Path;
 
 use gens_outputs::{
-    Cause, Comment, Conflict, Container, DataFormat, Declared, Entry, HeldValue, Keys, Outcome,
-    Planned, Policy, ProjectFile, Record, Slot, Target, UnitKey, UnitPath, UnitSite, Value, Within,
+    Cause, Comment, Conflict, Container, DataFormat, Declared, Entry, HeldValue, KeyedList, Keys,
+    Listed, Outcome, Planned, Policy, ProjectFile, Record, Slot, Target, UnitKey, UnitPath,
+    UnitSite, Value, Within,
 };
 use meros::{Identity, Schema, Scheme, TargetPlan, ValueCause};
 
@@ -16,8 +17,10 @@ pub(crate) fn target_to_meros(root: &Path, target: &Target) -> Result<meros::Tar
         match container {
             Container::Members => schema.push((path(keys)?, Identity::Members)),
             Container::Set => schema.push((path(keys)?, Identity::Set)),
-            Container::Keyed(by) => schema.extend(by_field(keys, by)?),
         }
+    }
+    for list in &target.lists {
+        schema.extend(by_field(list)?);
     }
     let declared = target.declared.iter();
     let declaration: Result<meros::Declaration, Error> = declared
@@ -32,25 +35,31 @@ pub(crate) fn target_to_meros(root: &Path, target: &Target) -> Result<meros::Tar
     })
 }
 
-/// The schema that addresses one unit.
+/// The schema that addresses one unit, a table of a keyed list with all its fields.
 pub(crate) fn schema_of(unit: &UnitPath) -> Result<Schema, Error> {
-    let identity = match unit {
-        UnitPath::Declared(UnitSite::Value(_)) => Identity::Atomic,
-        UnitPath::Declared(UnitSite::Listed(listed)) => Identity::Keyed(listed.key().to_owned()),
-        UnitPath::Declared(UnitSite::Field(field)) => {
-            let schema = by_field(unit.keys(), field.table().key())?;
-            return Ok(schema.into_iter().collect());
+    let table = unit.site().and_then(UnitSite::table);
+    let mut schema = Vec::new();
+    for list in table.map_or_default(Listed::lists) {
+        schema.extend(by_field(&list)?);
+    }
+    match unit {
+        UnitPath::Declared(UnitSite::Value(keys)) => schema.push((path(keys)?, Identity::Atomic)),
+        UnitPath::Declared(UnitSite::Listed(_)) => {
+            schema.pop();
         }
-        UnitPath::Element { .. } => Identity::Set,
-    };
-    Ok([(path(unit.keys())?, identity)].into_iter().collect())
+        UnitPath::Declared(UnitSite::Field(_)) => {}
+        UnitPath::Element { list, .. } => schema.push((path(list)?, Identity::Set)),
+    }
+    Ok(schema.into_iter().collect())
 }
 
-/// The schema of a list of tables told apart by their field `by`, each field a unit.
-fn by_field(list: &Keys, by: &str) -> Result<[(meros::Path, Identity); 2], Error> {
+/// The schema of a keyed list, each field of its tables a unit.
+fn by_field(list: &KeyedList) -> Result<[(meros::Path, Identity); 2], Error> {
+    let KeyedList { path, by } = list;
+    let table = format!("{path}[]");
     Ok([
-        (path(list)?, Identity::Keyed(by.to_owned())),
-        (meros::Path::parse(&format!("{list}[]"))?, Identity::Members),
+        (meros::Path::parse(path)?, Identity::Keyed(by.clone())),
+        (meros::Path::parse(&table)?, Identity::Members),
     ])
 }
 
