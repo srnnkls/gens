@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/srnnkls/gens/compare/v0.4.7...v0.5.0) - 2026-12-27
+
+### Features
+
+- Own keyed lists inside tables, and let packages share a table ([#124](https://github.com/srnnkls/gens/pull/124))
+- [**breaking**] Own each field of a table in a keyed list on its own ([#121](https://github.com/srnnkls/gens/pull/121))
+
+### Bug Fixes
+
+- Keep the formatting of a YAML file gens writes into ([#125](https://github.com/srnnkls/gens/pull/125))
+- Trace the tables an older gens recorded whole field by field ([#122](https://github.com/srnnkls/gens/pull/122))
+
+### Miscellaneous Tasks
+
+- Take loqui 9a84025 ([#123](https://github.com/srnnkls/gens/pull/123))
+- Take loqui 6e16ba2 ([#119](https://github.com/srnnkls/gens/pull/119))
+
+
 ## [0.4.7](https://github.com/srnnkls/gens/compare/v0.4.6...v0.4.7) - 2026-12-26
 
 ### Bug Fixes
