@@ -401,7 +401,7 @@ impl<'a> Sync<'a> {
                 Some(claimed) => refused(claimed, last, held),
                 None => BTreeMap::new(),
             };
-            let outcomes = unit_changes(planned, &refused, last)?;
+            let outcomes = unit_changes(planned, &refused)?;
             for (unit, _) in &outcomes {
                 refused.remove(unit);
             }
@@ -412,7 +412,7 @@ impl<'a> Sync<'a> {
                 .into_iter()
                 .map(|(unit, reason)| (unit, UnitChange::refused(reason)));
             changes.extend(moved.chain(refused).map(|(unit, change)| {
-                let part = reader.unit(file, &unit, Some(&change), held.at(&unit));
+                let part = reader.unit(planned, &unit, Some(&change), held.at(&unit));
                 Change {
                     file: file.clone(),
                     changed: Changed::Unit(change, part),
@@ -517,17 +517,16 @@ impl<'a> LookingUp<'a> {
 }
 
 /// Each unit of a file's plan with what the sync does to it, if it does anything, where a layout
-/// `refused` some and gens wrote what it did `last`.
+/// `refused` some.
 pub(crate) fn unit_changes(
     planned: &Planned,
     refused: &BTreeMap<UnitPath, &str>,
-    last: Option<&WrittenValues>,
 ) -> Result<Vec<(UnitPath, Option<UnitChange>)>, SyncError> {
     let outcomes = planned.outcomes.iter();
     outcomes
         .map(|(key, outcome)| {
             let unit = UnitPath::try_from(key)?;
-            let recorded = last.is_some_and(|last| last.units.contains_key(&unit));
+            let recorded = planned.record.entries.contains_key(key);
             let change = match refused.get(&unit) {
                 Some(reason) => Some(UnitChange::refused(reason)),
                 None => UnitChange::of(outcome, recorded),
@@ -644,8 +643,7 @@ impl Untouched {
         self.leaves(file, key) && self.taken(file, key)
     }
 
-    /// Whether gens holds a unit as the file held it: taken now, or adopted before, by itself or,
-    /// if not recorded then, with one it lies in or around.
+    /// Whether gens holds a unit as the file held it: taken now, or adopted before.
     fn adopts(
         &self,
         file: &ProjectFile,
@@ -653,15 +651,7 @@ impl Untouched {
         unit: &UnitPath,
         last: Option<&WrittenValues>,
     ) -> bool {
-        let adopted = |written: &WrittenUnit| written.acquired() == Acquired::Adopted;
-        let before = || {
-            last.is_some_and(|last| match last.units.get(unit) {
-                Some(written) => adopted(written),
-                None => last.units.iter().any(|(other, written)| {
-                    adopted(written) && (other.covers(unit) || unit.covers(other))
-                }),
-            })
-        };
+        let before = || last.is_some_and(|last| last.acquired(unit) == Acquired::Adopted);
         self.leaves(file, key) && (self.taken(file, key) || before())
     }
 }

@@ -174,6 +174,22 @@ impl WrittenValues {
         self.registries.extend(more.registries);
     }
 
+    /// How gens came to hold a unit: as recorded or, if it is not, as one it lies in or around.
+    pub(crate) fn acquired(&self, unit: &UnitPath) -> Acquired {
+        let adopted = |written: &WrittenUnit| written.acquired() == Acquired::Adopted;
+        let held = match self.units.get(unit) {
+            Some(written) => adopted(written),
+            None => self.units.iter().any(|(other, written)| {
+                adopted(written) && (other.covers(unit) || unit.covers(other))
+            }),
+        };
+        if held {
+            Acquired::Adopted
+        } else {
+            Acquired::Wrote
+        }
+    }
+
     /// Where a written unit, or the value it was written in, came from.
     #[must_use]
     pub fn lineage(&self, unit: &UnitPath) -> Option<Lineage> {

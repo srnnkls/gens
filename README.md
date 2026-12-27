@@ -106,6 +106,13 @@ running gens's. An older gens refuses the project, writing nothing, and names th
 written, for a package installing gens, as a CI step running
 `mise use -g github:srnnkls/gens@%{gens.min_version}`.
 
+A newer gens reads the `.gens/state.ncl` an older one left and rewrites it in the next sync; every
+value stays gens's or the project's, with where it came from. An older gens may refuse the new
+state. To upgrade a project, run `gens sync` before updating any registry, raise `gens` in
+`gens.ncl`, and commit both files. Where a package changes a table the project edited in the same
+sync that upgrades the state, gens cannot tell what of it gens wrote: a changed field conflicts,
+and a dropped table stays with the project.
+
 Each line is one value, addressed as `FILE#UNIT`, with what happened to it, its value before and
 after, and who set it: a registry's default, or the line of `gens.ncl` that overrides it.
 `--check` makes the same comparison without writing and exits 1 if anything would change, which
