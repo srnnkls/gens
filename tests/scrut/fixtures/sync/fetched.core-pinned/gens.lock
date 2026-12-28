@@ -1,0 +1,9 @@
+(import "before.ncl")
+& {
+  registries.gens = {
+    git = "https://github.com/srnnkls/gens",
+    tag = "v0.2.3",
+    dir = "core",
+    commit = "04581cb397e8a2a5c6ee52b7004d2c2f3f7fe9a1",
+  },
+}

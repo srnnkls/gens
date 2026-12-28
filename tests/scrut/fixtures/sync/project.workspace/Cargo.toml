@@ -1,0 +1,42 @@
+# The user's own manifest.
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.1"
+
+[dependencies]
+serde = "1" # pinned by the user
+
+[lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "warn"
+expect_used = "warn"
+mem_forget = "warn"
+multiple_unsafe_ops_per_block = "deny"
+todo = "warn"
+undocumented_unsafe_blocks = "deny"
+unimplemented = "deny"
+unwrap_used = "warn"
+print_stdout = "deny"
+
+[lints.clippy.pedantic]
+level = "deny"
+priority = -1
+
+[lints.rust]
+elided_lifetimes_in_paths = "warn"
+missing_docs = "warn"
+trivial_numeric_casts = "warn"
+unnameable_types = "warn"
+unreachable_pub = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+unused_qualifications = "warn"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+[workspace]
+members = ["crates/*"]

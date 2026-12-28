@@ -1,0 +1,4 @@
+[workspace]
+members = ["crates/*", "tools/kept"]
+exclude = ["crates/skip", "tools"]
+resolver = "3"

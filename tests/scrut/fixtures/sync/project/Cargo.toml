@@ -1,0 +1,7 @@
+# The user's own manifest.
+[package]
+name = "demo"
+version = "0.1.0"
+
+[dependencies]
+serde = "1" # pinned by the user

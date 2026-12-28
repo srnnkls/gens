@@ -413,3 +413,4 @@ mise run test
 `test` runs every `test:*` task: `test:cargo` runs the Cargo tests, and `test:scrut` the
 [scrut](https://github.com/facebookincubator/scrut) suite in [`tests/scrut`](tests/scrut): one
 project walking from a single crate to a workspace, with every command's output on the page.
+Its projects are real files in `tests/scrut/fixtures`, which a document copies with `load`.

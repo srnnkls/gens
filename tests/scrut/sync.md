@@ -13,23 +13,7 @@ leaves the user's own content alone.
 The lint table lands in `[lints]`; the user's comment and dependency stay.
 
 ```scrut
-$ cat > "$project/Cargo.toml" <<'TOML'
-> # The user's own manifest.
-> [package]
-> name = "demo"
-> version = "0.1.0"
-> 
-> [dependencies]
-> serde = "1" # pinned by the user
-> TOML
-```
-
-```scrut
-$ cat > "$project/gens.ncl" <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.git = "https://github.com/srnnkls/loqui" }
-> & loqui.rust
-> NCL
+$ load project
 ```
 
 The sync writes some forty values; counted per file and outcome:
@@ -43,18 +27,19 @@ $ gens -C "$project" sync --registry loqui="$registry/loqui" | awk '{ sub(/[#:].
 ```
 
 ```scrut
-$ grep -E '^(# The user|\[lints|serde|todo)' "$project/Cargo.toml"
-# The user's own manifest.
-serde = "1" # pinned by the user
-[lints.clippy]
-todo = "deny"
-[lints.clippy.pedantic]
-[lints.rust]
+$ yq -o json -I 0 '(.lints | keys), .lints.clippy.todo' "$project/Cargo.toml"
+["clippy","rust"]
+"deny"
 ```
 
 ```scrut
-$ grep '^max_width' "$project/rustfmt.toml"
-max_width = 100
+$ diff "$fixtures/project/Cargo.toml" "$project/Cargo.toml" | grep '^<'
+[1]
+```
+
+```scrut
+$ yq .max_width "$project/rustfmt.toml"
+100
 ```
 
 A second sync with `--check` finds nothing to do, and `trace` names each value's default and where the registry writes it.
@@ -89,7 +74,7 @@ $ cp "$project/rustfmt.toml" rustfmt.keep
 ```
 
 ```scrut
-$ perl -pi -e 's/^max_width = 100/max_width = 120/' "$project/rustfmt.toml"
+$ load project.wide-format
 ```
 
 ```scrut
@@ -151,7 +136,7 @@ A value deleted since gens wrote it conflicts too; `--replace` resolves it towar
 writes the value again.
 
 ```scrut
-$ cp "$project/rustfmt.toml" rustfmt.keep && perl -ni -e 'print unless /^max_width/' "$project/rustfmt.toml"
+$ cp "$project/rustfmt.toml" rustfmt.keep && load project.no-width
 ```
 
 ```scrut
@@ -172,11 +157,11 @@ $ mv rustfmt.keep "$project/rustfmt.toml"
 `--replace` leaves what the project added to a list, which conflicts with nothing.
 
 ```scrut
-$ mkdir added && echo '{ own.outputs."lint.toml" = { select = ["E", "F"], line = 100 } }' > added/gens.ncl
+$ load added
 ```
 
 ```scrut
-$ gens -C added sync > /dev/null && printf 'select = ["E", "F", "SIM"]\nline = 88\n' > added/lint.toml
+$ gens -C added sync > /dev/null && load added.by-hand
 ```
 
 ```scrut
@@ -191,7 +176,7 @@ line = 100
 ```
 
 ```scrut
-$ sed -i.bak 's/"E", "F"/"E"/' added/gens.ncl && gens -C added sync --replace
+$ load added.one-rule && gens -C added sync --replace
 lint.toml#select[="F"]: removed "F", from no registry entry
 ```
 
@@ -206,15 +191,7 @@ line = 100
 A registry declares every value a default: a plain field replaces one, or adds one.
 
 ```scrut
-$ cat > "$project/gens.ncl" <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.git = "https://github.com/srnnkls/loqui" }
-> & loqui.rust
-> & {
->   rust.lints.clippy.todo = "warn",
->   rust.lints.clippy.print_stdout = "deny",
-> }
-> NCL
+$ load project.customized
 ```
 
 ```scrut
@@ -224,9 +201,8 @@ Cargo.toml#lints.clippy.todo: "deny" → "warn", set in gens.ncl:5
 ```
 
 ```scrut
-$ grep -E '^(todo|print_stdout)' "$project/Cargo.toml"
-todo = "warn"
-print_stdout = "deny"
+$ yq -o json -I 0 '.lints.clippy | pick(["todo", "print_stdout"])' "$project/Cargo.toml"
+{"todo":"warn","print_stdout":"deny"}
 ```
 
 `trace` tells the project's values from the registry's, and names the line in `gens.ncl` that sets one.
@@ -272,7 +248,7 @@ $ cp "$project/rust-toolchain.toml" toolchain.keep
 ```
 
 ```scrut
-$ perl -pi -e 's/^channel = .*/channel = "1.100.2"/' "$project/rust-toolchain.toml"
+$ load project.newer-toolchain
 ```
 
 ```scrut
@@ -280,8 +256,8 @@ $ gens -C "$project" sync --registry loqui="$registry/loqui"
 ```
 
 ```scrut
-$ grep '^channel' "$project/rust-toolchain.toml"
-channel = "1.100.2"
+$ yq .toolchain.channel "$project/rust-toolchain.toml"
+1.100.2
 ```
 
 ```scrut
@@ -291,16 +267,7 @@ $ mv toolchain.keep "$project/rust-toolchain.toml"
 Set in `gens.ncl` instead, the value is kept in sync like every other override.
 
 ```scrut
-$ cat > "$project/gens.ncl" <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.git = "https://github.com/srnnkls/loqui" }
-> & loqui.rust
-> & {
->   rust.lints.clippy.todo = "warn",
->   rust.lints.clippy.print_stdout = "deny",
->   rust.toolchain.channel = "1.101.0",
-> }
-> NCL
+$ load project.set-toolchain
 ```
 
 ```scrut
@@ -309,8 +276,8 @@ rust-toolchain.toml#toolchain.channel: "1.100.1" → "1.101.0", set in gens.ncl:
 ```
 
 ```scrut
-$ grep '^channel' "$project/rust-toolchain.toml"
-channel = "1.101.0"
+$ yq .toolchain.channel "$project/rust-toolchain.toml"
+1.101.0
 ```
 
 ## Two packages write the same value
@@ -318,17 +285,7 @@ channel = "1.101.0"
 The sync is refused, naming both packages.
 
 ```scrut
-$ mkdir extra && echo '{ width = { other = { width | default = 80, outputs = { "rustfmt.toml" = { max_width = other.width } } } } }' > extra/main.ncl
-```
-
-```scrut
-$ cat > "$project/gens.ncl" <<'NCL'
-> let loqui = import loqui in
-> let extra = import extra in
-> { registries = { loqui.git = "https://github.com/srnnkls/loqui", extra.path = "../extra" } }
-> & loqui.rust
-> & extra.width
-> NCL
+$ load extra && load project.two-writers
 ```
 
 ```scrut
@@ -342,35 +299,7 @@ error: rustfmt.toml#max_width: written by rust.format.max_width and by other.wid
 A package two entries share is merged once, and its values trace to the line it declares them on.
 
 ```scrut
-$ mkdir -p twice/tools/fmt twice/tools/lint && cat > twice/tools/gens.ncl <<'NCL'
-> { name = "tools", packages = { fmt = "fmt", lint = "lint" } }
-> NCL
-```
-
-```scrut
-$ cat > twice/tools/hk.ncl <<'NCL'
-> {
->   hk = {
->     name | default = "hk",
->     jobs | default = 4,
->     stash | default = false,
->     skip | default = ["merge", "rebase"],
->     outputs."hk.json" = { name = hk.name, jobs = hk.jobs, stash = hk.stash, skip = hk.skip },
->     outputs."hk.txt" = "%{hk.name}\n",
->   },
-> }
-> NCL
-```
-
-```scrut
-$ echo 'import "../hk.ncl"' | tee twice/tools/fmt/main.ncl > twice/tools/lint/main.ncl
-```
-
-```scrut
-$ cat > twice/gens.ncl <<'NCL'
-> let tools = import tools in
-> { registries.tools.path = "tools" } & tools.fmt & tools.lint
-> NCL
+$ load twice
 ```
 
 ```scrut
@@ -402,12 +331,7 @@ $ gens -C twice trace hk.txt | grep default
 `registries` is read before anything is imported, so it holds literal data only.
 
 ```scrut
-$ cat > "$project/gens.ncl" <<'NCL'
-> let branch = "main" in
-> let loqui = import loqui in
-> { registries.loqui = { git = "https://github.com/srnnkls/loqui", branch = branch } }
-> & loqui.rust
-> NCL
+$ load project.computed-registry
 ```
 
 ```scrut
@@ -420,11 +344,7 @@ A directory given on the command line stands in for a registry `gens.ncl` declar
 for one.
 
 ```scrut
-$ cat > "$project/gens.ncl" <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.git = "https://github.com/srnnkls/loqui" }
-> & loqui.rust
-> NCL
+$ load project.plain
 ```
 
 ```scrut
@@ -438,43 +358,7 @@ error: --registry other: gens.ncl declares no registry other
 The table moves to `[workspace.lints]` and every crate inherits it.
 
 ```scrut
-$ cat > "$project/gens.ncl" <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.git = "https://github.com/srnnkls/loqui" }
-> & loqui.rust
-> & {
->   rust.lints.clippy.todo = "warn",
->   rust.lints.clippy.print_stdout = "deny",
-> }
-> NCL
-```
-
-```scrut
-$ cat >> "$project/Cargo.toml" <<'TOML'
-> 
-> [workspace]
-> members = ["crates/*"]
-> TOML
-```
-
-```scrut
-$ mkdir -p "$project/crates/alpha/src" "$project/crates/beta/src"
-```
-
-```scrut
-$ cat > "$project/crates/alpha/Cargo.toml" <<'TOML'
-> [package]
-> name = "alpha"
-> version = "0.1.0"
-> TOML
-```
-
-```scrut
-$ cat > "$project/crates/beta/Cargo.toml" <<'TOML'
-> [package]
-> name = "beta"
-> version = "0.1.0"
-> TOML
+$ load project.workspace
 ```
 
 ```scrut
@@ -487,10 +371,10 @@ $ gens -C "$project" sync --registry loqui="$registry/loqui" | awk '{ sub(/[#:].
 ```
 
 ```scrut
-$ (cd "$project" && grep -c '^workspace = true' Cargo.toml crates/alpha/Cargo.toml crates/beta/Cargo.toml)
-Cargo.toml:1
-crates/alpha/Cargo.toml:3
-crates/beta/Cargo.toml:3
+$ (cd "$project" && yq -o json -I 0 '[.. | select(has("workspace")) | path | join(".")]' Cargo.toml crates/alpha/Cargo.toml crates/beta/Cargo.toml)
+["","package.edition","package.rust-version","lints"]
+["package.edition","package.rust-version","lints"]
+["package.edition","package.rust-version","lints"]
 ```
 
 ```scrut
@@ -503,14 +387,7 @@ With `layouts."Cargo.toml".lints = 'package`, each member holds the table and th
 `[workspace.lints]` table, not even an empty one.
 
 ```scrut
-$ cat > "$project/gens.ncl" <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.git = "https://github.com/srnnkls/loqui" }
-> & loqui.rust
-> & {
->   layouts."Cargo.toml".lints = 'package,
-> }
-> NCL
+$ load project.package-lints
 ```
 
 ```scrut
@@ -524,15 +401,9 @@ $ gens -C "$project" sync --registry loqui="$registry/loqui" | awk '{ sub(/[#:].
 ```
 
 ```scrut
-$ (cd "$project" && grep -E '^\[(workspace\.)?lints' Cargo.toml crates/alpha/Cargo.toml)
-Cargo.toml:[lints]
-Cargo.toml:[lints.clippy]
-Cargo.toml:[lints.clippy.pedantic]
-Cargo.toml:[lints.rust]
-crates/alpha/Cargo.toml:[lints]
-crates/alpha/Cargo.toml:[lints.clippy]
-crates/alpha/Cargo.toml:[lints.clippy.pedantic]
-crates/alpha/Cargo.toml:[lints.rust]
+$ (cd "$project" && yq -o json -I 0 '[.workspace.lints, (.lints | keys)]' Cargo.toml crates/alpha/Cargo.toml)
+[null,["clippy","rust"]]
+[null,["clippy","rust"]]
 ```
 
 ## A member leaves the workspace
@@ -540,11 +411,7 @@ crates/alpha/Cargo.toml:[lints.rust]
 What gens wrote into the excluded crate is removed.
 
 ```scrut
-$ cat > "$project/gens.ncl" <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.git = "https://github.com/srnnkls/loqui" }
-> & loqui.rust
-> NCL
+$ load project.plain
 ```
 
 ```scrut
@@ -552,7 +419,7 @@ $ gens -C "$project" sync --registry loqui="$registry/loqui" > /dev/null
 ```
 
 ```scrut
-$ perl -pi -e 's|^members = \["crates/\*"\]$|$&\nexclude = ["crates/beta"]|' "$project/Cargo.toml"
+$ load project.member-excluded
 ```
 
 ```scrut
@@ -579,11 +446,7 @@ $ cp "$project/crates/alpha/Cargo.toml" alpha.keep
 ```
 
 ```scrut
-$ cat >> "$project/crates/alpha/Cargo.toml" <<'TOML'
-> 
-> [lints.clippy]
-> print_stdout = "deny"
-> TOML
+$ load project.member-lints
 ```
 
 ```scrut
@@ -609,24 +472,7 @@ $ gens -C "$project" sync --registry loqui="$registry/loqui" --check
 The same holds in a `.jsonc` file, whose comments and trailing commas are no error.
 
 ```scrut
-$ mkdir editor && cat > editor/gens.ncl <<'NCL'
-> let gens = import gens in
-> {
->   editor.outputs."settings.jsonc".rulers.default =
->     gens.alone "the editor takes either its default rulers or yours" true,
-> }
-> NCL
-```
-
-```scrut
-$ cat > editor/settings.jsonc <<'JSONC'
-> {
->   // where lines end
->   "rulers": {
->     "column": 100, // the team's width
->   },
-> }
-> JSONC
+$ load editor
 ```
 
 ```scrut
@@ -636,7 +482,7 @@ settings.jsonc#rulers.default: conflict, the editor takes either its default rul
 ```
 
 ```scrut
-$ sed -i.orig '/column/d' editor/settings.jsonc && gens -C editor sync
+$ load editor.no-column && gens -C editor sync
 settings.jsonc#rulers.default: created true, from no registry entry
 ```
 
@@ -654,15 +500,7 @@ What gens wrote beside such a value is no reason to refuse it, a table written a
 included:
 
 ```scrut
-$ mkdir alone && cat > alone/gens.ncl <<'NCL'
-> let gens = import gens in
-> {
->   own.outputs."a.toml".lints = {
->     workspace = gens.alone "it stands alone" true,
->     clippy = gens.freeze { all = "deny" },
->   },
-> }
-> NCL
+$ load alone
 ```
 
 ```scrut
@@ -672,7 +510,7 @@ a.toml#lints.workspace: created true, from no registry entry
 ```
 
 ```scrut
-$ perl -pi -e 's/^\[lints\]\n/[lints]\nmine = 1\n/' alone/a.toml && gens -C alone sync --check
+$ load alone.own-lint && gens -C alone sync --check
 a.toml#lints.workspace: conflict, it stands alone
 [1]
 ```
@@ -680,23 +518,7 @@ a.toml#lints.workspace: conflict, it stands alone
 ## A project using `.rustfmt.toml` keeps that name
 
 ```scrut
-$ mkdir dotted && echo 'edition = "2024"' > dotted/.rustfmt.toml
-```
-
-```scrut
-$ cat > dotted/Cargo.toml <<'TOML'
-> [package]
-> name = "dotted"
-> version = "0.1.0"
-> TOML
-```
-
-```scrut
-$ cat > dotted/gens.ncl <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.git = "https://github.com/srnnkls/loqui" }
-> & loqui.rust
-> NCL
+$ load dotted
 ```
 
 ```scrut
@@ -714,8 +536,8 @@ rust-toolchain.toml
 ```
 
 ```scrut
-$ grep '^max_width' dotted/.rustfmt.toml
-max_width = 100
+$ yq .max_width dotted/.rustfmt.toml
+100
 ```
 
 ## A package from no registry entry
@@ -723,20 +545,7 @@ max_width = 100
 A package the project writes itself has no registry entry to compare with; its lineage says so.
 
 ```scrut
-$ mkdir loose && cat > loose/Cargo.toml <<'TOML'
-> [package]
-> name = "loose"
-> version = "0.1.0"
-> TOML
-```
-
-```scrut
-$ cat > loose/gens.ncl <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.git = "https://github.com/srnnkls/loqui" }
-> & loqui.rust
-> & { local = { outputs = { "rustfmt.toml" = { hard_tabs = false } } } }
-> NCL
+$ load loose
 ```
 
 ```scrut
@@ -758,15 +567,7 @@ An address quotes a key that is not bare, and a value under one keeps its lineag
 holds: a bracket, a quote or a backslash.
 
 ```scrut
-$ mkdir quoted && cat > quoted/gens.ncl <<'NCL'
-> {
->   ruff.outputs."ruff.toml".lint.per-file-ignores = {
->     "tests/[ab]*.py" = ["S101"],
->     "say \"hi\".py" = ["S102"],
->     "back\\slash.py" = ["S103"],
->   },
-> }
-> NCL
+$ load quoted
 ```
 
 ```scrut
@@ -785,7 +586,7 @@ ruff.toml#lint.per-file-ignores."tests/[ab]*.py": 1 value, as gens wrote it
 The columns of a trace line up whatever letters a key or a value holds:
 
 ```scrut
-$ mkdir lettered && echo '{ own.outputs."a.toml".t = { "höhe" = "weiß", material = "schwarz" } }' > lettered/gens.ncl && gens -C lettered sync > /dev/null && gens -C lettered trace 'a.toml#t'
+$ load lettered && gens -C lettered sync > /dev/null && gens -C lettered trace 'a.toml#t'
 a.toml#t: 2 values, as gens wrote them
   "höhe"    = "weiß"     from no registry entry
   material  = "schwarz"  from no registry entry
@@ -805,48 +606,14 @@ A list of tables has no order gens could edit by, so a package declares one as a
 table with that field set to its key, and owns each field of a table on its own.
 
 ```scrut
-$ mkdir -p keyed/deny listed && echo '{ name = "keyed", packages = { deny = "deny" } }' > keyed/gens.ncl
-```
-
-```scrut
-$ cat > keyed/deny/deny.toml <<'TOML'
-> [bans.deny.openssl]
-> wrappers = ["native-tls"]
-> reason = "use rustls"
-> TOML
-```
-
-```scrut
-$ cat > keyed/deny/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   cargo-deny =
->     gens.defaults (import "deny.toml")
->     & {
->       bans.deny | gens.Keyed "crate" | optional,
->       outputs = { "deny.toml" = { bans = cargo-deny.bans } },
->     },
-> }
-> NCL
+$ load keyed
 ```
 
 A project adds a table or overrides a value in one with plain fields; a table written by hand
 stays the project's.
 
 ```scrut
-$ cat > listed/gens.ncl <<'NCL'
-> let keyed = import keyed in
-> { registries.keyed.path = "../keyed" }
-> & keyed.deny
-> & { cargo-deny.bans.deny.redb.wrappers = ["store"] }
-> NCL
-```
-
-```scrut
-$ cat > listed/deny.toml <<'TOML'
-> [[bans.deny]]
-> crate = "regex" # by hand
-> TOML
+$ load listed
 ```
 
 ```scrut
@@ -898,20 +665,31 @@ deny.toml#bans.deny[crate="redb"]: 2 values, as gens wrote them
 override adds values and takes none away.
 
 ```scrut
-$ sed -i.bak 's/use rustls/rustls only/' listed/deny.toml && gens -C listed sync --keep
+$ load listed.other-reason && gens -C listed sync --keep
 deny.toml#bans.deny[crate="openssl"].reason: kept in gens.ncl as cargo-deny.bans.deny.openssl.reason
 ```
 
 ```scrut
-$ grep -A3 'openssl' listed/gens.ncl
+$ cat listed/gens.ncl
+let keyed = import keyed in
+{ registries.keyed.path = "../keyed" }
+& keyed.deny
+& { cargo-deny.bans.deny.redb.wrappers = ["store"] }
+& {
+  cargo-deny = {
+    bans = {
+      deny = {
         openssl = {
           reason = "rustls only",
         },
       },
+    },
+  },
+}
 ```
 
 ```scrut
-$ sed -i.bak '/^& {$/,$d' listed/gens.ncl && gens -C listed sync
+$ load listed.no-reason-set && gens -C listed sync
 deny.toml#bans.deny[crate="openssl"].reason: "rustls only" → "use rustls", keyed default
 ```
 
@@ -921,7 +699,7 @@ deny.toml#bans.deny[crate="openssl"]: 3 values, as gens wrote them
 ```
 
 ```scrut
-$ sed -i.bak '/^reason/d' listed/deny.toml && gens -C listed sync --keep
+$ load listed.no-reason && gens -C listed sync --keep
 deny.toml#bans.deny[crate="openssl"].reason: conflict, deleted since gens wrote it; gens would write "use rustls", keyed default; --replace writes it again
 [1]
 ```
@@ -929,31 +707,36 @@ deny.toml#bans.deny[crate="openssl"].reason: conflict, deleted since gens wrote 
 A table `gens.ncl` no longer declares goes, and the one written by hand stays.
 
 ```scrut
-$ sed -i.bak '/redb/d' listed/gens.ncl && gens -C listed sync --replace
+$ load listed.no-redb && gens -C listed sync --replace
 deny.toml#bans.deny[crate="openssl"].reason: created "use rustls", keyed default
 deny.toml#bans.deny[crate="redb"]: removed { crate = "redb" }, set in gens.ncl
 deny.toml#bans.deny[crate="redb"].wrappers: removed ["store"], set in gens.ncl
 ```
 
 ```scrut
-$ grep crate listed/deny.toml
+$ cat listed/deny.toml
+[[bans.deny]]
 crate = "regex" # by hand
+
+[[bans.deny]]
 crate = "openssl"
+wrappers = ["native-tls"]
+reason = "use rustls"
 ```
 
 A field the project adds to a table gens wrote stays the project's, and the table stays with it once
 no package declares it.
 
 ```scrut
-$ mkdir grown && echo 'let gens = import gens in { own.outputs."deny.toml".bans.deny | gens.Keyed "crate" = { atty = {}, redb.reason = "one writer" } }' > grown/gens.ncl && gens -C grown sync > /dev/null
+$ load grown && gens -C grown sync > /dev/null
 ```
 
 ```scrut
-$ perl -pi -e 's/^crate = .*/$&\nversion = "1"/' grown/deny.toml && gens -C grown sync --check
+$ load grown.versions && gens -C grown sync --check
 ```
 
 ```scrut
-$ sed -i.bak 's/one writer/one opener/; s/atty = {}, //' grown/gens.ncl && gens -C grown sync && cat grown/deny.toml
+$ load grown.redb-only && gens -C grown sync && cat grown/deny.toml
 deny.toml#bans.deny[crate="atty"]: released to the project, from no registry entry
 deny.toml#bans.deny[crate="redb"].reason: "one writer" → "one opener", from no registry entry
 [[bans.deny]]
@@ -969,7 +752,7 @@ reason = "one opener"
 A table needs no value but its key, and two in the file sharing a key gens declares are a conflict.
 
 ```scrut
-$ echo '[bans.deny.atty]' >> keyed/deny/deny.toml && gens -C listed sync
+$ load keyed.atty && gens -C listed sync
 deny.toml#bans.deny[crate="atty"]: created { crate = "atty" }, keyed default
 ```
 
@@ -983,7 +766,7 @@ deny.toml#bans.deny: 4 values, as gens wrote them
 ```
 
 ```scrut
-$ printf '\n[[bans.deny]]\ncrate = "atty"\n' >> listed/deny.toml && gens -C listed sync
+$ load listed.atty-twice && gens -C listed sync
 deny.toml#bans.deny[crate="atty"]: conflict, several entries share its key
 [1]
 ```
@@ -993,15 +776,7 @@ declared go with the same sync. The same holds for any value frozen whole and th
 parts.
 
 ```scrut
-$ mkdir thawed && cat > thawed/gens.ncl <<'NCL'
-> let gens = import gens in
-> {
->   own.outputs."Cargo.toml" = {
->     bin = gens.freeze [{ name = "serve", path = "serve.rs" }, { name = "old" }],
->     features = gens.freeze { default = ["tls"], extra = [] },
->   },
-> }
-> NCL
+$ load thawed
 ```
 
 ```scrut
@@ -1011,15 +786,7 @@ Cargo.toml#features: created { default = ["tls"], extra = [] }, from no registry
 ```
 
 ```scrut
-$ cat > thawed/gens.ncl <<'NCL'
-> let gens = import gens in
-> {
->   own.outputs."Cargo.toml" = {
->     bin | gens.Keyed "name" = { serve.path = "serve.rs", work.path = "work.rs" },
->     features.default = ["tls"],
->   },
-> }
-> NCL
+$ load thawed.in-parts
 ```
 
 ```scrut
@@ -1043,21 +810,7 @@ A comment beside a table in a data file goes with it, and two packages may each 
 one list.
 
 ```scrut
-$ mkdir shared && cat > shared/tables.toml <<'TOML'
-> [redb]
-> # the store alone opens it
-> reason = "one writer" # see STORE.md
-> TOML
-```
-
-```scrut
-$ cat > shared/gens.ncl <<'NCL'
-> let gens = import gens in
-> {
->   a.outputs."deny.toml".bans.deny | gens.Keyed "crate" = import "tables.toml",
->   b.outputs."deny.toml".bans.deny | gens.Keyed "crate" = { regex = {} },
-> }
-> NCL
+$ load shared
 ```
 
 ```scrut
@@ -1075,11 +828,7 @@ crate = "regex"
 ```
 
 ```scrut
-$ sed -i.bak 's/{ regex = {} }/import "store.yaml"/' shared/gens.ncl && cat > shared/store.yaml <<'YAML'
-> # the store's own database
-> redb:
->   wrappers: [store]
-> YAML
+$ load shared.store-file
 ```
 
 They may write one table too, each its own fields, and the comments of both go with it.
@@ -1097,7 +846,7 @@ wrappers = ["store"]
 ```
 
 ```scrut
-$ cp -R shared left && sed -i.bak '/ b.outputs/d' shared/gens.ncl && gens -C shared sync && cat shared/deny.toml
+$ cp -R shared left && load shared.one-package && gens -C shared sync && cat shared/deny.toml
 deny.toml#bans.deny[crate="redb"].wrappers: removed ["store"], from no registry entry
 [[bans.deny]]
 crate = "redb"
@@ -1108,7 +857,7 @@ reason = "one writer" # see STORE.md
 The table stays for the package left, and goes with the last.
 
 ```scrut
-$ sed -i.bak '/ a.outputs/d' left/gens.ncl && gens -C left sync && gens -C left trace deny.toml
+$ load left && gens -C left sync && gens -C left trace deny.toml
 deny.toml#bans.deny[crate="redb"].reason: removed "one writer", from no registry entry
 deny.toml: 2 values, as gens wrote them
   created by gens; it goes once nothing gens wrote is left
@@ -1117,11 +866,10 @@ deny.toml: 2 values, as gens wrote them
 ```
 
 ```scrut
-$ echo '{}' > left/gens.ncl && gens -C left sync && ls left
+$ load left.empty && gens -C left sync && ls left
 deny.toml#bans.deny[crate="redb"]: removed { crate = "redb" }, from no registry entry
 deny.toml#bans.deny[crate="redb"].wrappers: removed ["store"], from no registry entry
 gens.ncl
-gens.ncl.bak
 store.yaml
 tables.toml
 ```
@@ -1129,17 +877,13 @@ tables.toml
 A field has one package, and a list one field telling its tables apart.
 
 ```scrut
-$ mkdir claimed && claim() { echo "let gens = import gens in { a.outputs.\"a.toml\".list | gens.Keyed \"id\" = $1, b.outputs.\"a.toml\".list | gens.Keyed \"$2\" = $3 }" > claimed/gens.ncl; gens -C claimed sync 2>&1; }
-```
-
-```scrut
-$ claim '{ x.on = true }' id '{ x.on = true }'
+$ load claimed && gens -C claimed sync 2>&1
 error: a.toml#list[id="x"].on: written by b.outputs."a.toml".list.x.on and by a.outputs."a.toml".list.x.on as list[id="x"].on
 [1]
 ```
 
 ```scrut
-$ claim '{ x.on = true }' name '{ y.on = true }'
+$ load claimed.by-name && gens -C claimed sync 2>&1
 error: a.toml#list[name="y"]: written by b.outputs."a.toml".list.y and by a.outputs."a.toml".list.x as list[id="x"]
 [1]
 ```
@@ -1147,18 +891,11 @@ error: a.toml#list[name="y"]: written by b.outputs."a.toml".list.y and by a.outp
 Each table takes the comments written inside it.
 
 ```scrut
-$ mkdir noted && cat > noted/tables.toml <<'TOML'
-> [redb]
-> # the store alone opens it
-> reason = "one writer"
-> [regex]
-> # slow to compile
-> reason = "use memchr"
-> TOML
+$ load noted
 ```
 
 ```scrut
-$ echo 'let gens = import gens in { own.outputs."deny.toml".bans.deny | gens.Keyed "crate" = import "tables.toml" }' > noted/gens.ncl && gens -C noted sync > /dev/null && cat noted/deny.toml
+$ gens -C noted sync > /dev/null && cat noted/deny.toml
 [[bans.deny]]
 crate = "redb"
 # the store alone opens it
@@ -1174,43 +911,7 @@ A field of a table may hold such a list too, marked the same way, and gens owns 
 on its own.
 
 ```scrut
-$ mkdir -p hooks/pre-commit linted && echo '{ name = "hooks", packages = { pre-commit = "pre-commit" } }' > hooks/gens.ncl
-```
-
-```scrut
-$ cat > hooks/pre-commit/hooks.toml <<'TOML'
-> ["https://ruff.test"]
-> rev = "v0.14.0"
-> [ "https://ruff.test".hooks.check ]
-> args = ["--fix"]
-> [ "https://ruff.test".hooks.format ]
-> TOML
-```
-
-```scrut
-$ cat > hooks/pre-commit/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   pre-commit =
->     gens.defaults { repos = import "hooks.toml" }
->     & {
->       repos
->         | { _ | { hooks | gens.Keyed "id" | optional, .. } }
->         | gens.Keyed "repo"
->         | optional,
->       outputs.".pre-commit-config.yaml" = { repos = pre-commit.repos },
->     },
-> }
-> NCL
-```
-
-```scrut
-$ cat > linted/gens.ncl <<'NCL'
-> let hooks = import hooks in
-> { registries.hooks.path = "../hooks" }
-> & hooks.pre-commit
-> & { pre-commit.repos."https://ruff.test".hooks.format.stages = ["pre-push"] }
-> NCL
+$ load hooks && load linted
 ```
 
 ```scrut
@@ -1245,29 +946,31 @@ $ gens -C linted trace '.pre-commit-config.yaml#repos[repo="https://ruff.test"].
 The project adds a table to the inner list, or a field to one of its tables.
 
 ```scrut
-$ cat > linted/.pre-commit-config.yaml <<'YAML'
-> repos:
->   - repo: "https://ruff.test"
->     rev: v0.14.0
->     hooks:
->       - id: check
->         args:
->           - "--unsafe-fixes"
->         verbose: true
->       - id: mine # by hand
->       - id: format
->         stages:
->           - pre-push
-> YAML
+$ load linted.by-hand
 ```
 
 ```scrut
-$ gens -C linted sync --keep && grep -A3 check linted/gens.ncl
+$ gens -C linted sync --keep && cat linted/gens.ncl
 .pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks[id="check"].args: kept in gens.ncl as pre-commit.repos."https://ruff.test".hooks.check.args
+let hooks = import hooks in
+{ registries.hooks.path = "../hooks" }
+& hooks.pre-commit
+& { pre-commit.repos."https://ruff.test".hooks.format.stages = ["pre-push"] }
+& {
+  pre-commit = {
+    repos = {
+      "https://ruff.test" = {
+        hooks = {
           check = {
             args = [
               "--unsafe-fixes",
             ],
+          },
+        },
+      },
+    },
+  },
+}
 ```
 
 ```scrut
@@ -1277,7 +980,7 @@ $ gens -C linted sync --check
 What it added stays once the package drops the rest.
 
 ```scrut
-$ sed -i.bak '/^& {/,$d; /hooks.pre-commit/d' linted/gens.ncl && gens -C linted sync && cat linted/.pre-commit-config.yaml
+$ load linted.no-hooks && gens -C linted sync && cat linted/.pre-commit-config.yaml
 .pre-commit-config.yaml#repos[repo="https://ruff.test"]: released to the project, hooks default
 .pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks[id="check"]: released to the project, hooks default
 .pre-commit-config.yaml#repos[repo="https://ruff.test"].hooks[id="check"].args: removed ["--unsafe-fixes"], set in gens.ncl
@@ -1296,23 +999,19 @@ Every table of a list holds a field the same way: whole, or as a list keyed by o
 further inside a field is part of its value.
 
 ```scrut
-$ unlike() { mkdir -p unlike && echo "let gens = import gens in { own.outputs.\"a.toml\".list | gens.Keyed \"id\" = { a.of | gens.Keyed \"id\" = { x = {} }, $1 } }" > unlike/gens.ncl; gens -C unlike sync 2>&1; }
-```
-
-```scrut
-$ unlike 'b.of = ["x"]'
+$ load unlike && gens -C unlike sync 2>&1
 error: a.toml#list.b.of: another table of the list holds this field marked otherwise; mark it gens.Keyed with one field in every table, or in none
 [1]
 ```
 
 ```scrut
-$ unlike 'b.of | gens.Keyed "name" = { x = {} }'
+$ load unlike.by-name && gens -C unlike sync 2>&1
 error: a.toml#list.b.of: another table of the list holds this field marked otherwise; mark it gens.Keyed with one field in every table, or in none
 [1]
 ```
 
 ```scrut
-$ unlike 'b.deep.of | gens.Keyed "id" = { x = {} }'
+$ load unlike.deeper && gens -C unlike sync 2>&1
 error: a.toml#list.b.deep.of: gens.Keyed marks no list inside a value written whole; write the list
 [1]
 ```
@@ -1321,29 +1020,25 @@ What gens cannot write as such a list fails, naming the table: one whose own fie
 key, a value that is no table, and a seeded one, since gens keeps every table of the list in sync.
 
 ```scrut
-$ mkdir unlisted && refuse() { echo "let gens = import gens in { own.outputs.\"a.toml\".list | gens.Keyed \"id\" = $1 }" > unlisted/gens.ncl; gens -C unlisted sync 2>&1; }
-```
-
-```scrut
-$ refuse '{ a.id = "b" }'
+$ load unlisted.other-id && gens -C unlisted sync 2>&1
 error: a.toml#list.a: the table is declared as "a", but its own field id holds another; leave the field out
 [1]
 ```
 
 ```scrut
-$ refuse '{ a = 1 }'
+$ load unlisted.no-table && gens -C unlisted sync 2>&1
 error: a.toml#list.a: gens.Keyed "id" marks a record of tables
 [1]
 ```
 
 ```scrut
-$ refuse '{ a.on | gens.Seed = true }'
+$ load unlisted.seeded-table && gens -C unlisted sync 2>&1
 error: a.toml#list.a: gens.Seed marks no table of a list marked gens.Keyed, nor a value in one; gens keeps each such table in sync
 [1]
 ```
 
 ```scrut
-$ refuse '[{ id = "a" }]'
+$ load unlisted.marked-list && gens -C unlisted sync 2>&1
 error: a.toml#list: gens.Keyed "id" marks a record holding each table under its id; for a list as written, use gens.freeze
 [1]
 ```
@@ -1351,7 +1046,7 @@ error: a.toml#list: gens.Keyed "id" marks a record holding each table under its 
 A list of tables without the mark is refused too, naming both ways to declare one.
 
 ```scrut
-$ echo '{ own.outputs."a.toml".list = [{ id = "a" }] }' > unlisted/gens.ncl && gens -C unlisted sync 2>&1
+$ load unlisted && gens -C unlisted sync 2>&1
 error: a.toml#list: elements of a list of tables have no identity; declare them as a record marked gens.Keyed with the field that tells them apart, or use gens.freeze
 [1]
 ```
@@ -1359,7 +1054,7 @@ error: a.toml#list: elements of a list of tables have no identity; declare them 
 So is a list of lists.
 
 ```scrut
-$ echo '{ own.outputs."a.toml".list = [["a"]] }' > unlisted/gens.ncl && gens -C unlisted sync 2>&1
+$ load unlisted.list-of-lists && gens -C unlisted sync 2>&1
 error: a.toml#list: elements of a list of tables have no identity; declare them as a record marked gens.Keyed with the field that tells them apart, or use gens.freeze
 [1]
 ```
@@ -1371,11 +1066,7 @@ it, so it neither updates nor removes it. `--adopt` takes over every such value 
 nothing; `--keep` and `--replace` take them over too.
 
 ```scrut
-$ mkdir agree && echo 'max_width = 100' > agree/rustfmt.toml
-```
-
-```scrut
-$ echo '{ local = { outputs = { "rustfmt.toml" = { max_width = 100 } } } }' > agree/gens.ncl
+$ load agree
 ```
 
 ```scrut
@@ -1409,7 +1100,7 @@ $ for take in keep replace; do mkdir "agree-$take" && cp agree/gens.ncl agree/ru
 A list that holds an element several times holds it too:
 
 ```scrut
-$ mkdir again && echo 'allow = ["MIT", "MIT"]' > again/deny.toml && echo '{ own.outputs."deny.toml".allow = ["MIT", "ISC"] }' > again/gens.ncl && gens -C again sync && cat again/deny.toml
+$ load again && gens -C again sync && cat again/deny.toml
 deny.toml#allow[="ISC"]: created "ISC", from no registry entry
 allow = ["MIT", "MIT", "ISC"]
 ```
@@ -1418,7 +1109,7 @@ The value stays adopted until gens writes it: once the package declares another,
 it, and from then on gens wrote it.
 
 ```scrut
-$ echo '{ local = { outputs = { "rustfmt.toml" = { max_width = 110 } } } }' > agree/gens.ncl
+$ load agree.wider
 ```
 
 ```scrut
@@ -1435,13 +1126,13 @@ A file the project links to is the project's, though it was not there before gen
 stays once nothing gens writes is left in it.
 
 ```scrut
-$ mkdir linked && ln -s shared.toml linked/rustfmt.toml && echo '{ local.outputs."rustfmt.toml".max_width = 100 }' > linked/gens.ncl && gens -C linked sync && cat linked/shared.toml
+$ mkdir linked && ln -s shared.toml linked/rustfmt.toml && load linked && gens -C linked sync && cat linked/shared.toml
 rustfmt.toml#max_width: created 100, from no registry entry
 max_width = 100
 ```
 
 ```scrut
-$ echo '{}' > linked/gens.ncl && gens -C linked sync && ls linked
+$ load linked.empty && gens -C linked sync && ls linked
 rustfmt.toml#max_width: removed 100, from no registry entry
 gens.ncl
 rustfmt.toml
@@ -1459,36 +1150,7 @@ project edits it, and is the project's from then on.
 The `common` registry holds a Pkl file and a package writing it, a TOML file and a seeded note.
 
 ```scrut
-$ mkdir common whole && echo 'amends "package://example/hk@1#/Config.pkl"' > common/hk.pkl
-```
-
-```scrut
-$ echo '{ common = import "common.ncl" }' > common/main.ncl
-```
-
-```scrut
-$ cat > common/common.ncl <<'NCL'
-> let gens = import gens in
-> {
->   common = {
->     hook | default = import "hk.pkl" as 'Text,
->     tools | default = { hk = "1.2.0", pkl = "0.28.0" },
->   },
->   common.outputs = {
->     ".loqui/hk/common.pkl" = common.hook,
->     ".config/mise/conf.d/loqui.toml" = { tools = common.tools },
->     "NOTES.md" | gens.Seed = "Notes for this project.\n",
->   },
-> }
-> NCL
-```
-
-```scrut
-$ cat > whole/gens.ncl <<'NCL'
-> let common = import common in
-> { registries.common.path = "../common" }
-> & common.common
-> NCL
+$ load common && load whole
 ```
 
 ```scrut
@@ -1522,7 +1184,7 @@ $ gens -C whole trace .loqui/hk/common.pkl
 A seeded file follows its seed while it holds what gens wrote.
 
 ```scrut
-$ perl -pi -e 's/this project/this repository/' common/common.ncl
+$ load common.repository-note
 ```
 
 ```scrut
@@ -1548,15 +1210,7 @@ NOTES.md, written whole
 An edited file conflicts; an edited seeded file is the project's, whatever its seed holds.
 
 ```scrut
-$ echo '// mine' >> whole/.loqui/hk/common.pkl
-```
-
-```scrut
-$ echo 'More notes.' >> whole/NOTES.md
-```
-
-```scrut
-$ perl -pi -e 's/this repository/this checkout/' common/common.ncl
+$ load whole.edited && load common.checkout-note
 ```
 
 ```scrut
@@ -1589,7 +1243,7 @@ $ gens -C whole trace NOTES.md | sed -n 2p
 Dropping the package removes what it wrote and releases the seeded file.
 
 ```scrut
-$ echo '{}' > whole/gens.ncl
+$ load whole.empty
 ```
 
 ```scrut
@@ -1610,7 +1264,7 @@ gens.ncl
 A file of values gens created goes with them, unless it holds something of the project's by then.
 
 ```scrut
-$ mkdir outgrown && echo '{ own.outputs = { "gone.toml".x = 1, "noted.toml".x = 1, "ours.json".x = 1, "ours.toml".x = 1 } }' > outgrown/gens.ncl && gens -C outgrown sync
+$ load outgrown && gens -C outgrown sync
 gone.toml#x: created 1, from no registry entry
 noted.toml#x: created 1, from no registry entry
 ours.json#x: created 1, from no registry entry
@@ -1618,7 +1272,7 @@ ours.toml#x: created 1, from no registry entry
 ```
 
 ```scrut
-$ echo '# By hand.' >> outgrown/noted.toml && echo 'y = 2' >> outgrown/ours.toml && echo '{ "x": 1, "y": 2 }' > outgrown/ours.json && echo '{}' > outgrown/gens.ncl && gens -C outgrown sync
+$ load outgrown.by-hand && gens -C outgrown sync
 gone.toml#x: removed 1, from no registry entry
 noted.toml#x: removed 1, from no registry entry
 ours.json#x: removed 1, from no registry entry
@@ -1640,10 +1294,7 @@ A seed no output writes any more goes while it holds what gens wrote, as when a 
 terms change.
 
 ```scrut
-$ mkdir terms && cat > terms/gens.ncl <<'NCL'
-> let gens = import gens in
-> { license.outputs = { "LICENSE-MIT" | gens.Seed = "MIT\n", "LICENSE-APACHE" | gens.Seed = "Apache-2.0\n" } }
-> NCL
+$ load terms
 ```
 
 ```scrut
@@ -1653,14 +1304,7 @@ LICENSE-MIT: created, from no registry entry
 ```
 
 ```scrut
-$ echo 'Amended.' >> terms/LICENSE-APACHE
-```
-
-```scrut
-$ cat > terms/gens.ncl <<'NCL'
-> let gens = import gens in
-> { license.outputs = { "LICENSE" | gens.Seed = "All rights reserved.\n" } }
-> NCL
+$ load terms.other-terms
 ```
 
 ```scrut
@@ -1680,22 +1324,11 @@ gens.ncl
 An edited file keeps its edits under `--merge`, and takes what the package changes later.
 
 ```scrut
-$ mkdir flows flowing && git -C flowing init -q && echo '{ ci = import "ci.ncl" }' > flows/main.ncl
+$ mkdir flowing && git -C flowing init -q && load flows
 ```
 
 ```scrut
-$ echo "{ ci.flow | default = import \"ci.yml\" as 'Text, ci.outputs.\"ci.yml\" = ci.flow }" > flows/ci.ncl
-```
-
-```scrut
-$ printf 'name: ci\non: push\njobs:\n  test:\n    runs-on: linux\n' > flows/ci.yml
-```
-
-```scrut
-$ cat > flowing/gens.ncl <<'NCL'
-> let flows = import flows in
-> { registries.flows.path = "../flows" } & flows.ci
-> NCL
+$ load flows.workflow && load flowing
 ```
 
 ```scrut
@@ -1704,7 +1337,7 @@ ci.yml: created, flows default
 ```
 
 ```scrut
-$ echo '    timeout-minutes: 5' >> flowing/ci.yml
+$ load flowing.timeout
 ```
 
 ```scrut
@@ -1726,7 +1359,7 @@ ci.yml, written whole
 ```
 
 ```scrut
-$ perl -pi -e 's/on: push/on: [push, pull_request]/' flows/ci.yml
+$ load flows.pull-requests
 ```
 
 ```scrut
@@ -1776,7 +1409,7 @@ $ sed -n '/merged = /,/^ *],$/p' flowing/.gens/state.ncl
 A change to a line the project edited conflicts, and leaves the file alone.
 
 ```scrut
-$ perl -pi -e 's/runs-on: linux/runs-on: macos/' flowing/ci.yml && perl -pi -e 's/runs-on: linux/runs-on: windows/' flows/ci.yml
+$ load flowing.macos && load flows.windows
 ```
 
 ```scrut
@@ -1821,7 +1454,7 @@ ci.yml: conflict, it holds overlapping changes between markers; resolve them the
 ```
 
 ```scrut
-$ perl -0pi -e 's/<<<<<<< ours\n(.*?)\|{7}.*>>>>>>> theirs\n/$1/s' flowing/ci.yml
+$ load flowing.macos
 ```
 
 ```scrut
@@ -1854,11 +1487,11 @@ $ git -C flowing add ci.yml && git -C flowing commit -qm "Add the workflow"
 ```
 
 ```scrut
-$ echo '    timeout-minutes: 5' >> flowing/ci.yml && git -C flowing commit -qam "Time out"
+$ load flowing.committed-timeout && git -C flowing commit -qam "Time out"
 ```
 
 ```scrut
-$ perl -pi -e 's/name: ci/name: tests/' flows/ci.yml
+$ load flows.tests
 ```
 
 ```scrut
@@ -1880,13 +1513,7 @@ A conflict over a value beside it stays under `--merge`; `--keep` settles that o
 merges the file.
 
 ```scrut
-$ cat > flows/ci.ncl <<'NCL'
-> {
->   ci.width | default = 100,
->   ci.flow | default = import "ci.yml" as 'Text,
->   ci.outputs = { "ci.yml" = ci.flow, "rustfmt.toml" = { max_width = ci.width } },
-> }
-> NCL
+$ load flows.rustfmt
 ```
 
 ```scrut
@@ -1895,7 +1522,7 @@ rustfmt.toml#max_width: created 100, flows default
 ```
 
 ```scrut
-$ perl -pi -e 's/100/90/' flowing/rustfmt.toml && perl -pi -e 's/name: tests/name: checks/' flows/ci.yml
+$ load flowing.narrow && load flows.checks
 ```
 
 ```scrut
@@ -1924,7 +1551,7 @@ name: checks
 A file that is no text does not merge.
 
 ```scrut
-$ printf '\377' > flowing/ci.yml
+$ load flowing.no-text
 ```
 
 ```scrut
@@ -1941,7 +1568,7 @@ ci.yml: replaced, flows default
 ```
 
 ```scrut
-$ echo '    timeout-minutes: 5' >> flowing/ci.yml && perl -pi -e 's/name: checks/name: verify/' flows/ci.yml
+$ load flowing.checks-timeout && load flows.verify
 ```
 
 ```scrut
@@ -1953,11 +1580,11 @@ ci.yml: conflict, gens cannot merge it, since git's history lacks the text gens 
 A merged file no package writes any more is the project's.
 
 ```scrut
-$ perl -pi -e 's/name: verify/name: checks/' flows/ci.yml && gens -C flowing sync --merge
+$ load flows.checks && gens -C flowing sync --merge
 ```
 
 ```scrut
-$ echo '{}' > flowing/gens.ncl
+$ load flowing.empty
 ```
 
 ```scrut
@@ -1969,15 +1596,7 @@ rustfmt.toml#max_width: removed 90, set in gens.ncl
 A file gens did not write conflicts until `--replace` writes the package's text over it.
 
 ```scrut
-$ cat > whole/gens.ncl <<'NCL'
-> let common = import common in
-> { registries.common.path = "../common" }
-> & common.common
-> NCL
-```
-
-```scrut
-$ mkdir -p whole/.loqui/hk && echo 'amends "old.pkl"' > whole/.loqui/hk/common.pkl
+$ load whole.old-hook
 ```
 
 ```scrut
@@ -1995,28 +1614,7 @@ function of the values its interpolations name, which returns the text. A value 
 out breaks the template's contract.
 
 ```scrut
-$ cat > common/python.pkl <<'PKL'
-> amends "package://example/hk@1#/Config.pkl"
-> python = "%{python}"
-> PKL
-```
-
-```scrut
-$ cat > common/templated.ncl <<'NCL'
-> { templated = { python | default = "3.13", outputs = { ".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) { python = templated.python } } } }
-> NCL
-```
-
-```scrut
-$ echo '{ templated = import "templated.ncl" }' > common/main.ncl
-```
-
-```scrut
-$ cat > whole/gens.ncl <<'NCL'
-> let common = import common in
-> { registries.common.path = "../common" }
-> & common.templated
-> NCL
+$ load common.templated && load whole.templated
 ```
 
 ```scrut
@@ -2040,9 +1638,7 @@ $ gens -C whole trace .loqui/hk/python.pkl | grep path
 ```
 
 ```scrut
-$ cat > common/templated.ncl <<'NCL'
-> { templated = { values | default = {}, outputs = { ".loqui/hk/python.pkl" = (import "python.pkl" as 'Template) templated.values } } }
-> NCL
+$ load common.missing-value
 ```
 
 ```scrut
@@ -2054,27 +1650,7 @@ error: contract broken by the caller
 A value the project has to set has no default, and `gens trace` says so.
 
 ```scrut
-$ mkdir owners paged && cat > owners/main.ncl <<'NCL'
-> { page = { page = {
->   team | String,
->   dir | default = "teams",
->   tags | default = ["core"],
->   notice | default = "internal\n",
->   outputs = {
->     "owners.json" = { team = page.team, link = "/%{page.dir}/%{page.team}", tags = page.tags },
->     "notice.txt" = page.notice,
->   },
-> } } }
-> NCL
-```
-
-```scrut
-$ cat > paged/gens.ncl <<'NCL'
-> let owners = import owners in
-> { registries.owners.path = "../owners" }
-> & owners.page
-> & { page = { team = "storage", dir = "groups", notice = "public\n" } }
-> NCL
+$ load owners && load paged
 ```
 
 ```scrut
@@ -2114,7 +1690,7 @@ notice.txt, written whole
 ```
 
 ```scrut
-$ perl -pi -e 's/public/open/' paged/gens.ncl && gens -C paged sync
+$ load paged.open-notice && gens -C paged sync
 notice.txt: replaced, set in gens.ncl:4
 ```
 
@@ -2122,7 +1698,7 @@ A value the package computes from several the project sets has no single path to
 edit to it is kept by changing those.
 
 ```scrut
-$ sed 's|/groups/|/teams/|' paged/owners.json > edited.json && mv edited.json paged/owners.json
+$ load paged.teams-link
 ```
 
 ```scrut
@@ -2138,17 +1714,14 @@ owners.json#link = "/teams/storage"
 With a project that does not evaluate, the last sync's record still tells who set the value.
 
 ```scrut
-$ echo '& {' >> paged/gens.ncl && gens -C paged trace 'owners.json#team' | grep 'set in'
+$ load paged.unfinished && gens -C paged trace 'owners.json#team' | grep 'set in'
   set in  gens.ncl
 ```
 
 A record marked `gens.Seed` seeds every value in it.
 
 ```scrut
-$ cat > whole/gens.ncl <<'NCL'
-> let gens = import gens in
-> { seeded = { outputs = { "seed.toml" | gens.Seed = { a = 1 } } } }
-> NCL
+$ load whole.seeded
 ```
 
 ```scrut
@@ -2167,7 +1740,7 @@ seed.toml#a = 1
 ```
 
 ```scrut
-$ echo 'a = 2' > whole/seed.toml
+$ load whole.edited-seed
 ```
 
 ```scrut
@@ -2178,7 +1751,7 @@ A file with a layout takes values, a record of values needs a format gens edits,
 whole has one writer.
 
 ```scrut
-$ echo '{ text = { outputs = { "rustfmt.toml" = "max_width = 80" } } }' > whole/gens.ncl
+$ load whole.text-for-values
 ```
 
 ```scrut
@@ -2188,7 +1761,7 @@ error: text: rustfmt.toml has a layout, which places values into it; its output 
 ```
 
 ```scrut
-$ echo '{ text = { outputs = { "notes.txt" = { line = "x" } } } }' > whole/gens.ncl
+$ load whole.values-for-text
 ```
 
 ```scrut
@@ -2198,7 +1771,7 @@ error: notes.txt: gens writes values into TOML, JSON and YAML; any other file is
 ```
 
 ```scrut
-$ echo '{ one = { outputs = { "notes.txt" = "a" } }, two = { outputs = { "notes.txt" = "b" } } }' > whole/gens.ncl
+$ load whole.two-writers
 ```
 
 ```scrut
@@ -2211,10 +1784,7 @@ A file written whole that an output turns into values is released, and `--replac
 values it already holds.
 
 ```scrut
-$ cat > whole/gens.ncl <<'NCL'
-> let gens = import gens in
-> { ci = { outputs = { "ci.yml" | gens.Seed = "name: ci\non: push\n" } } }
-> NCL
+$ load whole.seeded-workflow
 ```
 
 ```scrut
@@ -2223,7 +1793,7 @@ ci.yml: created, from no registry entry
 ```
 
 ```scrut
-$ echo '{ ci = { outputs = { "ci.yml" = { name = "ci", permissions.contents = "read" } } } }' > whole/gens.ncl
+$ load whole.workflow-values
 ```
 
 ```scrut
@@ -2243,9 +1813,7 @@ permissions:
 A data file holds plain data; an enum tag or variant fails where it is declared.
 
 ```scrut
-$ cat > whole/gens.ncl <<'NCL'
-> { ci = { outputs = { "ci.toml" = { license.terms = 'Mit { holder = "Ines Bakker" } } } } }
-> NCL
+$ load whole.enum-variant
 ```
 
 ```scrut
@@ -2255,9 +1823,7 @@ error: ci.toml#license.terms: 'Mit has no form in a data file; match it to plain
 ```
 
 ```scrut
-$ cat > whole/gens.ncl <<'NCL'
-> { ci = { outputs = { "ci.toml" = { licenses = ['Mit, 'Apache2] } } } }
-> NCL
+$ load whole.enum-tags
 ```
 
 ```scrut
@@ -2270,10 +1836,7 @@ A file written whole marked `gens.Executable` on its key in `outputs` carries th
 gens sets them again while the file is its own.
 
 ```scrut
-$ cat > whole/gens.ncl <<'NCL'
-> let gens = import gens in
-> { tools = { check | default = "#!/bin/sh\necho ok\n", outputs = { "bin/check" | gens.Executable = tools.check } } }
-> NCL
+$ load whole.executable
 ```
 
 ```scrut
@@ -2315,10 +1878,7 @@ ok
 The mark is for a file written whole; a record's values share their file with the project.
 
 ```scrut
-$ cat > whole/gens.ncl <<'NCL'
-> let gens = import gens in
-> { tools = { outputs = { "tools.toml" | gens.Executable = { a = 1 } } } }
-> NCL
+$ load whole.executable-values
 ```
 
 ```scrut
@@ -2333,21 +1893,7 @@ Every value a registry's package declares is a default, so a project overrides i
 field. A package value at any other priority is refused, naming it.
 
 ```scrut
-$ mkdir strict own && echo '{ strict = import "strict.ncl" }' > strict/main.ncl
-```
-
-```scrut
-$ cat > strict/strict.ncl <<'NCL'
-> { strict = { data.name = "x", data.size = 1, outputs = { "strict.toml" = { name = strict.data.name } } } }
-> NCL
-```
-
-```scrut
-$ cat > own/gens.ncl <<'NCL'
-> let strict = import strict in
-> { registries.strict.path = "../strict" }
-> & strict.strict
-> NCL
+$ load strict && load own
 ```
 
 ```scrut
@@ -2361,10 +1907,7 @@ overrides, and is refused too. A value computed from the package's values passes
 declared `| default` or `gens.Seed`.
 
 ```scrut
-$ cat > strict/strict.ncl <<'NCL'
-> let gens = import gens in
-> { strict = gens.defaults { data.name = "x" } & { outputs = { "strict.toml" = { name = "v%{strict.data.name}", tier | default = "free", size = 1 } } } }
-> NCL
+$ load strict.constant
 ```
 
 ```scrut
@@ -2376,15 +1919,7 @@ error: registry strict: strict.outputs."strict.toml".size is a constant; declare
 An output written under its path, `outputs."strict.toml" = …`, is held to the same.
 
 ```scrut
-$ cat > strict/strict.ncl <<'NCL'
-> let gens = import gens in
-> {
->   strict.size | default = 1,
->   strict.outputs."strict.toml" = { size = strict.size },
->   strict.outputs."NOTES.md" | gens.Seed = "Notes.\n",
->   strict.outputs."tier.toml".tier = "free",
-> }
-> NCL
+$ load strict.constant-by-path
 ```
 
 ```scrut
@@ -2396,14 +1931,7 @@ error: registry strict: strict.outputs."tier.toml".tier is a constant; declare i
 Its values trace to the package fields they route, which `--keep` writes back to.
 
 ```scrut
-$ mkdir routed && cp own/gens.ncl routed/ && cat > strict/strict.ncl <<'NCL'
-> {
->   strict.size | default = 1,
->   strict.tier | default = "free",
->   strict.outputs."strict.toml" = { size = strict.size },
->   strict.outputs."tier.toml".tier = strict.tier,
-> }
-> NCL
+$ mkdir routed && cp own/gens.ncl routed/ && load strict.routed
 ```
 
 ```scrut
@@ -2423,7 +1951,7 @@ $ gens -C routed trace 'tier.toml#tier' | tail -1
 ```
 
 ```scrut
-$ perl -pi -e 's/1/2/' routed/strict.toml
+$ load routed
 ```
 
 ```scrut
@@ -2438,10 +1966,7 @@ $ gens -C routed sync --check
 `gens.defaults` makes every value in a record a default; a plain field in `gens.ncl` overrides one.
 
 ```scrut
-$ cat > strict/strict.ncl <<'NCL'
-> let gens = import gens in
-> { strict = gens.defaults { data = { name = "x", size = 1 } } & { outputs = { "strict.toml" = { name = strict.data.name } } } }
-> NCL
+$ load strict.defaults
 ```
 
 ```scrut
@@ -2450,12 +1975,7 @@ strict.toml#name: created "x", strict default
 ```
 
 ```scrut
-$ cat > own/gens.ncl <<'NCL'
-> let strict = import strict in
-> { registries.strict.path = "../strict" }
-> & strict.strict
-> & { strict.data.name = "y" }
-> NCL
+$ load own.own-name
 ```
 
 ```scrut
@@ -2472,10 +1992,7 @@ name = "y"
 it is refused, and goes beside it instead.
 
 ```scrut
-$ cat > strict/strict.ncl <<'NCL'
-> let gens = import gens in
-> { strict = gens.defaults { data = { name | gens.Seed = "x" } } & { outputs = { "strict.toml" = { name = strict.data.name } } } }
-> NCL
+$ load strict.seed-in-defaults
 ```
 
 ```scrut
@@ -2485,10 +2002,7 @@ error: registry strict: strict.ncl: `gens.defaults` would drop the annotations o
 ```
 
 ```scrut
-$ cat > strict/strict.ncl <<'NCL'
-> let gens = import gens in
-> { strict = { data.name | gens.Seed | default = "x" } & { outputs = { "strict.toml" = { name = strict.data.name } } } }
-> NCL
+$ load strict.seeded
 ```
 
 ```scrut
@@ -2502,26 +2016,11 @@ the next sync goes on from there. In `stopped`, `out` is a link to nowhere: gens
 directory of it.
 
 ```scrut
-$ mkdir kit stopped && ln -s nowhere stopped/out
+$ mkdir stopped && ln -s nowhere stopped/out
 ```
 
 ```scrut
-$ cat > kit/main.ncl <<'NCL'
-> {
->   kit = {
->     kit = { size | default = 1, note | default = "hi\n" },
->     kit.outputs = { "a.toml" = { x = kit.size }, "out/b.txt" = kit.note },
->   },
-> }
-> NCL
-```
-
-```scrut
-$ cat > stopped/gens.ncl <<'NCL'
-> let kit = import kit in
-> { registries.kit.path = "../kit" }
-> & kit.kit
-> NCL
+$ load kit && load stopped
 ```
 
 ```scrut
@@ -2541,7 +2040,7 @@ out/b.txt: created, kit default
 ```
 
 ```scrut
-$ perl -pi -e 's/default = 1/default = 2/' kit/main.ncl
+$ load kit.size-2
 ```
 
 ```scrut
@@ -2564,19 +2063,7 @@ error: .gens/state.ncl: File exists (os error 17)
 A file the sync did not get to keeps its last record: here `in/c.txt` comes before `out/b.txt`.
 
 ```scrut
-$ ln -s nowhere stopped/in && cat > kit/main.ncl <<'NCL'
-> {
->   kit = {
->     kit = { size | default = 3, note | default = "bye\n" },
->     kit.outputs = {
->       "a.toml" = { x = kit.size },
->       "in/c.txt" = kit.note,
->       "out/b.txt" = kit.note,
->       "z.toml" = { x = kit.size },
->     },
->   },
-> }
-> NCL
+$ ln -s nowhere stopped/in && load kit.four-files
 ```
 
 ```scrut
@@ -2602,24 +2089,12 @@ So it is with a file gens writes values into. The new one's name is so long that
 written beside it.
 
 ```scrut
-$ long="n$(printf '%0244d' 0).toml" && cat > kit/main.ncl <<NCL
-> {
->   kit = {
->     kit = { size | default = 4, note | default = "ciao\n" },
->     kit.outputs = {
->       "a.toml" = { x = kit.size },
->       "in/c.txt" = kit.note,
->       "$long" = { x = kit.size },
->       "z.toml" = { x = kit.size },
->     },
->   },
-> }
-> NCL
+$ load kit.long-name
 ```
 
 ```scrut
-$ (set -o pipefail; gens -C stopped sync 2>&1 | sed "s/$long/LONG/")
-error: LONG: File name too long \(os error \d+\) (regex)
+$ gens -C stopped sync 2>&1
+error: n0{244}\.toml: File name too long \(os error \d+\) (regex)
 [1]
 ```
 
@@ -2632,7 +2107,7 @@ x = 3
 ```
 
 ```scrut
-$ grep -v "$long" kit/main.ncl > kit/short.ncl && mv kit/short.ncl kit/main.ncl
+$ load kit.no-long-name
 ```
 
 ```scrut
@@ -2646,13 +2121,7 @@ A `gens sync --keep` or `gens init` that stops so leaves its change of `gens.ncl
 recorded is declared there, so the next sync leaves the project's values alone.
 
 ```scrut
-$ mkdir suite keeping adopting && echo '{ name = "suite" }' > suite/gens.ncl
-```
-
-```scrut
-$ cat > suite/main.ncl <<'NCL'
-> { suite = { suite.size | default = 1, suite.outputs = { "a.toml" = { x = suite.size } } } }
-> NCL
+$ mkdir keeping && load suite
 ```
 
 ```scrut
@@ -2661,18 +2130,11 @@ a.toml#x: created 1, suite default
 ```
 
 ```scrut
-$ echo 'x = 9' > keeping/a.toml && echo 'x = 1' > adopting/a.toml
+$ load keeping && load adopting
 ```
 
 ```scrut
-$ ln -s nowhere keeping/in && ln -s nowhere adopting/in && cat > suite/main.ncl <<'NCL'
-> {
->   suite = {
->     suite = { size | default = 1, note | default = "hi\n" },
->     suite.outputs = { "a.toml" = { x = suite.size }, "in/c.txt" = suite.note },
->   },
-> }
-> NCL
+$ ln -s nowhere keeping/in && ln -s nowhere adopting/in && load suite.two-files
 ```
 
 ```scrut
@@ -2704,13 +2166,11 @@ x = 1
 A sync that recorded nothing leaves nothing to declare, and `gens.ncl` goes back.
 
 ```scrut
-$ mkdir memo bare && ln -s nowhere bare/in && echo '{ name = "memo" }' > memo/gens.ncl
+$ mkdir bare && ln -s nowhere bare/in && load memo
 ```
 
 ```scrut
-$ cat > memo/main.ncl <<'NCL'
-> { memo = { memo.note | default = "hi\n", memo.outputs = { "in/c.txt" = memo.note } } }
-> NCL
+$ load memo.package
 ```
 
 ```scrut
@@ -2728,7 +2188,7 @@ in
 A file whose values are to be settled but cannot be read is named as well: here it is a directory.
 
 ```scrut
-$ mkdir -p unreadable/a.toml && echo '{ own.outputs."a.toml".x = 1 }' > unreadable/gens.ncl && gens -C unreadable sync --adopt 2>&1
+$ mkdir -p unreadable/a.toml && load unreadable && gens -C unreadable sync --adopt 2>&1
 error: cannot read */unreadable/a.toml (glob)
 [1]
 ```
@@ -2739,23 +2199,7 @@ error: cannot read */unreadable/a.toml (glob)
 reaches. It writes no file then: `z.toml` waits for the sync that settles them all.
 
 ```scrut
-$ mkdir studio partial && echo '{ name = "studio" }' > studio/gens.ncl
-```
-
-```scrut
-$ cat > studio/main.ncl <<'NCL'
-> {
->   studio = {
->     studio = { size | default = 1, name | default = "ada", note | default = "hi\n" },
->     studio.outputs = {
->       "a.toml" = { x = studio.size },
->       "b.toml" = { y = std.string.uppercase studio.name },
->       "n.txt" = studio.note,
->       "z.toml" = { x = studio.size },
->     },
->   },
-> }
-> NCL
+$ mkdir partial && load studio
 ```
 
 ```scrut
@@ -2764,7 +2208,7 @@ $ gens -C partial init studio --path ../studio | grep -c ': created'
 ```
 
 ```scrut
-$ echo 'x = 9' > partial/a.toml && echo 'y = "mine"' > partial/b.toml && echo bye > partial/n.txt
+$ load partial
 ```
 
 ```scrut
@@ -2787,7 +2231,7 @@ x = 1
 What `gens.ncl` sets is gens's from then on, and changes with it.
 
 ```scrut
-$ echo 'y = "ADA"' > partial/b.toml && perl -pi -e 's/size = 9/size = 8/; s/bye/ciao/' partial/gens.ncl
+$ load partial.changed
 ```
 
 ```scrut
@@ -2802,6 +2246,13 @@ z.toml#x: 1 → 8, set in gens.ncl:14
 A git registry is fetched into a store every project shares, one read-only directory per
 commit under the user's cache, and pinned to its commit in `gens.lock`. The project keeps only
 the lock and `.gens/state.ncl`. gens's core library is no git registry: every gens holds its own.
+
+The projects name their registries at `https://git.test/`, which git reads from the repositories
+beside them. Commits take one date, so each has the same id in every run.
+
+```scrut
+$ git config --global url."$PWD/".insteadOf https://git.test/ && export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z
+```
 
 The loqui registry, committed to a git repository:
 
@@ -2822,19 +2273,7 @@ $ git -C loqui-git commit -qm loqui
 ```
 
 ```scrut
-$ mkdir fetched && cat > fetched/Cargo.toml <<'TOML'
-> [package]
-> name = "fetched"
-> version = "0.1.0"
-> TOML
-```
-
-```scrut
-$ cat > fetched/gens.ncl <<NCL
-> let loqui = import loqui in
-> { registries.loqui.git = "$PWD/loqui-git" }
-> & loqui.rust
-> NCL
+$ load fetched
 ```
 
 ```scrut
@@ -2882,7 +2321,7 @@ $ cat fetched/gens.lock
 {
   registries = {
     loqui = {
-      git = "*/loqui-git", (glob)
+      git = "https://git.test/loqui-git",
       commit = "[0-9a-f]{40}", (regex)
     },
   },
@@ -2898,8 +2337,7 @@ A lock an older gens wrote pins the core library too; the next sync drops that p
 changes nothing else.
 
 ```scrut
-$ cp fetched/gens.lock current.lock && perl -0pi -e 's/(  registries = \{\n)/$1    gens = {\n      git = "https:\/\/github.com\/srnnkls\/gens",\n      tag = "v0.2.3",\n      dir = "core",\n      commit = "04581cb397e8a2a5c6ee52b7004d2c2f3f7fe9a1",\n    },\n/' fetched/gens.lock && grep -c 'dir = "core"' fetched/gens.lock
-1
+$ cp fetched/gens.lock current.lock && mv fetched/gens.lock fetched/before.ncl && load fetched.core-pinned
 ```
 
 ```scrut
@@ -2914,13 +2352,13 @@ $ gens -C fetched sync --check
 syncs with a newer gens unchanged.
 
 ```scrut
-$ perl -0pi -e 's/\{ registries/{ gens = "0.1", registries/' fetched/gens.ncl && gens -C fetched sync && cmp fetched/gens.lock current.lock
+$ load fetched.any-gens && gens -C fetched sync && cmp fetched/gens.lock current.lock
 ```
 
 A project allowing only a newer gens is refused, writing nothing, and names the gens to install.
 
 ```scrut
-$ cp fetched/Cargo.toml Cargo.toml.keep && perl -pi -e 's/gens = "0.1"/gens = "99.0.1"/' fetched/gens.ncl && gens -C fetched sync 2>&1
+$ cp fetched/Cargo.toml Cargo.toml.keep && load fetched.newer-gens && gens -C fetched sync 2>&1
 error: this project needs gens >= 99.0.1, and this is gens *; install it, e.g. mise use -g github:srnnkls/gens@99.0.1 (glob)
 [1]
 ```
@@ -2930,22 +2368,14 @@ $ cmp fetched/gens.lock current.lock && cmp fetched/Cargo.toml Cargo.toml.keep
 ```
 
 ```scrut
-$ perl -pi -e 's/gens = "99.0.1", //' fetched/gens.ncl && gens -C fetched sync
+$ load fetched.no-gens && gens -C fetched sync
 ```
 
 A sync keeps the pin when the registry moves on; `update` moves it, and the next sync writes
 what changed.
 
 ```scrut
-$ perl -pi -e 's/lto = "thin"/lto = "fat"/' loqui-git/packages/rust/main.ncl
-```
-
-```scrut
-$ git -C loqui-git add packages
-```
-
-```scrut
-$ git -C loqui-git commit -qm "fat lto"
+$ load loqui-git.wider && git -C loqui-git commit -qam wider
 ```
 
 ```scrut
@@ -2959,7 +2389,7 @@ loqui: [0-9a-f]{7} → [0-9a-f]{7} (regex)
 
 ```scrut
 $ gens -C fetched sync
-Cargo.toml#profile.release.lto: "thin" → "fat", loqui default
+rustfmt.toml#max_width: 100 → 110, loqui default
 ```
 
 loqui moves to its new head.
@@ -2984,15 +2414,15 @@ $ cmp fetched/gens.lock updated.lock
 `trace` names the commit a value's default comes from, loqui's head.
 
 ```scrut
-$ gens -C fetched trace 'Cargo.toml#profile.release.lto'
-Cargo.toml#profile.release.lto = "fat"
+$ gens -C fetched trace 'rustfmt.toml#max_width'
+rustfmt.toml#max_width = 110
   as gens wrote it
-  default  "fat", loqui [0-9a-f]{7} packages/rust/main\.ncl:11 (regex)
-  path     rust.release.lto, kept in sync
+  default  110, loqui [0-9a-f]{7} packages/rust/rustfmt\.toml:2 (regex)
+  path     rust.format.max_width, kept in sync
 ```
 
 ```scrut
-$ gens -C fetched trace 'Cargo.toml#profile.release.lto' | grep -c "loqui $(git -C loqui-git rev-parse --short=7 HEAD) "
+$ gens -C fetched trace 'rustfmt.toml#max_width' | grep -c "loqui $(git -C loqui-git rev-parse --short=7 HEAD) "
 1
 ```
 
@@ -3015,12 +2445,12 @@ $ mv gens.lock.keep fetched/gens.lock
 A damaged pin is refused with the entry to delete, and nothing is fetched in its place.
 
 ```scrut
-$ cp fetched/gens.lock gens.lock.keep && perl -pi -e 's/(commit = "[0-9a-f]{7})[0-9a-f]+/$1/' fetched/gens.lock && cp fetched/gens.lock damaged.lock
+$ cp fetched/gens.lock gens.lock.keep && load fetched.short-pin && cp fetched/gens.lock damaged.lock
 ```
 
 ```scrut
 $ gens -C fetched sync 2>&1
-error: gens\.lock: registry loqui: `[0-9a-f]{7}` is not a commit id, 40 or 64 hex digits; delete its entry there, and a sync pins it anew (regex)
+error: gens.lock: registry loqui: `1a77c26` is not a commit id, 40 or 64 hex digits; delete its entry there, and a sync pins it anew
 [1]
 ```
 
@@ -3029,24 +2459,7 @@ $ cmp fetched/gens.lock damaged.lock
 ```
 
 ```scrut
-$ perl -0pi -e 's/ *loqui = \{.*?\},\n//s' fetched/gens.lock && gens -C fetched sync && cmp fetched/gens.lock gens.lock.keep
-```
-
-A `rev` is a commit's full id.
-
-```scrut
-$ cp fetched/gens.ncl gens.ncl.keep && perl -pi -e 's/(registries\.loqui)\.git = (".*?")/$1 = { git = $2, rev = "main" }/' fetched/gens.ncl && gens -C fetched sync 2>&1
-error: registry loqui: `main` is not a commit id, 40 or 64 hex digits
-[1]
-```
-
-```scrut
-$ perl -pi -e "s/rev = \"main\"/rev = \"$(git -C loqui-git rev-parse HEAD)\"/" fetched/gens.ncl && gens -C fetched sync && grep -c "$(git -C loqui-git rev-parse HEAD)" fetched/gens.lock
-2
-```
-
-```scrut
-$ mv gens.ncl.keep fetched/gens.ncl && gens -C fetched sync && cmp fetched/gens.lock gens.lock.keep
+$ load fetched.no-pin && gens -C fetched sync && cmp fetched/gens.lock gens.lock.keep
 ```
 
 ## A version range
@@ -3055,11 +2468,11 @@ $ mv gens.ncl.keep fetched/gens.ncl && gens -C fetched sync && cmp fetched/gens.
 one. The `screws` registry tags its releases:
 
 ```scrut
-$ mkdir screws fixed && echo '{ screws = { screws = { size | default = 1, outputs."screws.toml" = { size = screws.size } } } }' > screws/main.ncl
+$ load screws
 ```
 
 ```scrut
-$ release() { git -C screws commit -qam "$1" && git -C screws tag "$1"; }; resize() { perl -pi -e "s/size \| default = \d+/size | default = $1/" screws/main.ncl; }
+$ release() { git -C screws commit -qam "$1" && git -C screws tag "$1"; }
 ```
 
 ```scrut
@@ -3067,11 +2480,7 @@ $ git -C screws init -q -b main && git -C screws add . && release v0.1.0 && git 
 ```
 
 ```scrut
-$ cat > fixed/gens.ncl <<NCL
-> let screws = import screws in
-> { registries.screws = { git = "$PWD/screws", version = "0.1" } }
-> & screws.screws
-> NCL
+$ load fixed
 ```
 
 ```scrut
@@ -3082,7 +2491,9 @@ screws.toml#size: created 1, screws default
 The lock records the range, the tag it picked and the tag's commit.
 
 ```scrut
-$ sed -n '/registries/,$p' fixed/gens.lock
+$ cat fixed/gens.lock
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
   registries = {
     screws = {
       git = "*/screws", (glob)
@@ -3098,7 +2509,7 @@ A sync keeps the pin when the registry releases again; `update` takes the newest
 by version and not by date, and names both, with the newest version outside the range.
 
 ```scrut
-$ resize 10 && release v0.1.10 && resize 9 && release v0.1.9 && resize 20 && release v0.2.0 && resize 11 && release v0.1.11-rc.1
+$ load screws.size-10 && release v0.1.10 && load screws.size-9 && release v0.1.9 && load screws.size-20 && release v0.2.0 && load screws.size-11 && release v0.1.11-rc.1
 ```
 
 ```scrut
@@ -3119,30 +2530,48 @@ screws: [0-9a-f]{7} \(v0\.1\.10\) is current; v0\.2\.0 is available (regex)
 A range edited to one that still allows the tag keeps the pin, and the lock takes the new range.
 
 ```scrut
-$ perl -pi -e 's/version = "0.1"/version = ">=0.1, <0.3"/' fixed/gens.ncl && gens -C fixed sync --check && gens -C fixed sync && grep -E 'version|tag' fixed/gens.lock
+$ load fixed.wide-range && gens -C fixed sync --check && gens -C fixed sync && cat fixed/gens.lock
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
+  registries = {
+    screws = {
+      git = "https://git.test/screws",
       version = ">=0.1, <0.3",
       tag = "v0.1.10",
+      commit = "00217142e7c888f39918483030def8504a0f08de",
+    },
+  },
+}
 ```
 
 One that does not is resolved again, which a check never does.
 
 ```scrut
-$ perl -pi -e 's/version = ".*?"/version = "0.2"/' fixed/gens.ncl && gens -C fixed sync --check 2>&1
+$ load fixed.next-minor && gens -C fixed sync --check 2>&1
 error: registry screws is not pinned in gens.lock; a sync pins it
 [1]
 ```
 
 ```scrut
-$ gens -C fixed sync && grep -E 'version|tag' fixed/gens.lock
+$ gens -C fixed sync && cat fixed/gens.lock
 screws.toml#size: 10 → 20, screws default
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
+  registries = {
+    screws = {
+      git = "https://git.test/screws",
       version = "0.2",
       tag = "v0.2.0",
+      commit = "c26126426c18cbeeadfb5391b95c388ad0db3631",
+    },
+  },
+}
 ```
 
 A range no tag matches leaves the lock alone and names the newest version there is.
 
 ```scrut
-$ cp fixed/gens.lock second.lock && cp fixed/gens.ncl fixed.keep && perl -pi -e 's/version = "0.2"/version = "0.3"/' fixed/gens.ncl && gens -C fixed sync 2>&1
+$ cp fixed/gens.lock second.lock && cp fixed/gens.ncl fixed.keep && load fixed.unreleased && gens -C fixed sync 2>&1
 error: registry screws: source screws: no version tag matches `0.3`; the newest is v0.2.0
 [1]
 ```
@@ -3154,71 +2583,99 @@ $ cmp fixed/gens.lock second.lock
 A tag and a range are two revisions, even where the range picks that tag.
 
 ```scrut
-$ perl -pi -e 's/version = "0.3"/tag = "v0.2.0"/' fixed/gens.ncl && gens -C fixed sync --check 2>&1
+$ load fixed.tag && gens -C fixed sync --check 2>&1
 error: registry screws is not pinned in gens.lock; a sync pins it
 [1]
 ```
 
 ```scrut
-$ gens -C fixed sync && grep -E 'version|tag' fixed/gens.lock
+$ gens -C fixed sync && cat fixed/gens.lock
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
+  registries = {
+    screws = {
+      git = "https://git.test/screws",
       tag = "v0.2.0",
+      commit = "c26126426c18cbeeadfb5391b95c388ad0db3631",
+    },
+  },
+}
 ```
 
 An update names a newer version beside a tag too, and none beside a branch or a tag that names no
 version.
 
 ```scrut
-$ mkdir old && cp fixed/gens.ncl old/ && for revision in 'tag = "v0.1.0"' 'tag = "nightly"' 'branch = "main"' 'tag = "v0.2.0"'; do perl -pi -e "s/(tag|branch) = \".*?\"/$revision/" old/gens.ncl && gens -C old sync >/dev/null && gens -C old update; done
+$ for revision in first-tag nightly main newest-tag; do load "old.$revision" && gens -C old sync >/dev/null && gens -C old update; done
 screws: [0-9a-f]{7} is current; v0\.2\.0 is available (regex)
 screws: [0-9a-f]{7} is current (regex)
 screws: [0-9a-f]{7} is current (regex)
 screws: [0-9a-f]{7} is current (regex)
 ```
 
+A `rev` is a commit's full id, here that of v0.1.0.
+
+```scrut
+$ load fixed.branch-as-rev && gens -C fixed sync 2>&1
+error: registry screws: `main` is not a commit id, 40 or 64 hex digits
+[1]
+```
+
+```scrut
+$ load fixed.rev && gens -C fixed sync && cat fixed/gens.lock
+screws.toml#size: 20 → 1, screws default
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
+  registries = {
+    screws = {
+      git = "https://git.test/screws",
+      rev = "8672ce219b99aa6dcb67e79d7b95bc68de47f965",
+      commit = "8672ce219b99aa6dcb67e79d7b95bc68de47f965",
+    },
+  },
+}
+```
+
 A registry is declared at one revision, and a range is written as in Cargo.
 
 ```scrut
-$ perl -pi -e 's/tag = /version = "0.2", tag = /' fixed/gens.ncl && gens -C fixed sync 2>&1
+$ load fixed.tag-and-version && gens -C fixed sync 2>&1
 error: registry screws: set one of `branch`, `tag`, `rev` and `version`
 [1]
 ```
 
 ```scrut
-$ perl -pi -e 's/version = "0.2", tag = "v0.2.0"/version = "0.1 <0.3"/' fixed/gens.ncl && gens -C fixed sync 2>&1
+$ load fixed.no-comma && gens -C fixed sync 2>&1
 error: registry screws: `0.1 <0.3` is not a version range, as in "0.3" or ">=0.2, <0.4": expected comma after minor version number, found '<'
 [1]
 ```
 
 ```scrut
 $ mv fixed.keep fixed/gens.ncl && gens -C fixed sync && cmp fixed/gens.lock second.lock
+screws.toml#size: 1 → 20, screws default
 ```
 
 A registry's manifest takes a range for a registry it imports, and the project's lock pins its tag
 too.
 
 ```scrut
-$ mkdir drill box && echo "{ registries.screws = { git = \"$PWD/screws\", version = \"0.1\" } }" > drill/gens.ncl
+$ load drill && load box
 ```
 
 ```scrut
-$ echo 'let screws = import screws in { drill = { drill = { size | default = screws.screws.screws.size, outputs."drill.toml" = { size = drill.size } } } }' > drill/main.ncl
-```
-
-```scrut
-$ cat > box/gens.ncl <<NCL
-> let drill = import drill in
-> { registries.drill.path = "../drill" }
-> & drill.drill
-> NCL
-```
-
-```scrut
-$ gens -C box sync && grep -E 'screws|version|tag' box/gens.lock
+$ gens -C box sync && cat box/gens.lock
 drill.toml#size: created 10, drill default
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
+  registries = {
     "drill/screws" = {
       git = "*/screws", (glob)
       version = "0.1",
       tag = "v0.1.10",
+      commit = "00217142e7c888f39918483030def8504a0f08de",
+    },
+  },
+}
 ```
 
 Only the registry declaring it can take a newer version, so an update of the project names none.
@@ -3232,26 +2689,24 @@ Registries importing one source in different ranges share the newest version in 
 v0.1.10 though `axe` alone would take v0.2.0.
 
 ```scrut
-$ mkdir axe bench && echo "{ registries.screws = { git = \"$PWD/screws\", version = \">=0.1, <0.3\" } }" > axe/gens.ncl && sed 's/drill/axe/g' drill/main.ncl > axe/main.ncl
+$ load axe && load bench
 ```
 
 ```scrut
-$ cat > bench/gens.ncl <<NCL
-> let axe = import axe in
-> let drill = import drill in
-> { registries = { axe.path = "../axe", drill.path = "../drill" } }
-> & axe.axe
-> & drill.drill
-> NCL
-```
-
-```scrut
-$ gens -C bench sync && grep -E 'axe/|version|tag' bench/gens.lock
+$ gens -C bench sync && cat bench/gens.lock
 axe.toml#size: created 10, axe default
 drill.toml#size: created 10, drill default
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
+  registries = {
     "axe/screws" = {
+      git = "https://git.test/screws",
       version = ">=0.1, <0.3",
       tag = "v0.1.10",
+      commit = "00217142e7c888f39918483030def8504a0f08de",
+    },
+  },
+}
 ```
 
 ```scrut
@@ -3262,13 +2717,13 @@ axe/screws: [0-9a-f]{7} \(v0\.1\.10\) is current (regex)
 Ranges that share no version conflict, until `gens.ncl` declares the source.
 
 ```scrut
-$ perl -pi -e 's/version = ".*?"/version = "0.2"/' axe/gens.ncl && gens -C bench sync 2>&1
+$ load axe.next-minor && gens -C bench sync 2>&1
 error: registries axe/screws (version 0.2) and drill/screws (version 0.1) import one source, and none of its versions fits them all
 [1]
 ```
 
 ```scrut
-$ cmp bench/gens.lock bench.lock && perl -pi -e "s{axe.path}{screws = { git = \"$PWD/screws\", version = \"0.2\" }, axe.path}" bench/gens.ncl && gens -C bench sync
+$ cmp bench/gens.lock bench.lock && load bench.own-screws && gens -C bench sync
 axe.toml#size: 10 → 20, axe default
 drill.toml#size: 10 → 20, drill default
 ```
@@ -3280,30 +2735,7 @@ own, in every file of the registry, and the oldest gens it works with. A `path` 
 to the registry.
 
 ```scrut
-$ mkdir -p extra/base nested && echo '{ registries.base.path = "base", gens = "0.1" }' > extra/gens.ncl
-```
-
-```scrut
-$ echo '{ tool = import "tool.ncl" }' > extra/main.ncl
-```
-
-```scrut
-$ cat > extra/tool.ncl <<'NCL'
-> let base = import base in
-> { tool = { outputs = { "rustfmt.toml" = base.format } } }
-> NCL
-```
-
-```scrut
-$ echo '{ format = { max_width = 90 } }' > extra/base/main.ncl
-```
-
-```scrut
-$ cat > nested/gens.ncl <<'NCL'
-> let extra = import extra in
-> { registries.extra.path = "../extra" }
-> & extra.tool
-> NCL
+$ load extra.own-registry && load nested
 ```
 
 ```scrut
@@ -3321,19 +2753,7 @@ they name, as written, so a package can install a gens that reads the project; `
 is its name in gens 0.3.0.
 
 ```scrut
-$ mkdir -p needy/registry needy/project && echo '{ gens = "0.1" }' > needy/registry/gens.ncl
-```
-
-```scrut
-$ echo 'let gens = import gens in { ci = { ci = { min_version | default = gens.min_version, needs | default = gens.needs, outputs = { "ci.toml" = { gens = ci.min_version, needs = ci.needs } } } } }' > needy/registry/main.ncl
-```
-
-```scrut
-$ cat > needy/project/gens.ncl <<'NCL'
-> let needy = import needy in
-> { registries.needy.path = "../registry" }
-> & needy.ci
-> NCL
+$ load needy
 ```
 
 ```scrut
@@ -3343,7 +2763,7 @@ ci.toml#needs: created "0.1", needy default
 ```
 
 ```scrut
-$ perl -pi -e 's/\{ registries/{ gens = "0.2", registries/' needy/project/gens.ncl && gens -C needy/project sync
+$ load needy.newer-gens && gens -C needy/project sync
 ci.toml#gens: "0.1" → "0.2", needy default
 ci.toml#needs: "0.1" → "0.2", needy default
 ```
@@ -3351,7 +2771,7 @@ ci.toml#needs: "0.1" → "0.2", needy default
 A registry needing a newer gens is refused, and so is one declaring gens's core library, `gens`, itself.
 
 ```scrut
-$ echo '{ gens = "99.0" }' > extra/gens.ncl
+$ load extra.newest-gens
 ```
 
 ```scrut
@@ -3361,7 +2781,7 @@ error: registry extra needs gens >= 99.0, and this is gens *; install it, e.g. m
 ```
 
 ```scrut
-$ echo '{ registries.gens.path = "base" }' > extra/gens.ncl
+$ load extra.declares-gens
 ```
 
 ```scrut
@@ -3376,7 +2796,7 @@ A registry's manifest declares a git registry as `gens.ncl` does. Here `bolts` t
 `threads`, each in a repository of its own.
 
 ```scrut
-$ mkdir threads bolts shelf && echo '{ size = 4 }' > threads/main.ncl
+$ load threads
 ```
 
 ```scrut
@@ -3384,11 +2804,7 @@ $ git -C threads init -q -b main && git -C threads add . && git -C threads commi
 ```
 
 ```scrut
-$ echo "{ registries.threads.git = \"$PWD/threads\" }" > bolts/gens.ncl
-```
-
-```scrut
-$ echo 'let threads = import threads in { bolts = { bolts = { size | default = threads.size, outputs = { "bolts.toml" = { size = bolts.size } } } } }' > bolts/main.ncl
+$ load bolts
 ```
 
 ```scrut
@@ -3396,11 +2812,7 @@ $ git -C bolts init -q -b main && git -C bolts add . && git -C bolts commit -qm 
 ```
 
 ```scrut
-$ cat > shelf/gens.ncl <<NCL
-> let bolts = import bolts in
-> { registries.bolts.git = "$PWD/bolts" }
-> & bolts.bolts
-> NCL
+$ load shelf
 ```
 
 ```scrut
@@ -3411,7 +2823,9 @@ bolts.toml#size: created 4, bolts default
 The lock pins it under the path of names leading to it.
 
 ```scrut
-$ sed -n '/registries/,$p' shelf/gens.lock
+$ cat shelf/gens.lock
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
   registries = {
     bolts = {
       git = "*/bolts", (glob)
@@ -3432,7 +2846,7 @@ $ gens -C shelf sync --check
 A sync keeps that pin too, and updating `bolts` moves the pins of the registries it imports.
 
 ```scrut
-$ echo '{ size = 5 }' > threads/main.ncl && git -C threads commit -qam wider && gens -C shelf sync
+$ load threads.size-5 && git -C threads commit -qam wider && gens -C shelf sync
 ```
 
 ```scrut
@@ -3449,21 +2863,7 @@ bolts.toml#size: 4 → 5, bolts default
 One source is fetched once, so two registries asking for it at different revisions conflict.
 
 ```scrut
-$ mkdir nuts rack && echo "{ registries.threads = { git = \"$PWD/threads\", tag = \"v1\" } }" > nuts/gens.ncl
-```
-
-```scrut
-$ sed 's/bolts/nuts/g' bolts/main.ncl > nuts/main.ncl
-```
-
-```scrut
-$ cat > rack/gens.ncl <<NCL
-> let bolts = import bolts in
-> let nuts = import nuts in
-> { registries = { bolts.git = "$PWD/bolts", nuts.path = "../nuts" } }
-> & bolts.bolts
-> & nuts.nuts
-> NCL
+$ load nuts && load rack
 ```
 
 ```scrut
@@ -3475,21 +2875,33 @@ error: registries bolts/threads and nuts/threads are one source at different rev
 A registry `gens.ncl` declares serves every registry importing its source.
 
 ```scrut
-$ perl -pi -e "s{nuts.path}{threads = { git = \"$PWD/threads\", tag = \"v1\" }, nuts.path}" rack/gens.ncl && gens -C rack sync
+$ load rack.own-threads && gens -C rack sync
 bolts.toml#size: created 4, bolts default
 nuts.toml#size: created 4, nuts default
 ```
 
 ```scrut
-$ grep -E '^    [^ }]' rack/gens.lock
+$ cat rack/gens.lock
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
+  registries = {
     bolts = {
+      git = "https://git.test/bolts",
+      commit = "419b5d8f47cdc6843690e698ceb39d91aaba6edc",
+    },
     threads = {
+      git = "https://git.test/threads",
+      tag = "v1",
+      commit = "4d3c62469c0792c62568742704ce8fa3ba4ae2d9",
+    },
+  },
+}
 ```
 
 Two registries may import each other.
 
 ```scrut
-$ echo "{ registries.bolts.git = \"$PWD/bolts\" }" > threads/gens.ncl && git -C threads add gens.ncl && git -C threads commit -qm bolts
+$ load threads.imports-bolts && git -C threads add gens.ncl && git -C threads commit -qm bolts
 ```
 
 ```scrut
@@ -3501,7 +2913,7 @@ bolts/threads: [0-9a-f]{7} → [0-9a-f]{7} (regex)
 A `path` in a git registry stays inside its repository.
 
 ```scrut
-$ echo '{ registries.nuts.path = "../nuts" }' > threads/gens.ncl && git -C threads commit -qam nuts && gens -C shelf update 2>&1
+$ load threads.outside && git -C threads commit -qam nuts && gens -C shelf update 2>&1
 error: registry bolts/threads/nuts: `path` leaves the repository; a `git` registry names another
 [1]
 ```
@@ -3510,25 +2922,11 @@ One directory of a repository is one registry, however its path is written and h
 registries importing it lie.
 
 ```scrut
-$ mkdir -p bins/in/two trays && echo '{ size = 4 }' > bins/in/two/main.ncl && git -C bins init -q -b main && git -C bins add . && git -C bins commit -qm bins
+$ load bins && git -C bins init -q -b main && git -C bins add . && git -C bins commit -qm bins
 ```
 
 ```scrut
-$ for tray in low mid top; do mkdir -p trays/$tray/base && echo "{ registries.base.path = \"base\" }" > trays/$tray/gens.ncl && echo "let base = import base in { $tray = { $tray = { size | default = base.size, outputs = { \"$tray.toml\" = { size = $tray.size } } } } }" > trays/$tray/main.ncl && echo 'let bins = import bins in { size = bins.size }' > trays/$tray/base/main.ncl && echo "{ registries.bins = { git = \"$PWD/bins\", dir = \"in//two\" } }" > trays/$tray/base/gens.ncl; done
-```
-
-```scrut
-$ echo "{ registries.base = { git = \"$PWD/bins\", dir = \"in/two\" } }" > trays/low/gens.ncl
-```
-
-```scrut
-$ cat > trays/gens.ncl <<NCL
-> let low = import low in
-> let mid = import mid in
-> let top = import top in
-> { registries = { low.path = "low", mid.path = "mid", top.path = "top" } }
-> & low.low & mid.mid & top.top
-> NCL
+$ load trays
 ```
 
 ```scrut
@@ -3541,7 +2939,7 @@ top.toml#size: created 4, top default
 So two revisions of it conflict, whatever the spelling.
 
 ```scrut
-$ perl -pi -e 's{dir = }{tag = "v1", dir = }' trays/top/base/gens.ncl && gens -C trays sync 2>&1
+$ load trays.tagged && gens -C trays sync 2>&1
 error: registries low/base and top/base/bins are one source at different revisions, the default branch and tag v1
 [1]
 ```
@@ -3549,16 +2947,25 @@ error: registries low/base and top/base/bins are one source at different revisio
 A pin holds for every spelling, and the lock keeps the one it was written with.
 
 ```scrut
-$ mkdir tray && echo "{ registries.bins = { git = \"$PWD/bins\", dir = \"in//two\" } }" > tray/gens.ncl && gens -C tray sync && cp tray/gens.lock tray/first.lock && grep dir tray/gens.lock
+$ load tray && gens -C tray sync && cp tray/gens.lock tray/first.lock && cat tray/gens.lock
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
+  registries = {
+    bins = {
+      git = "https://git.test/bins",
       dir = "in//two",
+      commit = "badcd4fd9b37f6a2a2d056c3081fb6c2950118b9",
+    },
+  },
+}
 ```
 
 ```scrut
-$ echo '{ size = 5 }' > bins/in/two/main.ncl && git -C bins commit -qam wider && gens -C tray sync --check && gens -C tray sync && cmp tray/gens.lock tray/first.lock
+$ load bins.size-5 && git -C bins commit -qam wider && gens -C tray sync --check && gens -C tray sync && cmp tray/gens.lock tray/first.lock
 ```
 
 ```scrut
-$ perl -pi -e 's{in//two}{in/two}' tray/gens.ncl && gens -C tray sync --check && cmp tray/gens.lock tray/first.lock
+$ load tray.one-slash && gens -C tray sync --check && cmp tray/gens.lock tray/first.lock
 ```
 
 ## Outputs beyond a literal record
@@ -3568,22 +2975,7 @@ expression adds, an `if` beside the literal or a second definition of `outputs`,
 from the package's `outputs`, and the literal's values keep their references.
 
 ```scrut
-$ mkdir beyond
-```
-
-```scrut
-$ cat > beyond/gens.ncl <<'NCL'
-> let dist = true in
-> {
->   tool = {
->     width | default = 90,
->     outputs =
->       { "rustfmt.toml" = { max_width = tool.width } }
->       & (if dist then { "dist.toml" = { ci = "github" } } else {}),
->   }
->   & (if dist then { outputs."extra.toml" = { on = true } } else {}),
-> }
-> NCL
+$ load beyond
 ```
 
 ```scrut
@@ -3599,31 +2991,7 @@ A package whose data is a file's whole content names itself in `outputs`. Its `i
 stay out of the file, which holds a field of those names only below the top.
 
 ```scrut
-$ mkdir -p itself/tools/ruff && echo '{ name = "tools", packages.ruff = "ruff" }' > itself/tools/gens.ncl
-```
-
-```scrut
-$ cat > itself/tools/ruff/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   ruff =
->     gens.defaults { line-length = 100, lint.outputs = ["E"] }
->     & {
->       target-version | default = "py%{ruff.inputs.python}",
->       inputs.python | default = "313",
->       outputs."ruff.toml" = ruff,
->     },
-> }
-> NCL
-```
-
-```scrut
-$ cat > itself/gens.ncl <<'NCL'
-> let tools = import tools in
-> { registries.tools.path = "tools" }
-> & tools.ruff
-> & { ruff = { line-length = 88, inputs.python = "314" } }
-> NCL
+$ load itself
 ```
 
 ```scrut
@@ -3648,17 +3016,7 @@ A `null` is written where the file's format has one: a YAML trigger without sett
 GitHub's `pull_request:`.
 
 ```scrut
-$ mkdir nulls
-```
-
-```scrut
-$ cat > nulls/gens.ncl <<'NCL'
-> {
->   ci.outputs.".github/workflows/ci.yml" = {
->     on = { pull_request = null, push.branches = ["main"] },
->   },
-> }
-> NCL
+$ load nulls
 ```
 
 ```scrut
@@ -3682,33 +3040,7 @@ A comment written beside a value in a YAML or TOML data file goes with the value
 gens writes: the comment ending the value's line, and the comment lines above it.
 
 ```scrut
-$ mkdir commented
-```
-
-```scrut
-$ cat > commented/steps.yml <<'YAML'
-> # the workflow's name
-> name: ci # shown in the checks
-> steps:
->   # check out without credentials
->   - uses: actions/checkout@aaa # v4.3.0
->     with:
->       persist-credentials: false
->   - run: "mise run check" # the gate
-> YAML
-```
-
-```scrut
-$ cat > commented/gens.ncl <<'NCL'
-> let gens = import gens in
-> let data = import "steps.yml" in
-> {
->   ci.outputs.".github/workflows/ci.yml" = {
->     name = data.name,
->     jobs.gate.steps = gens.freeze data.steps,
->   },
-> }
-> NCL
+$ load commented
 ```
 
 ```scrut
@@ -3741,7 +3073,7 @@ A value the project overrides carries no comment from the data file, and gens ta
 one it wrote.
 
 ```scrut
-$ sed -i.bak 's|name = data.name|name = "release"|' commented/gens.ncl
+$ load commented.own-name
 ```
 
 ```scrut
@@ -3758,17 +3090,7 @@ jobs:
 A TOML data file's comments come along the same way.
 
 ```scrut
-$ cat > commented/rust-lints.toml <<'TOML'
-> [rust]
-> # never in this crate
-> unsafe_code = "forbid" # see SECURITY.md
-> TOML
-```
-
-```scrut
-$ cat >> commented/gens.ncl <<'NCL'
-> & { lints.outputs."lints.toml" = (import "rust-lints.toml") }
-> NCL
+$ load commented.toml-lints
 ```
 
 ```scrut
@@ -3786,12 +3108,7 @@ unsafe_code = "forbid" # see SECURITY.md
 A `.json` file is strict JSON and takes no comments; a `.jsonc` file takes them as `//` lines.
 
 ```scrut
-$ cat >> commented/gens.ncl <<'NCL'
-> & {
->   json.outputs."strict.json" = { name = data.name },
->   jsonc.outputs."loose.jsonc" = { name = data.name },
-> }
-> NCL
+$ load commented.json
 ```
 
 ```scrut
@@ -3815,34 +3132,7 @@ Adopting a file gens did not write takes over the comment ending a value's line 
 file ends that line with one, so a pin's version comment follows the new pin.
 
 ```scrut
-$ mkdir -p pinned/.github/workflows
-```
-
-```scrut
-$ cat > pinned/steps.yml <<'YAML'
-> steps:
->   - uses: jdx/mise-action@222 # v5.4.0
->   - uses: actions/checkout@aaa # v4
-> YAML
-```
-
-```scrut
-$ cat > pinned/gens.ncl <<'NCL'
-> let gens = import gens in
-> let data = import "steps.yml" in
-> { ci.outputs.".github/workflows/ci.yml".jobs.gate.steps = gens.freeze data.steps }
-> NCL
-```
-
-```scrut
-$ cat > pinned/.github/workflows/ci.yml <<'YAML'
-> jobs:
->   gate:
->     # the gate
->     steps:
->       - uses: jdx/mise-action@111 # v5.3.0
->       - uses: actions/checkout@aaa # v4
-> YAML
+$ load pinned
 ```
 
 ```scrut
@@ -3863,18 +3153,7 @@ jobs:
 Adopting takes over a scalar standing where a table is declared, and the table replaces it.
 
 ```scrut
-$ mkdir reshaped && printf '[tools]\nrust = "1.100.1"\n' > reshaped/mise.toml
-```
-
-```scrut
-$ cat > reshaped/gens.ncl <<'NCL'
-> {
->   tools.outputs."mise.toml".tools.rust = {
->     version = "1.100.1",
->     components = ["clippy", "rustfmt"],
->   },
-> }
-> NCL
+$ load reshaped
 ```
 
 ```scrut

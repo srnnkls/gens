@@ -9,22 +9,15 @@ FILE` resolves the imports of the file's project to package roots, offline, and 
 the files whose change makes them stale. What gens generates is written to disk, so the server, and
 a definition into it, reads a file.
 
-A project merging a git registry, synced once, which pins and fetches it:
+A project merging a git registry, synced once, which pins and fetches it. It names the registry at
+`https://git.test/`, which git reads from the repository beside it:
 
 ```scrut
-$ cp -R "$registry/loqui" loqui-git && git -C loqui-git init -q -b main && git -C loqui-git add gens.ncl packages && git -C loqui-git commit -qm loqui
+$ git config --global url."$PWD/".insteadOf https://git.test/ && cp -R "$registry/loqui" loqui-git && git -C loqui-git init -q -b main && git -C loqui-git add gens.ncl packages && git -C loqui-git commit -qm loqui
 ```
 
 ```scrut
-$ printf '[package]\nname = "demo"\nversion = "0.1.0"\n' > "$project/Cargo.toml"
-```
-
-```scrut
-$ cat > "$project/gens.ncl" <<NCL
-> let loqui = import loqui in
-> { registries.loqui.git = "$PWD/loqui-git" }
-> & loqui.rust
-> NCL
+$ load project
 ```
 
 ```scrut
@@ -112,7 +105,7 @@ $ gens resolve "$(jq -r '.packages.top_level.loqui' answer.json)/packages/rust/m
 ```
 
 ```scrut
-$ mkdir -p elsewhere/.git && touch elsewhere/a.ncl && gens resolve elsewhere/a.ncl
+$ mkdir -p elsewhere/.git && load elsewhere && gens resolve elsewhere/a.ncl
 "NotHandled"
 ```
 
@@ -145,7 +138,7 @@ A `gens.ncl` that does not parse answers the same way, so its imports keep resol
 mended:
 
 ```scrut
-$ cp "$project/gens.ncl" gens.keep && echo '& {' >> "$project/gens.ncl" && gens resolve "$project/gens.ncl" 2> /dev/null | jq -r '(.packages.top_level | keys[]), (.watch | length > 0)'
+$ cp "$project/gens.ncl" gens.keep && load project.unfinished && gens resolve "$project/gens.ncl" 2> /dev/null | jq -r '(.packages.top_level | keys[]), (.watch | length > 0)'
 files
 gens
 glob
@@ -164,12 +157,12 @@ A registry file that does not parse, though nothing imports it, fails the resolu
 path registries `gens.ncl` declares are watched, so fixing the file asks again:
 
 ```scrut
-$ cp -R "$registry/loqui" loqui-path && cp "$project/gens.ncl" gens.keep && printf '& { registries.extra.path = "%s" }\n' "$(pwd -P)/loqui-path" >> "$project/gens.ncl" && gens -C "$project" sync > /dev/null && echo synced
+$ cp -R "$registry/loqui" loqui-path && cp "$project/gens.ncl" gens.keep && load project.path-registry && gens -C "$project" sync > /dev/null && echo synced
 synced
 ```
 
 ```scrut
-$ echo '{ x =' > loqui-path/packages/rust/scratch.ncl && gens resolve "$project/gens.ncl" 2> error.txt > broken.json; grep -c 'unexpected end of file' error.txt; jq -r --arg dir "$(pwd -P)/loqui-path" '(.watch | index($dir) != null), (.packages.top_level | has("loqui"))' broken.json
+$ load loqui-path.unfinished && gens resolve "$project/gens.ncl" 2> error.txt > broken.json; grep -c 'unexpected end of file' error.txt; jq -r --arg dir "$(pwd -P)/loqui-path" '(.watch | index($dir) != null), (.packages.top_level | has("loqui"))' broken.json
 1
 true
 true
@@ -182,7 +175,7 @@ $ mv gens.keep "$project/gens.ncl"
 `files`, `glob`, `paths` and `host` name the packages gens writes, so no registry takes those names:
 
 ```scrut
-$ cp "$project/gens.ncl" gens.keep && printf '& { registries.files.path = "%s" }\n' "$registry/loqui" >> "$project/gens.ncl" && gens -C "$project" sync 2>&1
+$ cp "$project/gens.ncl" gens.keep && load project.registry-files && gens -C "$project" sync 2>&1
 error: gens.ncl's registry files: `files` is a package gens writes for each project; name the registry otherwise
 [1]
 ```

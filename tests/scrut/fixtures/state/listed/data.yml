@@ -1,0 +1,4 @@
+steps:
+  - run: one
+  # by hand
+  - run: two

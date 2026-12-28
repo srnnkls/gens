@@ -1,0 +1,5 @@
+[hooks]
+postinstall = "npm ci"
+
+[tools]
+hk = "2.14.0"

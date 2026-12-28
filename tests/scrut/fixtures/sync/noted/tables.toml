@@ -1,0 +1,6 @@
+[redb]
+# the store alone opens it
+reason = "one writer"
+[regex]
+# slow to compile
+reason = "use memchr"

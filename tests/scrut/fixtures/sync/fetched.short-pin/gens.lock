@@ -1,0 +1,8 @@
+{
+  registries = {
+    loqui = {
+      git = "https://git.test/loqui-git",
+      commit = "1a77c26",
+    },
+  },
+}

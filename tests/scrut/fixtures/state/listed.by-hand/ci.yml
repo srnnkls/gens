@@ -1,0 +1,5 @@
+steps:
+  # mine
+  - run: one
+  # by hand
+  - run: two

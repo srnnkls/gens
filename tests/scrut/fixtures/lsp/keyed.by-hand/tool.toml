@@ -1,0 +1,6 @@
+[[rules]]
+id = "mine"
+
+[[rules]]
+id = "one"
+level = "warn"

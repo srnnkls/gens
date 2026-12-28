@@ -1,0 +1,6 @@
+jobs:
+  gate:
+    # the gate
+    steps:
+      - uses: jdx/mise-action@111 # v5.3.0
+      - uses: actions/checkout@aaa # v4

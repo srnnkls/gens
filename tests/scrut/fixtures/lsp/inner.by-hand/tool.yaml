@@ -1,0 +1,8 @@
+rules:
+  - id: mine
+  - id: one
+    on:
+      - path: tests
+        level: off
+      - path: src
+        level: warn

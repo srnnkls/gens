@@ -1,0 +1,6 @@
+{
+  // where lines end
+  "rulers": {
+    "column": 100, // the team's width
+  },
+}

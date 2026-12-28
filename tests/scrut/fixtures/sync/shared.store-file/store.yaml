@@ -1,0 +1,3 @@
+# the store's own database
+redb:
+  wrappers: [store]

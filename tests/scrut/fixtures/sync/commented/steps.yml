@@ -1,0 +1,8 @@
+# the workflow's name
+name: ci # shown in the checks
+steps:
+  # check out without credentials
+  - uses: actions/checkout@aaa # v4.3.0
+    with:
+      persist-credentials: false
+  - run: "mise run check" # the gate

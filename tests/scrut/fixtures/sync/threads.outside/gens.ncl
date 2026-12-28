@@ -1,0 +1,1 @@
+{ registries.nuts.path = "../nuts" }

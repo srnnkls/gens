@@ -1,0 +1,12 @@
+repos:
+  - repo: "https://ruff.test"
+    rev: v0.14.0
+    hooks:
+      - id: check
+        args:
+          - "--unsafe-fixes"
+        verbose: true
+      - id: mine # by hand
+      - id: format
+        stages:
+          - pre-push

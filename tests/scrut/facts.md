@@ -12,21 +12,7 @@ their paths alone, and `gens.facts` what the core library parses from them, as
 The `golang` registry's go package defaults its module to the fact.
 
 ```scrut
-$ mkdir -p golang/go && echo '{ name = "golang", packages.go = "go" }' > golang/gens.ncl
-```
-
-```scrut
-$ cat > golang/go/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   go =
->     gens.defaults { lint.timeout = "5m" }
->     & {
->       module | String | default = gens.facts.go.module,
->       outputs = { "golangci.json" = { prefix = go.module, timeout = go.lint.timeout } },
->     },
-> }
-> NCL
+$ load golang
 ```
 
 ## A fact a package defaults to
@@ -34,11 +20,7 @@ $ cat > golang/go/main.ncl <<'NCL'
 The module comes from `go.mod`, and lineage names where the package reads it.
 
 ```scrut
-$ mkdir app && cat > app/go.mod <<'MOD'
-> module example.com/app // the app
-> 
-> go 1.24
-> MOD
+$ load app
 ```
 
 ```scrut
@@ -49,14 +31,14 @@ golangci.json#timeout: created "5m", golang default
 ```
 
 ```scrut
-$ grep prefix app/golangci.json
-  "prefix": "example.com/app",
+$ jq -r .prefix app/golangci.json
+example.com/app
 ```
 
 A plain field in `gens.ncl` overrides the fact.
 
 ```scrut
-$ echo '& { go.module = "example.com/other" }' >> app/gens.ncl
+$ load app.other-module
 ```
 
 ```scrut
@@ -87,7 +69,7 @@ golangci.json#timeout: created "5m", golang default
 overrides it; gens refuses it.
 
 ```scrut
-$ sed -i.orig 's/{ lint.timeout = "5m" }/{ lint.timeout = "5m", module = gens.facts.go.module }/' golang/go/main.ncl
+$ load golang.module-fact
 ```
 
 ```scrut
@@ -97,7 +79,7 @@ error: registry golang: go/main.ncl: `gens.defaults` would read `gens.facts` eve
 ```
 
 ```scrut
-$ mv golang/go/main.ncl.orig golang/go/main.ncl
+$ load golang
 ```
 
 ## A registry's own facts
@@ -107,23 +89,7 @@ A registry reads any file of the project through `gens.files`, by a literal name
 project lacks is absent.
 
 ```scrut
-$ mkdir -p versioned/release && echo '{ name = "versioned", packages.release = "release" }' > versioned/gens.ncl
-```
-
-```scrut
-$ cat > versioned/release/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   release = {
->     version | String | default = std.string.trim (std.record.get_or "VERSION" "0.0.0" gens.files),
->     outputs = { "release.json" = { version = release.version } },
->   },
-> }
-> NCL
-```
-
-```scrut
-$ mkdir tool && echo 1.4.2 > tool/VERSION
+$ load versioned && load tool
 ```
 
 ```scrut
@@ -133,15 +99,15 @@ release.json#version: created "1.4.2", versioned default
 ```
 
 ```scrut
-$ grep version tool/release.json
-  "version": "1.4.2"
+$ jq -r .version tool/release.json
+1.4.2
 ```
 
 A name that leads out of the project, or a pattern gens cannot read, fails. gens tells of one at a
 time: files first, then `gens.glob`, then `gens.paths`.
 
 ```scrut
-$ mkdir leading && for read in 'gens.files."../VERSION"' 'gens.glob."/etc/*.md"' 'gens.paths."docs/***"' '[gens.paths."../*", gens.glob."docs/***"]' '[gens.paths."docs/***", gens.glob."../*"]'; do echo "let gens = import gens in { own.outputs.\"a.json\".a = $read }" > leading/gens.ncl && gens -C leading sync 2>&1; done
+$ for read in file-outside glob-outside paths-unreadable glob-before-paths glob-outside-first; do load "leading.$read" && gens -C leading sync 2>&1; done
 error: `files."../VERSION"`: gens reads files inside the project only
 error: `glob."/etc/*.md"`: gens reads files inside the project only
 error: `paths."docs/***"`: Pattern syntax error near position 7: wildcards are either regular `*` or recursive `**`
@@ -159,20 +125,7 @@ and path dependencies. Its `binaries` are the members building a binary. The `pr
 writes both.
 
 ```scrut
-$ mkdir -p probe/layout && echo '{ name = "probe", packages.layout = "layout" }' > probe/gens.ncl
-```
-
-```scrut
-$ cat > probe/layout/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   layout = {
->     outputs = {
->       "members.json" = { members = gens.facts.cargo.members, binaries = gens.facts.cargo.binaries },
->     },
->   },
-> }
-> NCL
+$ load probe
 ```
 
 The workspace globs `crates/*` but excludes `crates/skip` and `tools`, names `tools/kept`
@@ -180,80 +133,7 @@ literally, and `crates/alpha` depends on `libs/shared` by path. `tools/kept` bui
 `src/bin`, and so would `crates/skip`, were it a member.
 
 ```scrut
-$ mkdir -p ws/crates/alpha/src && touch ws/crates/alpha/src/lib.rs
-```
-
-```scrut
-$ cat > ws/crates/alpha/Cargo.toml <<'TOML'
-> [package]
-> name = "alpha"
-> version = "0.1.0"
-> edition = "2024"
-> TOML
-```
-
-```scrut
-$ mkdir -p ws/crates/skip/src && touch ws/crates/skip/src/main.rs
-```
-
-```scrut
-$ cat > ws/crates/skip/Cargo.toml <<'TOML'
-> [package]
-> name = "skip"
-> version = "0.1.0"
-> edition = "2024"
-> TOML
-```
-
-```scrut
-$ mkdir -p ws/tools/kept/src/bin && touch ws/tools/kept/src/lib.rs ws/tools/kept/src/bin/kept.rs
-```
-
-```scrut
-$ cat > ws/tools/kept/Cargo.toml <<'TOML'
-> [package]
-> name = "kept"
-> version = "0.1.0"
-> edition = "2024"
-> TOML
-```
-
-```scrut
-$ mkdir -p ws/libs/shared/src && touch ws/libs/shared/src/lib.rs
-```
-
-```scrut
-$ cat > ws/libs/shared/Cargo.toml <<'TOML'
-> [package]
-> name = "shared"
-> version = "0.1.0"
-> edition = "2024"
-> TOML
-```
-
-```scrut
-$ cat >> ws/crates/alpha/Cargo.toml <<'TOML'
-> 
-> [dependencies]
-> shared = { path = "../../libs/shared" }
-> TOML
-```
-
-```scrut
-$ cat > ws/Cargo.toml <<'TOML'
-> [workspace]
-> members = ["crates/*", "tools/kept"]
-> exclude = ["crates/skip", "tools"]
-> resolver = "3"
-> TOML
-```
-
-```scrut
-$ cat > ws/gens.ncl <<'NCL'
-> let probe = import probe in
-> { registries.probe.path = "../probe" }
-> & probe.layout
-> NCL
+$ load ws
 ```
 
 ```scrut
@@ -297,7 +177,7 @@ crates/sub/Cargo.toml
 still makes `crates/alpha` build a binary.
 
 ```scrut
-$ printf '\377' > ws/crates/alpha/src/main.rs && gens -C ws sync > /dev/null && jq -r '.binaries[]' ws/members.json
+$ load ws.not-text && gens -C ws sync > /dev/null && jq -r '.binaries[]' ws/members.json
 tools/kept/Cargo.toml
 crates/alpha/Cargo.toml
 ```
