@@ -722,7 +722,12 @@ LICENSE: replaced, signed default
 ```
 
 ```scrut
-$ tail -n 5 named/gens.ncl
+$ tail -n 10 named/gens.ncl
+& {
+  license = {
+    holder = "Bo Lin",
+  },
+}
 & {
   license = {
     year = "2027",
