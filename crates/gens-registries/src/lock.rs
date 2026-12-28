@@ -48,7 +48,7 @@ pub enum Resolution {
 
 impl Resolution {
     /// The same commit's resolution for a revision declared since, if that keeps the commit.
-    fn kept_for(&self, revision: &Revision) -> Option<Self> {
+    pub(crate) fn kept_for(&self, revision: &Revision) -> Option<Self> {
         match (self, revision) {
             (Self::Ref(named), Revision::Ref(asked)) => {
                 (named == asked).then(|| Self::Ref(asked.clone()))

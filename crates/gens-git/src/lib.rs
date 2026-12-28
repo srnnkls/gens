@@ -46,6 +46,14 @@ pub enum StoreError {
         /// What git says.
         why: SourceError,
     },
+    /// None of its version tags is in the range it is declared at.
+    #[error("registry {key}: {why}")]
+    Unmatched {
+        /// The registry.
+        key: RegistryKey,
+        /// Which versions there are.
+        why: SourceError,
+    },
     /// Its URL leads to a directory that is no repository.
     #[error("registry {key}: {url} is not a git repository")]
     NoRepository {
@@ -113,9 +121,13 @@ impl Store {
         let resolved = self
             .git
             .resolve(&request, ResolvePolicy::Refresh)
-            .map_err(|why| StoreError::Unresolved {
-                key: key.clone(),
-                why,
+            .map_err(|why| {
+                let key = key.clone();
+                if matches!(why, SourceError::NoMatchingVersion { .. }) {
+                    StoreError::Unmatched { key, why }
+                } else {
+                    StoreError::Unresolved { key, why }
+                }
             })?;
         let (resolution, commit) = match (&source.revision, resolved.revision) {
             (

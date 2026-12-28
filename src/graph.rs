@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use gens_git::Store;
+use gens_git::{Store, StoreError};
 use gens_nickel::{INDEX, MANIFEST, lock, manifest_in};
 use gens_project::Entry;
 use gens_registries::{
@@ -51,7 +51,15 @@ pub(crate) fn resolve(
     })?;
     loop {
         step = match step {
-            Step::Resolve { key, source, next } => next.resolved(store.current(&key, &source)?),
+            Step::Resolve { key, source, next } => match store.current(&key, &source) {
+                Ok(resolved) => next.resolved(resolved),
+                Err(StoreError::Unmatched { key, why }) => {
+                    return Err(next
+                        .unmatched()
+                        .map_or_else(|| StoreError::Unmatched { key, why }.into(), Into::into));
+                }
+                Err(error) => return Err(error.into()),
+            },
             Step::CheckOut {
                 key,
                 url,
