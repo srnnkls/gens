@@ -102,8 +102,9 @@ into a store every project shares: one read-only directory per commit under
 `$XDG_CACHE_HOME/gens/sources`. A sync keeps every pin that still fits `gens.ncl`, though a branch
 moves on or a newer tag comes into a range; a range edited to another that allows the pinned tag
 keeps the pin too, and any other change of the revision pins anew. `gens update [NAME…]` moves
-pins to their revisions' current commits, a range's to its newest tag. gens fetches through
-[phora](https://github.com/srnnkls/phora)'s git mirrors, shared with a system phora.
+pins to their revisions' current commits, a range's to its newest tag, and names a newer version
+that `gens.ncl` leaves out: `loqui: 003becd (v0.6.0) is current; v0.7.0 is available`. gens fetches
+through [phora](https://github.com/srnnkls/phora)'s git mirrors, shared with a system phora.
 `--registry NAME=DIR` stands in a local directory for a registry, for one run, without
 fetching it or touching its pin.
 

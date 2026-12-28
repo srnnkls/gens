@@ -32,11 +32,13 @@ impl VersionRange {
     /// Whether a tag is a version in the range, as `0.3.1` or `v0.3.1`.
     #[must_use]
     pub fn allows(&self, tag: &str) -> bool {
-        tag.strip_prefix('v')
-            .unwrap_or(tag)
-            .parse::<Version>()
-            .is_ok_and(|version| self.allowed.matches(&version))
+        tagged(tag).is_some_and(|version| self.allowed.matches(&version))
     }
+}
+
+/// The version a tag names, as `0.3.1` or `v0.3.1`.
+pub(crate) fn tagged(tag: &str) -> Option<Version> {
+    tag.strip_prefix('v').unwrap_or(tag).parse().ok()
 }
 
 impl FromStr for VersionRange {

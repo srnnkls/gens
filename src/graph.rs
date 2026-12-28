@@ -85,7 +85,8 @@ fn contents(key: &RegistryKey, dir: &Path) -> Result<Contents> {
 }
 
 /// Moves the pins of the named registries `gens.ncl` declares, and of the registries they
-/// import, or every pin when none is named, to what their revisions resolve to now.
+/// import, or every pin when none is named, to what their revisions resolve to now. Names a
+/// newer version of a registry `gens.ncl` declares, which only an edit there takes.
 pub(crate) fn update(
     root: &Path,
     declared: BTreeMap<RegistryName, Registry>,
@@ -94,7 +95,23 @@ pub(crate) fn update(
     let scope = Scope::of(names, &declared)?;
     let before = lock::read(root)?.unwrap_or_default();
     let graph = resolve(root, declared, BTreeMap::new(), Pins::Move(scope.clone()))?;
-    Ok(graph.moved(&before, &scope))
+    let pins = lock::read(root)?.unwrap_or_default();
+    let store = Store::new(cache::store()?)?;
+    let versioned = |key: &RegistryKey| {
+        pins.get(key)
+            .filter(|pin| graph.declares(key) && pin.resolved.version().is_some())
+    };
+    graph
+        .moved(&before, &scope)
+        .into_iter()
+        .map(|moved| {
+            let newest = match versioned(&moved.key) {
+                Some(pin) => store.newest(&moved.key, &pin.url)?,
+                None => None,
+            };
+            Ok(moved.beside(newest))
+        })
+        .collect()
 }
 
 /// The name a registry's manifest gives it. A git registry is fetched for it, without pinning it.

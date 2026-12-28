@@ -101,6 +101,7 @@ impl Graph {
                     key: key.clone(),
                     from: before.get(key).map(|pin| pin.resolved.clone()),
                     to: found.resolved.clone()?,
+                    newer: None,
                 })
             })
             .collect()

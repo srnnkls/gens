@@ -145,6 +145,26 @@ impl Store {
         })
     }
 
+    /// The tag of a repository's newest version, prereleases aside; none where no tag is one.
+    ///
+    /// # Errors
+    /// The repository cannot be reached.
+    pub fn newest(&self, key: &RegistryKey, url: &GitUrl) -> Result<Option<String>, StoreError> {
+        let request = request(key, url, RevisionSpec::Version("*".parse()?))?;
+        fs::create_dir_all(&self.mirrors)?;
+        match self.git.resolve(&request, ResolvePolicy::Refresh) {
+            Ok(resolved) => match resolved.revision {
+                ResolvedRevision::Version { tag, commit: _ } => Ok(Some(tag)),
+                ResolvedRevision::Commit(_) | ResolvedRevision::WorktreeHead(_) => Ok(None),
+            },
+            Err(SourceError::NoMatchingVersion { .. }) => Ok(None),
+            Err(why) => Err(StoreError::Unresolved {
+                key: key.clone(),
+                why,
+            }),
+        }
+    }
+
     /// A commit's directory, if the store holds it.
     #[must_use]
     pub fn held(&self, commit: &Commit) -> Option<PathBuf> {
