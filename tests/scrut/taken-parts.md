@@ -10,46 +10,13 @@ an entry merged whole.
 The entry's hk package is a part: a file that names its own fields and not itself.
 
 ```scrut
-$ mkdir -p loqui/git app && echo '{ name = "loqui", packages.git = "git" }' > loqui/gens.ncl
-```
-
-```scrut
-$ cat > loqui/git/main.ncl <<'NCL'
-> { hk = import "hk.ncl", merges = { squash | default = true, outputs."merges.json" = { squash = merges.squash } } }
-> & { limits = { depth | default = 3 } }
-> NCL
-```
-
-```scrut
-$ cat > loqui/git/hk.ncl <<'NCL'
-> let gens = import gens in
-> {
->   inputs.shell | String,
->   mise = gens.defaults { tools.hk = "2.14.0", hooks.postinstall = "hk install" },
->   gate | default = "strict",
->   steps = gens.defaults { fmt.check = "mise fmt --check" },
->   outputs =
->     let checks = std.record.values steps in
->     {
->       "mise.toml" = mise,
->       "hk.json" = { include gate, shell = inputs.shell, steps = gens.freeze checks },
->       "hk.pkl" = "%{gate}: %{std.serialize 'Json checks}\n",
->     },
-> }
-> NCL
+$ load loqui
 ```
 
 ## Its credit
 
 ```scrut
-$ cat > app/gens.ncl <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.path = "../loqui" }
-> & {
->   hk = loqui.git.hk & { inputs.shell = "bash", gate = "loose" },
->   merges = loqui.git.merges,
-> }
-> NCL
+$ load app
 ```
 
 ```scrut
@@ -117,14 +84,7 @@ merges.json#squash = true
 A package of the project's own has no registry behind it.
 
 ```scrut
-$ mkdir own && cat > own/gens.ncl <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.path = "../loqui" }
-> & {
->   merges = loqui.git.merges,
->   own = { v = 1, outputs."own.json" = { v = own.v } },
-> }
-> NCL
+$ load own
 ```
 
 ```scrut
@@ -138,11 +98,7 @@ own.json#v: created 1, from no registry entry
 The registry stays behind it, also beside the entry merged whole.
 
 ```scrut
-$ mkdir named && cat > named/gens.ncl <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.path = "../loqui" }
-> & { hooks = loqui.git.hk & { inputs.shell = "bash", gate = "loose" } }
-> NCL
+$ load named
 ```
 
 ```scrut
@@ -164,17 +120,12 @@ mise.toml#tools.hk = "2.14.0"
 ```
 
 ```scrut
-$ sed -i.bak 's/hk install/npm ci/' named/mise.toml && gens -C named sync --keep
+$ load named.npm && gens -C named sync --keep
 mise.toml#hooks.postinstall: kept in gens.ncl as hooks.mise.hooks.postinstall
 ```
 
 ```scrut
-$ mkdir both && cat > both/gens.ncl <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.path = "../loqui", hk.inputs.shell = "bash" }
-> & loqui.git
-> & { crawl = loqui.git.limits & { outputs."crawl.json" = { depth = crawl.depth } } }
-> NCL
+$ load both
 ```
 
 ```scrut
@@ -188,17 +139,13 @@ Taken out, it goes on writing the registry's value whatever `gens.ncl` sets besi
 nothing for `--keep` to write, under its own name or another.
 
 ```scrut
-$ mkdir frozen && taken() { printf '%s\n' 'let loqui = import loqui in' '{ registries.loqui.path = "../loqui" }' "& $1" > frozen/gens.ncl && echo '{ "squash": false }' > frozen/merges.json && gens -C frozen sync --keep 2>&1; cat frozen/merges.json; }
-```
-
-```scrut
-$ taken '{ merges = loqui.git.merges }'
+$ load frozen && gens -C frozen sync --keep 2>&1; cat frozen/merges.json
 merges.json#squash: conflict, false set outside gens; gens would write true, loqui default; --replace replaces it
 { "squash": false }
 ```
 
 ```scrut
-$ taken '{ rules = loqui.git.merges }'
+$ load frozen.other-name && gens -C frozen sync --keep 2>&1; cat frozen/merges.json
 merges.json#squash: conflict, false set outside gens; gens would write true, loqui default; --replace replaces it
 { "squash": false }
 ```
@@ -208,11 +155,7 @@ merges.json#squash: conflict, false set outside gens; gens would write true, loq
 A name in a part's `outputs` is the part's own field, so `--keep` writes the value there.
 
 ```scrut
-$ mkdir held && printf '[hooks]\npostinstall = "npm ci"\n' > held/mise.toml && cat > held/gens.ncl <<'NCL'
-> let loqui = import loqui in
-> { registries.loqui.path = "../loqui", hk.inputs.shell = "bash" }
-> & loqui.git
-> NCL
+$ load held
 ```
 
 ```scrut
@@ -270,64 +213,40 @@ settings beside it or without. A package that holds itself in what it writes is 
 also where another entry took it from its file.
 
 ```scrut
-$ mkdir -p tools/{ruff,again,held} whole && cat > tools/gens.ncl <<'NCL'
-> { name = "tools", packages = { ruff = "ruff", again = "again", held = "held" } }
-> NCL
+$ load tools
 ```
 
 ```scrut
-$ cat > tools/ruff/main.ncl <<'NCL'
-> let gens = import gens in
-> { needed | String, ruff = gens.defaults { line-length = 100 } & { outputs = { "ruff.toml" = ruff } } }
-> NCL
-```
-
-```scrut
-$ echo '{ ruff = (import "../ruff/main.ncl").ruff }' > tools/again/main.ncl && cat > tools/held/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   ty =
->     gens.defaults { rules.all = "error" }
->     & { held | default = { by = [ty] }, outputs = { "ty.toml" = ty } },
-> }
-> NCL
-```
-
-```scrut
-$ takes() { printf 'let tools = import tools in\n{ registries.tools.path = "../tools" }\n& %s\n' "$1" > whole/gens.ncl && gens -C whole sync 2>&1; }
-```
-
-```scrut
-$ takes '{ ruff = tools.ruff.ruff }' && cat whole/ruff.toml
+$ load whole && gens -C whole sync 2>&1 && cat whole/ruff.toml
 ruff.toml#line-length: created 100, tools default
 line-length = 100
 ```
 
 ```scrut
-$ takes '{ ruff = tools.ruff.ruff & { line-length = 120 } }' && cat whole/ruff.toml
+$ load whole.wider && gens -C whole sync 2>&1 && cat whole/ruff.toml
 line-length = 100
 ```
 
 ```scrut
-$ takes 'tools.again'
+$ load whole.again && gens -C whole sync 2>&1
 error: ruff holds itself without end, at ruff.outputs."ruff.toml".outputs."ruff.toml".outputs."ruff.toml"…
 [1]
 ```
 
 ```scrut
-$ takes 'tools.held'
+$ load whole.held && gens -C whole sync 2>&1
 error: ty holds itself without end, at ty.outputs."ty.toml".held.by."0".held…
 [1]
 ```
 
 ```scrut
-$ takes '{ ty = tools.held.ty }'
+$ load whole.held-field && gens -C whole sync 2>&1
 error: ty holds itself without end, at ty.outputs."ty.toml".held.by."0".held…
 [1]
 ```
 
 ```scrut
-$ takes 'tools.held & { ty.held = "nothing" }' && cat whole/ty.toml
+$ load whole.not-held && gens -C whole sync 2>&1 && cat whole/ty.toml
 ruff.toml#line-length: removed 100, tools default
 ty.toml#held: created "nothing", set in gens.ncl:3
 ty.toml#rules.all: created "error", set through the package, from values the project sets

@@ -1,0 +1,2 @@
+amends "package://example/hk@1#/Config.pkl"
+python = "%{python}"

@@ -10,26 +10,7 @@ it and merging packages from it, then syncs. Run again, it appends more packages
 The `tools` registry names itself in its `gens.ncl` and holds two entries in its `main.ncl`.
 
 ```scrut
-$ mkdir -p tools && echo '{ name = "tools" }' > tools/gens.ncl
-```
-
-```scrut
-$ cat > tools/main.ncl <<'NCL'
-> {
->   format = {
->     rustfmt = {
->       width | default = 90,
->       outputs = { "rustfmt.toml" = { max_width = rustfmt.width } },
->     },
->   },
->   taplo = {
->     taplo = {
->       indent | default = "  ",
->       outputs = { "taplo.toml" = { formatting = { indent_string = taplo.indent } } },
->     },
->   },
-> }
-> NCL
+$ load tools
 ```
 
 ## A new project
@@ -170,8 +151,17 @@ let loqui = import loqui in
 ```
 
 ```scrut
-$ grep -c 'commit =' fetched/gens.lock
-1
+$ cat fetched/gens.lock
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
+  registries = {
+    loqui = {
+      git = "*/loqui-git", (glob)
+      branch = "main",
+      commit = "[0-9a-f]{40}", (regex)
+    },
+  },
+}
 ```
 
 `--version` declares the versions to take the newest tag of, for `init` alone; elsewhere it prints
@@ -183,11 +173,29 @@ rustfmt.toml#use_try_shorthand: created true, loqui default
 ```
 
 ```scrut
-$ grep -E 'git|version = "0.3' ranged/gens.ncl && grep -E 'version|tag' ranged/gens.lock
+$ cat ranged/gens.ncl ranged/gens.lock
+let loqui = import loqui in
+{
+  gens = "*", (glob)
+  registries = {
+    loqui = {
       git = "*/loqui-git", (glob)
       version = "0.3",
+    },
+  },
+}
+& loqui.rust
+# Written by gens: the commit each git registry is pinned to. `gens update` moves pins.
+{
+  registries = {
+    loqui = {
+      git = "*/loqui-git", (glob)
       version = "0.3",
       tag = "v0.3.0",
+      commit = "[0-9a-f]{40}", (regex)
+    },
+  },
+}
 ```
 
 ```scrut
@@ -212,7 +220,7 @@ rustfmt.toml#use_try_shorthand: created true, loqui default
 ```
 
 ```scrut
-$ perl -pi -e 's/name = "loqui"/name = "lingua"/' moving/loqui/gens.ncl && git -C moving/loqui commit -qm lingua gens.ncl
+$ load moving && git -C moving/loqui commit -qm lingua gens.ncl
 ```
 
 ```scrut
@@ -263,7 +271,7 @@ error: `main` is not a commit id, 40 or 64 hex digits
 A registry whose manifest gives no name is refused.
 
 ```scrut
-$ mkdir nameless && echo '{ format = {} }' > nameless/main.ncl
+$ load nameless
 ```
 
 ```scrut
@@ -279,34 +287,7 @@ package declares other values: each value, or file written whole, becomes an ove
 `gens.ncl` at the path its package defines it at, and gens records it as its own.
 
 ```scrut
-$ mkdir -p styled/style && echo '{ name = "styled", packages.style = "style" }' > styled/gens.ncl
-```
-
-```scrut
-$ cat > styled/style/main.ncl <<'NCL'
-> {
->   rustfmt = {
->     width | default = 90,
->     tabs | default = false,
->     notes | default = "Formatted by gens.\n",
->     outputs = {
->       "rustfmt.toml" = { max_width = rustfmt.width, hard_tabs = rustfmt.tabs },
->       "NOTES.md" = rustfmt.notes,
->     },
->   },
-> }
-> NCL
-```
-
-```scrut
-$ mkdir existing && echo mine > existing/NOTES.md
-```
-
-```scrut
-$ cat > existing/rustfmt.toml <<'TOML'
-> max_width = 100
-> hard_tabs = true
-> TOML
+$ load styled && load existing
 ```
 
 ```scrut
@@ -332,15 +313,7 @@ $ tail -n 8 existing/gens.ncl
 A `.jsonc` file's comments and trailing commas do not keep its values from being kept.
 
 ```scrut
-$ mkdir -p tidy/editor noted && echo '{ name = "tidy", packages.editor = "editor" }' > tidy/gens.ncl
-```
-
-```scrut
-$ echo '{ editor = { ruler | default = 80, outputs = { "settings.jsonc" = { ruler = editor.ruler } } } }' > tidy/editor/main.ncl
-```
-
-```scrut
-$ printf '{\n  // as the team agreed\n  "ruler": 100,\n}\n' > noted/settings.jsonc
+$ load tidy && load noted
 ```
 
 ```scrut
@@ -365,7 +338,7 @@ $ tail -n 5 noted/gens.ncl && cat noted/settings.jsonc
 Any other flag leaves `gens.ncl` without an override.
 
 ```scrut
-$ for settle in adopt merge replace; do mkdir "$settle" && echo '{ "ruler": 100 }' > "$settle/settings.jsonc" && gens -C "$settle" init --path ../tidy editor "--$settle" 2>&1; tail -n 1 "$settle/gens.ncl"; done
+$ for settle in adopt merge replace; do cp -R "$fixtures/ruled" "$settle" && gens -C "$settle" init --path ../tidy editor "--$settle" 2>&1; tail -n 1 "$settle/gens.ncl"; done
 gens.ncl: created
 settings.jsonc#ruler: conflict, 100 set outside gens; gens would write 80, tidy default; --keep keeps it, --replace replaces it
 & tidy.editor
@@ -439,22 +412,7 @@ A `gens.ncl` naming its registry and entries is a registry's manifest and, evalu
 declaration: the project imports itself by its own name.
 
 ```scrut
-$ mkdir -p own/format
-```
-
-```scrut
-$ cat > own/format/main.ncl <<'NCL'
-> { rustfmt = { width | default = 90, outputs = { "rustfmt.toml" = { max_width = rustfmt.width } } } }
-> NCL
-```
-
-```scrut
-$ cat > own/gens.ncl <<'NCL'
-> let own = import own in
-> { name = "own", gens = "0.1", packages.format = "format" }
-> & own.format
-> & { rustfmt.width = 80 }
-> NCL
+$ load own
 ```
 
 ```scrut
@@ -471,21 +429,11 @@ An entry the project does not merge stays out of what the registry writes, even 
 declares every package it adds to.
 
 ```scrut
-$ mkdir -p apart/format apart/tabs
+$ load apart
 ```
 
 ```scrut
-$ cat > apart/format/main.ncl <<'NCL'
-> { fmt = { options = { width | default = 90 }, outputs = { "fmt.json" = std.serialize 'Json fmt.options } } }
-> NCL
-```
-
-```scrut
-$ echo '{ fmt.options.tabs | default = true }' > apart/tabs/main.ncl
-```
-
-```scrut
-$ printf 'let apart = import apart in\n{ name = "apart", gens = "0.1", packages = { format = "format", tabs = "tabs" } }\n& apart.format\n' > apart/gens.ncl && gens -C apart sync
+$ gens -C apart sync
 fmt.json: created, apart default
 ```
 
@@ -495,18 +443,7 @@ A package declares a value without a default by its contract alone, and describe
 `doc`; leaving it out fails, listing each such value with its description.
 
 ```scrut
-$ mkdir -p need/go module && echo '{ name = "need", packages.go = "go" }' > need/gens.ncl
-```
-
-```scrut
-$ cat > need/go/main.ncl <<'NCL'
-> {
->   go = {
->     module | String | doc "The Go module path, as example.com/app",
->     outputs = { "golangci.json" = { prefix = go.module } },
->   },
-> }
-> NCL
+$ mkdir module && load need
 ```
 
 ```scrut
@@ -540,25 +477,7 @@ the files, written once. The project's value is the package's input, so lineage 
 registry.
 
 ```scrut
-$ mkdir -p legal/license && echo '{ name = "legal", packages.license = "license" }' > legal/gens.ncl
-```
-
-```scrut
-$ cat > legal/license/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   license = {
->     id | std.contract.Sequence [std.enum.TagOrString, [| 'MIT, 'Apache2 |]],
->     holder | String,
->     outputs =
->       license.id
->       |> match {
->         'MIT => { "LICENSE" | gens.Seed = "MIT License, %{license.holder}\n" },
->         'Apache2 => { "LICENSE" | gens.Seed = "Apache License 2.0, %{license.holder}\n" },
->       },
->   },
-> }
-> NCL
+$ load legal
 ```
 
 ```scrut
@@ -578,32 +497,7 @@ Packages add to a record another package renders into one file: here each langua
 layer of `hooks.txt`, which the `common` package writes from the merged record.
 
 ```scrut
-$ mkdir -p layered/common layered/rust layered/python
-```
-
-```scrut
-$ cat > layered/gens.ncl <<'NCL'
-> { name = "layered", packages = { common = "common", rust = "rust", python = "python" } }
-> NCL
-```
-
-```scrut
-$ cat > layered/common/main.ncl <<'NCL'
-> {
->   hooks = {
->     layers | default = {},
->     outputs = { "hooks.txt" = std.string.join "\n" (std.record.fields hooks.layers) ++ "\n" },
->   },
-> }
-> NCL
-```
-
-```scrut
-$ echo '{ rust = {}, hooks.layers.rust | default = true }' > layered/rust/main.ncl
-```
-
-```scrut
-$ echo '{ python = {}, hooks.layers.python | default = true }' > layered/python/main.ncl
+$ load layered
 ```
 
 ```scrut
@@ -626,20 +520,7 @@ A value marked `gens.Init` defaults to what `gens init` reads of the host throug
 lineage credits the registry, and a seeded file stays seeded.
 
 ```scrut
-$ mkdir -p signed/license && echo '{ name = "signed", packages.license = "license" }' > signed/gens.ncl
-```
-
-```scrut
-$ cat > signed/license/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   license = {
->     holder | String | gens.Init | default = gens.host.git.user,
->     year | String | gens.Init | default = gens.host.date.year,
->     outputs = { "LICENSE" | gens.Seed = "Copyright %{license.year} %{license.holder}\n" },
->   },
-> }
-> NCL
+$ load signed
 ```
 
 ```scrut
@@ -673,7 +554,7 @@ Edited in `gens.ncl`, the value is still the package's input, and the seeded fil
 wrote it, follows.
 
 ```scrut
-$ sed -i.orig 's/"Ada Vos"/"Ada Vos and others"/' owned/gens.ncl && gens -C owned sync --check
+$ load owned.others && gens -C owned sync --check
 LICENSE: replaced, signed default
 [1]
 ```
@@ -682,7 +563,7 @@ A `gens.ncl` leaving the value out fails the sync, which never reads the host; `
 no package fills it.
 
 ```scrut
-$ mv owned/gens.ncl.orig owned/gens.ncl && head -n 10 owned/gens.ncl > owned/hand.ncl && mv owned/hand.ncl owned/gens.ncl
+$ load owned.no-values
 ```
 
 ```scrut
@@ -712,10 +593,7 @@ contract broken by a value
 `gens.host.git.email` is git's `user.email`:
 
 ```scrut
-$ mkdir -p mailed/contact && echo '{ name = "mailed", packages.contact = "contact" }' > mailed/gens.ncl && cat > mailed/contact/main.ncl <<'NCL'
-> let gens = import gens in
-> { contact = { mail | String | gens.Init | default = gens.host.git.email, outputs."contact.json".mail = contact.mail } }
-> NCL
+$ load mailed
 ```
 
 ```scrut
@@ -728,7 +606,7 @@ contact.json#mail: created "ada@example.invalid", set in gens.ncl:13
 Read anywhere but in a value marked `gens.Init`, `gens.host` fails on every machine.
 
 ```scrut
-$ echo '& { license.outputs."AUTHORS" = (import gens).host.git.user }' >> owned/gens.ncl
+$ load owned.authors
 ```
 
 ```scrut
@@ -773,19 +651,7 @@ error: --set license.holder=@env:NO_SUCH_NAME: NO_SUCH_NAME is not set
 credentials in the remote's URL never reach Nickel.
 
 ```scrut
-$ mkdir -p hosted/crate && echo '{ name = "hosted", packages.crate = "crate" }' > hosted/gens.ncl
-```
-
-```scrut
-$ cat > hosted/crate/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   crate = {
->     repository | String | gens.Init | default = gens.host.git.repository,
->     outputs = { "repo.json" = { url = crate.repository } },
->   },
-> }
-> NCL
+$ load hosted
 ```
 
 ```scrut
@@ -799,7 +665,7 @@ crate.repository = "https://github.com/ada/cloned": set in gens.ncl from gens.ho
 ```
 
 ```scrut
-$ git -C cloned remote set-url origin https://bot:secret@gitlab.com/ada/cloned.git/ && sed -i.orig '/repository = /d' cloned/gens.ncl && gens -C cloned init | grep "^crate.repository"
+$ git -C cloned remote set-url origin https://bot:secret@gitlab.com/ada/cloned.git/ && load cloned && gens -C cloned init | grep "^crate.repository"
 crate.repository = "https://gitlab.com/ada/cloned": set in gens.ncl from gens.host.git.repository
 ```
 
@@ -816,28 +682,13 @@ A value marked `| optional` beside `gens.Init` may stay absent: init warns, leav
 `gens.ncl` and of every output, and writes the rest.
 
 ```scrut
-$ mkdir -p linked/kit && echo '{ name = "linked", packages.kit = "kit" }' > linked/gens.ncl
+$ load unfilled
 ```
 
 ```scrut
-$ cat > linked/kit/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   kit = {
->     package = {
->       name | String | default = "kit",
->       repository | String | optional | gens.Init | default = gens.host.git.repository,
->     },
->     outputs = { "kit.json" = { package = kit.package } },
->   },
-> }
-> NCL
-```
-
-```scrut
-$ gens -C unhosted init --path ../linked kit 2> warning.txt && cat warning.txt
+$ gens -C unhosted init --path ../unfilled kit 2> warning.txt && cat warning.txt
 gens.ncl: created
-kit.json#package.name: created "kit", linked default
+kit.json#package.name: created "kit", unfilled default
 warning: kit.package.repository: gens init leaves it out: git has no remote.origin.url; add it with `git remote add origin <url>`; set it in gens.ncl, or with `gens init --set kit.package.repository=…`
 ```
 
@@ -855,7 +706,7 @@ $ gens -C unhosted trace kit.json | grep -c repository
 A value reading it fails, naming it.
 
 ```scrut
-$ echo '& { kit.outputs."url.json".url = kit.package.repository }' >> unhosted/gens.ncl && gens -C unhosted sync 2>&1 | head -n 2
+$ load unhosted.address && gens -C unhosted sync 2>&1 | head -n 2
 error: contract broken by a value
        kit.package.repository is absent: gens.ncl leaves it out, and only gens init reads gens.host.git.repository; set it in gens.ncl, or with `gens init --set kit.package.repository=…`
 ```
@@ -871,8 +722,12 @@ LICENSE: replaced, signed default
 ```
 
 ```scrut
-$ grep year named/gens.ncl
+$ tail -n 5 named/gens.ncl
+& {
+  license = {
     year = "2027",
+  },
+}
 ```
 
 ```scrut
@@ -889,31 +744,7 @@ error: --refresh license.id: gens.ncl sets no license.id
 A filled value is written as Nickel, so an enum variant keeps its tag and its data.
 
 ```scrut
-$ mkdir -p chosen/terms && echo '{ name = "chosen", packages.terms = "terms" }' > chosen/gens.ncl
-```
-
-```scrut
-$ cat > chosen/terms/main.ncl <<'NCL'
-> let gens = import gens in
-> let Signed = { holder | String, year | String } in
-> {
->   terms = {
->     license
->       | [| 'Mit Signed, 'MitOrApache2 Signed |]
->       | gens.Init
->       | default = 'MitOrApache2 { holder = gens.host.git.user, year = gens.host.date.year },
->     notice | [| 'Short, 'Long |] | gens.Init | default = 'Short,
->     outputs = {
->       "LICENSE" | gens.Seed =
->         terms.license
->         |> match {
->           'Mit signed => "MIT, %{signed.year} %{signed.holder}\n",
->           'MitOrApache2 signed => "MIT OR Apache-2.0, %{signed.year} %{signed.holder}\n",
->         },
->     },
->   },
-> }
-> NCL
+$ load chosen
 ```
 
 ```scrut
@@ -949,19 +780,7 @@ MIT OR Apache-2.0, 2026 Kim Oyelaran
 A field whose name has a dot in it is filled as the one field it is.
 
 ```scrut
-$ mkdir -p dotted/hosts && echo '{ name = "dotted", packages.hosts = "hosts" }' > dotted/gens.ncl
-```
-
-```scrut
-$ cat > dotted/hosts/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   hosts = {
->     "example.com" | String | gens.Init | default = gens.host.date.year,
->     outputs = { "hosts.json" = { since = hosts."example.com" } },
->   },
-> }
-> NCL
+$ load dotted
 ```
 
 ```scrut
@@ -985,27 +804,7 @@ $ tail -n 5 hosting/gens.ncl && cat hosting/hosts.json
 A value of any other kind is written as Nickel reads it, a number in full.
 
 ```scrut
-$ mkdir -p kinds/limits && echo '{ name = "kinds", packages.limits = "limits" }' > kinds/gens.ncl
-```
-
-```scrut
-$ cat > kinds/limits/main.ncl <<'NCL'
-> let gens = import gens in
-> {
->   limits = {
->     values | gens.Init | default = {
->       least = -3,
->       most = 18446744073709551615,
->       more = 1e21,
->       rates = [1.5, 1 / 3, 2.0, -0.0],
->       "no one" = null,
->       strict = true,
->       around = [[], {}],
->     },
->     outputs."limits.json" = { strict = limits.values.strict },
->   },
-> }
-> NCL
+$ load kinds
 ```
 
 ```scrut
@@ -1031,28 +830,7 @@ A number beyond the range of a float is refused, also inside a list or a record,
 stays as it is. An optional value is left out.
 
 ```scrut
-$ mkdir -p beyond/most beyond/rates beyond/spare && echo '{ name = "beyond", packages = { most = "most", rates = "rates", spare = "spare" } }' > beyond/gens.ncl
-```
-
-```scrut
-$ cat > beyond/most/main.ncl <<'NCL'
-> let gens = import gens in
-> { most = { value | Number | gens.Init | default = 1e400, outputs."most.json" = { value = most.value } } }
-> NCL
-```
-
-```scrut
-$ cat > beyond/rates/main.ncl <<'NCL'
-> let gens = import gens in
-> { rates = { values | gens.Init | default = { least = 1, each = [2, -1e400] }, outputs."rates.json" = rates.values } }
-> NCL
-```
-
-```scrut
-$ cat > beyond/spare/main.ncl <<'NCL'
-> let gens = import gens in
-> { spare = { value | Number | optional | gens.Init | default = 1e400, name | default = "spare", outputs."spare.json" = { name = spare.name } } }
-> NCL
+$ load beyond
 ```
 
 ```scrut
@@ -1063,7 +841,7 @@ gens.ncl is left as it was
 ```
 
 ```scrut
-$ printf 'let beyond = import beyond in\n{ registries.beyond.path = "../beyond" }\n& beyond.rates\n' > over/gens.ncl && cp over/gens.ncl over.ncl && gens -C over init 2>&1; cmp over/gens.ncl over.ncl && ls over
+$ load over && cp over/gens.ncl over.ncl && gens -C over init 2>&1; cmp over/gens.ncl over.ncl && ls over
 error: rates.values: gens init cannot fill it; set it in gens.ncl, or with `gens init --set rates.values=…`
 rates.values.each: the number lies beyond the range of a float
 gens.ncl is left as it was
@@ -1085,8 +863,13 @@ gens.ncl: created
 ```
 
 ```scrut
-$ grep license picked/gens.ncl && cat picked/LICENSE
+$ tail -n 6 picked/gens.ncl && cat picked/LICENSE
+& {
+  terms = {
     license = 'Mit { holder = "Ines Bakker", year = "2024" },
+    notice = 'Short,
+  },
+}
 MIT, 2024 Ines Bakker
 ```
 

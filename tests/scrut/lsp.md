@@ -11,28 +11,7 @@ the files as the editor holds them.
 A registry whose `format` package writes `rustfmt.toml`, and a project that sets one of its values:
 
 ```scrut
-$ mkdir -p house/format && echo '{ name = "house", packages.format = "format" }' > house/gens.ncl
-```
-
-```scrut
-$ cat > house/format/main.ncl <<'NCL'
-> {
->   format = {
->     width | default = 100,
->     edition | default = "2024",
->     outputs."rustfmt.toml" = { max_width = format.width, edition = format.edition },
->   },
-> }
-> NCL
-```
-
-```scrut
-$ cat > "$project/gens.ncl" <<'NCL'
-> let house = import house in
-> { registries.house.path = "../house" }
-> & house.format
-> & { format.width = 90 }
-> NCL
+$ load house && load project
 ```
 
 ```scrut
@@ -104,7 +83,7 @@ $ { asks definition "$rustfmt" '[1, 0]'; asks declaration "$rustfmt" '[1, 0]'; }
 gens knows nothing of a line it did not write:
 
 ```scrut
-$ echo '# mine' >> "$project/rustfmt.toml" && asks hover "$rustfmt" '[2, 3]' | lsp | jq -c '.result'
+$ load project.by-hand && asks hover "$rustfmt" '[2, 3]' | lsp | jq -c '.result'
 null
 ```
 
@@ -118,14 +97,14 @@ null
 A hover tells of the text the editor holds, not of the one on the disk:
 
 ```scrut
-$ { opens "$rustfmt" <(sed 's/90/80/' "$project/rustfmt.toml"); asks hover "$rustfmt" '[1, 0]'; } | lsp | jq -r 'select(.id).result.contents.value' | head -1
+$ { opens "$rustfmt" "$fixtures/project.width-80/rustfmt.toml"; asks hover "$rustfmt" '[1, 0]'; } | lsp | jq -r 'select(.id).result.contents.value' | head -1
 `80`, set in [gens.ncl:4](/project/gens.ncl#L4), edited to 80 since gens wrote it; gens would write 90
 ```
 
 One element of a list is a value of its own:
 
 ```scrut
-$ mkdir listing && echo '{ own.outputs."tool.toml".names = ["x", "y"] }' > listing/gens.ncl && gens -C listing sync && perl -pi -e 's/"y"/"mine", "y"/' listing/tool.toml && cat listing/tool.toml
+$ load listing && gens -C listing sync && load listing.by-hand && cat listing/tool.toml
 tool.toml#names[="x"]: created "x", from no registry entry
 tool.toml#names[="y"]: created "y", from no registry entry
 names = ["x", "mine", "y"]
@@ -141,7 +120,7 @@ null
 So is one table of a keyed list, told from the project's by what it holds:
 
 ```scrut
-$ mkdir keyed && echo 'let gens = import gens in { own.outputs."tool.toml".rules | gens.Keyed "id" = { one.level = "warn" } }' > keyed/gens.ncl && gens -C keyed sync && printf '[[rules]]\nid = "mine"\n\n' | cat - keyed/tool.toml > tool.toml && mv tool.toml keyed/ && cat keyed/tool.toml
+$ load keyed && gens -C keyed sync && load keyed.by-hand && cat keyed/tool.toml
 tool.toml#rules[id="one"]: created { id = "one" }, from no registry entry
 tool.toml#rules[id="one"].level: created "warn", from no registry entry
 [[rules]]
@@ -161,7 +140,7 @@ null
 In a list inside such a table, too:
 
 ```scrut
-$ mkdir inner && echo 'let gens = import gens in { own.outputs."tool.yaml".rules | gens.Keyed "id" = { one.on | gens.Keyed "path" = { src.level = "warn" } } }' > inner/gens.ncl && gens -C inner sync > /dev/null && printf 'rules:\n  - id: mine\n  - id: one\n    on:\n      - path: tests\n        level: off\n      - path: src\n        level: warn\n' > inner/tool.yaml && gens -C inner sync --check
+$ load inner && gens -C inner sync > /dev/null && load inner.by-hand && gens -C inner sync --check
 ```
 
 ```scrut
@@ -175,7 +154,7 @@ null
 A hover on a table tells how many values gens wrote into it, and each of them:
 
 ```scrut
-$ mkdir nested && echo '{ own.outputs."tool.toml".lint = { strict = true } }' > nested/gens.ncl && gens -C nested sync
+$ load nested && gens -C nested sync
 tool.toml#lint.strict: created true, from no registry entry
 ```
 
@@ -190,14 +169,14 @@ $ asks hover "$here/nested/tool.toml" '[0, 1]' | lsp | jq -r '.result.contents.v
 Nor does gens know a value whose origin an older gens lost:
 
 ```scrut
-$ cp -R nested lost && mv lost/.gens/state.ncl lost/.gens/before.ncl && echo '(import "before.ncl") |> std.record.map (fun _ written => std.record.remove "origins" written)' > lost/.gens/state.ncl && asks hover "$here/lost/tool.toml" '[1, 0]' | lsp | jq -c '.result'
+$ cp -R nested lost && mv lost/.gens/state.ncl lost/.gens/before.ncl && load lost && asks hover "$here/lost/tool.toml" '[1, 0]' | lsp | jq -c '.result'
 null
 ```
 
 A hover on a value in a Nickel file shows what gens writes from it, by the text the editor holds:
 
 ```scrut
-$ { opens "$gens" <(sed 's/90/70/' "$project/gens.ncl"); asks hover "$gens" '[3, 19]'; } | lsp | jq -r 'select(.id).result.contents.value'
+$ { opens "$gens" "$fixtures/project.width-70/gens.ncl"; asks hover "$gens" '[3, 19]'; } | lsp | jq -r 'select(.id).result.contents.value'
 `rustfmt.toml#max_width`
 
 `90`, set in [gens.ncl:4](/project/gens.ncl#L4), as gens wrote it; gens now writes 70
@@ -217,14 +196,14 @@ false
 A hover on a written value counts the lines of that text too:
 
 ```scrut
-$ { opens "$gens" <(echo; cat "$project/gens.ncl"); asks hover "$rustfmt" '[1, 0]'; } | lsp | jq -r 'select(.id).result.contents.value' | head -1
+$ { opens "$gens" "$fixtures/project.line-below/gens.ncl"; asks hover "$rustfmt" '[1, 0]'; } | lsp | jq -r 'select(.id).result.contents.value' | head -1
 `90`, set in [gens.ncl:5](/project/gens.ncl#L5), as gens wrote it
 ```
 
 A package only that text merges has its registry's defaults:
 
 ```scrut
-$ mkdir merging && printf 'let house = import house in\n{ registries.house.path = "../house" }\n' > merging/gens.ncl && { opens "$here/merging/gens.ncl" <(cat merging/gens.ncl; echo '& house.format & { format.width = 70 }'); asks hover "$here/merging/gens.ncl" '[2, 36]'; } | lsp | jq -r 'select(.id).result.contents.value'
+$ load merging && { opens "$here/merging/gens.ncl" "$fixtures/merging.format/gens.ncl"; asks hover "$here/merging/gens.ncl" '[2, 36]'; } | lsp | jq -r 'select(.id).result.contents.value'
 `rustfmt.toml#max_width`
 
 set in [gens.ncl:3](/merging/gens.ncl#L3), not in the file; gens writes 70
@@ -240,7 +219,7 @@ Positions count bytes for an editor that offers to, and UTF-16 units otherwise; 
 which:
 
 ```scrut
-$ for encoding in utf-8 utf-16; do { opens "$gens" <(sed 's/{ format/{ format.edition = "é", format/' "$project/gens.ncl"); asks definition "$rustfmt" '[1, 0]'; } | lsp "\"$encoding\"" | jq 'select(.id).result.range.start.character'; jq -r 'select(.id == "initialize").result.capabilities.positionEncoding' said.all; done
+$ for encoding in utf-8 utf-16; do { opens "$gens" "$fixtures/project.accent/gens.ncl"; asks definition "$rustfmt" '[1, 0]'; } | lsp "\"$encoding\"" | jq 'select(.id).result.range.start.character'; jq -r 'select(.id == "initialize").result.capabilities.positionEncoding' said.all; done
 42
 utf-8
 41
@@ -253,7 +232,7 @@ A project with an error in a value reports it there once its `gens.ncl` is open,
 definition to open:
 
 ```scrut
-$ sed 's/90/"wide" + 1/' "$project/gens.ncl" > broken.ncl && { opens "$gens" broken.ncl; asks definition "$rustfmt" '[1, 0]'; } | lsp > said && jq -r 'select(.method).params.diagnostics[] | .source, .message, (.range | tojson)' said
+$ { opens "$gens" "$fixtures/project.wrong-type/gens.ncl"; asks definition "$rustfmt" '[1, 0]'; } | lsp > said && jq -r 'select(.method).params.diagnostics[] | .source, .message, (.range | tojson)' said
 gens
 dynamic type error
 (+) expects its 1st argument to be a Number
@@ -272,14 +251,14 @@ dynamic type error
 An error Nickel's own language server reports, one of syntax, is left to it:
 
 ```scrut
-$ opens "$gens" <(echo '{ registries = ') | lsp | jq -c '.params.diagnostics'
+$ opens "$gens" "$fixtures/project.unfinished/gens.ncl" | lsp | jq -c '.params.diagnostics'
 []
 ```
 
 An error with no place of its own lies at the top of `gens.ncl`:
 
 ```scrut
-$ opens "$gens" <(sed 's/..\/house/..\/gone/' "$project/gens.ncl") | lsp | jq -r '.params.diagnostics[] | .message, (.range | tojson)'
+$ opens "$gens" "$fixtures/project.no-registry/gens.ncl" | lsp | jq -r '.params.diagnostics[] | .message, (.range | tojson)'
 registry house: /gone has no main.ncl, and its gens.ncl names no `packages`
 {"end":{"character":0,"line":0},"start":{"character":0,"line":0}}
 ```
@@ -287,7 +266,7 @@ registry house: /gone has no main.ncl, and its gens.ncl names no `packages`
 A document opened again without the error clears it:
 
 ```scrut
-$ { opens "$gens" broken.ncl; closes "$gens"; opens "$gens" "$project/gens.ncl"; } | lsp | jq -c '.params.diagnostics | length'
+$ { opens "$gens" "$fixtures/project.wrong-type/gens.ncl"; closes "$gens"; opens "$gens" "$project/gens.ncl"; } | lsp | jq -c '.params.diagnostics | length'
 2
 0
 ```
@@ -304,7 +283,7 @@ $ published() { for _ in $(seq 200); do [ "$(grep -c publishDiagnostics heard)" 
 ```
 
 ```scrut
-$ mkfifo typed && { gens lsp < typed > heard & } && exec 3> typed && { echo '{"id":0,"method":"initialize","params":{"capabilities":{}}}'; echo '{"method":"initialized","params":{}}'; opens "$gens" broken.ncl; } | frame >&3; published 1; changes "$gens" "$project/gens.ncl" | frame >&3; published 2; { echo '{"id":1,"method":"shutdown"}'; echo '{"method":"exit"}'; } | frame >&3; exec 3>&-; wait; perl -0777 -pe 's/Content-Length: \d+\r\n\r\n/\n/g' heard | jq -c 'select(.method).params.diagnostics | length'
+$ mkfifo typed && { gens lsp < typed > heard & } && exec 3> typed && { echo '{"id":0,"method":"initialize","params":{"capabilities":{}}}'; echo '{"method":"initialized","params":{}}'; opens "$gens" "$fixtures/project.wrong-type/gens.ncl"; } | frame >&3; published 1; changes "$gens" "$project/gens.ncl" | frame >&3; published 2; { echo '{"id":1,"method":"shutdown"}'; echo '{"method":"exit"}'; } | frame >&3; exec 3>&-; wait; perl -0777 -pe 's/Content-Length: \d+\r\n\r\n/\n/g' heard | jq -c 'select(.method).params.diagnostics | length'
 2
 0
 ```
@@ -313,19 +292,7 @@ A value a sync would refuse to write is an error too, at the value and, while th
 at the top of `gens.ncl`:
 
 ```scrut
-$ mkdir -p workspace/member && printf '[workspace]\nmembers = ["member"]\n' > workspace/Cargo.toml
-```
-
-```scrut
-$ printf '[package]\nname = "member"\nversion = "0.1.0"\n\n[lints.rust]\nunsafe_code = "forbid"\n' > workspace/member/Cargo.toml
-```
-
-```scrut
-$ cat > workspace/gens.ncl <<NCL
-> let loqui = import loqui in
-> { registries.loqui.path = "$registry/loqui" }
-> & loqui.rust
-> NCL
+$ cp -R "$registry/loqui" loqui && load workspace
 ```
 
 ```scrut

@@ -1,0 +1,13 @@
+[[bans.deny]]
+crate = "regex" # by hand
+
+[[bans.deny]]
+crate = "openssl"
+wrappers = ["native-tls"]
+reason = "use rustls"
+
+[[bans.deny]]
+crate = "atty"
+
+[[bans.deny]]
+crate = "atty"

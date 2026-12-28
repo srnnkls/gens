@@ -1,0 +1,3 @@
+[rust]
+# never in this crate
+unsafe_code = "forbid" # see SECURITY.md

@@ -1,0 +1,4 @@
+[bans.deny.openssl]
+wrappers = ["native-tls"]
+reason = "use rustls"
+[bans.deny.atty]

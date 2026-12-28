@@ -1,0 +1,1 @@
+{ registries.gens.path = "base" }

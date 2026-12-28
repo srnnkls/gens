@@ -1521,7 +1521,7 @@
       },
     },
     text = {
-      hash = "9774d6f64fcae6efd6e648fa48b5853bc1583fd5aae8863a94beaa881cb8a289",
+      hash = "e5151e685013ddcb2f4b535514fa214ae0905b37691dd4b702efb000931e21f2",
       origin = "scrut/scrut.outputs.\"tests/scrut/fixture\"",
       source = 'project,
     },

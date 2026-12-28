@@ -1,0 +1,9 @@
+a = 1
+names = ["x"]
+
+[t]
+c = 3
+
+[[rules]]
+id = "one"
+level = "deny"

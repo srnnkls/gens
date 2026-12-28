@@ -1,0 +1,15 @@
+[package]
+name = "alpha"
+version = "0.1.0"
+
+[package.edition]
+workspace = true
+
+[package.rust-version]
+workspace = true
+
+[lints]
+workspace = true
+
+[lints.clippy]
+print_stdout = "deny"

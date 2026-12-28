@@ -8,29 +8,7 @@ gens keeps what it wrote last in `.gens/state.ncl`: under `entries` each value b
 `origins` where it came from. It also reads what an older gens left there, or a hand.
 
 ```scrut
-$ mkdir kit base && cat > kit/main.ncl <<'NCL'
-> let gens = import gens in
-> { kit = { kit = {
->   a | default = 1,
->   c | default = 3,
->   names | default = ["x"],
->   level | default = "warn",
->   outputs."m.toml" = {
->     a = kit.a,
->     t = { c = kit.c },
->     names = kit.names,
->     rules | gens.Keyed "id" = { one = { level = kit.level } },
->   },
-> } } }
-> NCL
-```
-
-```scrut
-$ cat > base/gens.ncl <<'NCL'
-> let kit = import kit in
-> { registries.kit.path = "../kit" }
-> & kit.kit
-> NCL
+$ load kit && load base
 ```
 
 ```scrut
@@ -79,7 +57,7 @@ m.toml#t.c: created 3, kit default
 A first sync leaves the file though it writes nothing else; an editor knows the project by it:
 
 ```scrut
-$ mkdir nothing && echo '{}' > nothing/gens.ncl && gens -C nothing sync && cat nothing/.gens/state.ncl
+$ load nothing && gens -C nothing sync && cat nothing/.gens/state.ncl
 # Written by gens sync: what it wrote into each file, and where each value came from.
 {}
 ```
@@ -88,25 +66,7 @@ Each state below is that one with an edit, written in Nickel over the data gens 
 project's, `edited` a copy of the base's, and `check` asks what a sync would do.
 
 ```scrut
-$ cat > edit.ncl <<'NCL'
-> let rec edit = fun path change data =>
->   if path == [] then change data
->   else
->     let field = std.array.first path in
->     let inner = edit (std.array.drop_first path) change (std.record.get field data) in
->     std.record.update field inner data
-> in
-> {
->   at = edit,
->   values = edit ["m.toml"],
->   entries = edit ["m.toml", "record", "entries"],
->   origins = edit ["m.toml", "origins"],
-> }
-> NCL
-```
-
-```scrut
-$ amend() { mv "$1/.gens/state.ncl" "$1/.gens/before.ncl" && printf 'let { at, values, entries, origins } = import "%s/edit.ncl" in\n(import "before.ncl") |> %s\n' "$PWD" "$2" > "$1/.gens/state.ncl"; }
+$ amend() { mv "$1/.gens/state.ncl" "$1/.gens/before.ncl" && printf 'let { at, values, entries, origins } = import "%s/edit.ncl" in\n(import "before.ncl") |> %s\n' "$fixtures" "$2" > "$1/.gens/state.ncl"; }
 ```
 
 ```scrut
@@ -129,7 +89,7 @@ aligned
 ```
 
 ```scrut
-$ edited 'origins (std.record.remove "a")'; gens -C "$at" trace 'm.toml#a'; perl -pi -e 's/a = kit.a,//' kit/main.ncl; cp -R "$at" dropped && gens -C dropped trace 'm.toml#a'; gens -C dropped sync
+$ edited 'origins (std.record.remove "a")'; gens -C "$at" trace 'm.toml#a'; load kit.no-a; cp -R "$at" dropped && gens -C dropped trace 'm.toml#a'; gens -C dropped sync
 m.toml#a = 1
   as gens wrote it
   default  1, kit main.ncl:3
@@ -140,7 +100,7 @@ m.toml#a: removed 1
 ```
 
 ```scrut
-$ perl -pi -e 's/^(.*"m.toml" = \{)/$1 a = kit.a,/' kit/main.ncl; gens -C "$at" sync && cmp base/.gens/state.ncl "$at/.gens/state.ncl"
+$ load kit; gens -C "$at" sync && cmp base/.gens/state.ncl "$at/.gens/state.ncl"
 ```
 
 ## An origin without a value
@@ -157,7 +117,7 @@ aligned
 Where a value has none of its own, the origin of the table around it is the next best:
 
 ```scrut
-$ edited 'origins (std.record.remove "t.c") |> origins (std.record.insert "t" "kit/kit.t")'; sed 's|t = { c = kit.c },||' kit/main.ncl > fewer.ncl; mkdir fewer && mv fewer.ncl fewer/main.ncl; perl -pi -e 's|\.\./kit|../fewer|' "$at/gens.ncl"; gens -C "$at" trace 'm.toml#t.c'
+$ edited 'origins (std.record.remove "t.c") |> origins (std.record.insert "t" "kit/kit.t")'; load kit.no-t; gens -C "$at" trace 'm.toml#t.c'; load kit
 m.toml#t.c = 3
   as gens wrote it; no package writes it any more, so gens removes it
   path  kit.t, kept in sync
@@ -209,7 +169,7 @@ m.toml: 5 values
 A package can write such a file whole, which it cannot while values are recorded in it:
 
 ```scrut
-$ for project in kept emptied; do cp -R base "$project" && echo '{ own.outputs."m.toml" = "a = 2\n" }' > "$project/gens.ncl"; done; amend emptied 'entries (fun _ => {})'; for project in kept emptied; do gens -C "$project" sync --replace 2>&1; done; cat emptied/m.toml
+$ for project in kept emptied; do cp -R base "$project" && load "$project"; done; amend emptied 'entries (fun _ => {})'; for project in kept emptied; do gens -C "$project" sync --replace 2>&1; done; cat emptied/m.toml
 error: m.toml: switches from values to a whole file; sync once without it first
 m.toml: replaced, from no registry entry
 a = 2
@@ -218,14 +178,14 @@ a = 2
 A comment gens wrote beside such a value is still gens's to replace:
 
 ```scrut
-$ mkdir commented && printf '# the name\nname: ci\n' > commented/data.yml && echo '{ ci.outputs."ci.yml".name = (import "data.yml").name }' > commented/gens.ncl && gens -C commented sync && cat commented/ci.yml
+$ load commented && gens -C commented sync && cat commented/ci.yml
 ci.yml#name: created "ci", from no registry entry
 # the name
 name: ci
 ```
 
 ```scrut
-$ amend commented 'at ["ci.yml", "record", "entries"] (fun _ => {})' && printf '# its name\nname: cd\n' > commented/data.yml && gens -C commented sync --replace && cat commented/ci.yml
+$ amend commented 'at ["ci.yml", "record", "entries"] (fun _ => {})' && load commented.renamed && gens -C commented sync --replace && cat commented/ci.yml
 ci.yml#name: "ci" → "cd", from no registry entry
 # its name
 name: cd
@@ -237,7 +197,7 @@ Its place in the value is recorded with it, so gens takes its own away again and
 project's:
 
 ```scrut
-$ mkdir listed && printf 'steps:\n  - run: one\n  # by hand\n  - run: two\n' > listed/data.yml && echo 'let gens = import gens in { ci.outputs."ci.yml".steps = gens.freeze (import "data.yml").steps }' > listed/gens.ncl && gens -C listed sync && sed -n '/comments = /,/^      }/p' listed/.gens/state.ncl
+$ load listed && gens -C listed sync && sed -n '/comments = /,/^      }/p' listed/.gens/state.ncl
 ci.yml#steps: created [{"run": "one"}, {"run": "two"}], from no registry entry
       comments = {
         steps = [
@@ -253,7 +213,7 @@ ci.yml#steps: created [{"run": "one"}, {"run": "two"}], from no registry entry
 ```
 
 ```scrut
-$ perl -pi -e 's/^( *)- run: one/$1# mine\n$&/' listed/ci.yml && perl -ni -e 'print unless /by hand/' listed/data.yml && gens -C listed sync; cat listed/ci.yml
+$ load listed.by-hand && gens -C listed sync; cat listed/ci.yml
 steps:
   # mine
   - run: one
@@ -280,14 +240,14 @@ $ edited 'values (std.record.insert "adopted" ["a"]) |> origins (std.record.remo
 A value gens adopted is no longer one once a package only seeds it:
 
 ```scrut
-$ mkdir seeded && echo 'a = 1' > seeded/s.toml && echo '{ own.outputs."s.toml".a = 1 }' > seeded/gens.ncl && gens -C seeded sync --adopt && sed -n '/adopted/,/]/p' seeded/.gens/state.ncl
+$ load seeded && gens -C seeded sync --adopt && sed -n '/adopted/,/]/p' seeded/.gens/state.ncl
     adopted = [
       "a",
     ],
 ```
 
 ```scrut
-$ echo 'let gens = import gens in { own.outputs."s.toml" = { a | gens.Seed = 1 } }' > seeded/gens.ncl && gens -C seeded sync && grep -E 'a = |adopted' seeded/.gens/state.ncl
+$ load seeded.seed && gens -C seeded sync && grep -E 'a = |adopted' seeded/.gens/state.ncl
         a = { seeded = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
       a = "own/own.outputs.\"s.toml\".a",
       a = 'unregistered,
@@ -299,19 +259,11 @@ What `--keep` records of a table that is one value now takes the place of the va
 inside it, and of their comments, also while another conflict waits:
 
 ```scrut
-$ mkdir table became && printf '# the first\nc: 1\nd: 2\n' > table/t.yml && cat > table/main.ncl <<'NCL'
-> let gens = import gens in
-> { table = { table = {
->   t = gens.defaults (import "t.yml"),
->   x | default = "u",
->   outputs."m.yml" = { t = table.t },
->   outputs."n.yml" = { x = std.string.uppercase table.x },
-> } } }
-> NCL
+$ load table && load became
 ```
 
 ```scrut
-$ printf 'let table = import table in\n{ registries.table.path = "../table" } & table.table\n' > became/gens.ncl && gens -C became sync > /dev/null && sed -n '/"m.yml"/,/^    }/p' became/.gens/state.ncl
+$ gens -C became sync > /dev/null && sed -n '/"m.yml"/,/^    }/p' became/.gens/state.ncl
   "m.yml" = {
     record = {
       scheme = 'meros-1,
@@ -335,7 +287,7 @@ $ printf 'let table = import table in\n{ registries.table.path = "../table" } & 
 ```
 
 ```scrut
-$ perl -pi -e 's/t = gens.*/t | default = 1,/' table/main.ncl && echo 't: 3' > became/m.yml && echo 'x: mine' > became/n.yml && gens -C became sync --keep
+$ load table.one-value && load became.by-hand && gens -C became sync --keep
 m.yml#t: kept in gens.ncl as table.t
 n.yml#x: conflict, edited to "mine" since gens wrote it; gens would write "U", table default; set table.x to keep it, --replace replaces it
 [1]
@@ -359,11 +311,11 @@ A value the file held before gens as the package declares it is recorded with it
 while a conflict waits elsewhere:
 
 ```scrut
-$ mkdir pinned && printf 'c: 1 # the first\nd: 2\n' > table/t.yml && perl -pi -e 's/t \| default = 1,/t = gens.defaults (import "t.yml"),/' table/main.ncl
+$ load table.comment-beside && load pinned
 ```
 
 ```scrut
-$ printf 'let table = import table in\n{ registries.table.path = "../table" } & table.table\n' > pinned/gens.ncl && printf 't:\n  c: 1 # the first\n  d: 3\n' > pinned/m.yml && echo 'x: mine' > pinned/n.yml && gens -C pinned sync --keep
+$ gens -C pinned sync --keep
 m.yml#t.d: kept in gens.ncl as table.t.d
 n.yml#x: conflict, "mine" set outside gens; gens would write "U", table default; set table.x to keep it, --replace replaces it
 [1]
@@ -414,7 +366,7 @@ $ edited "$containers |> $origin |> $inside"; cp "$at/.gens/state.ncl" kept.ncl;
 ```
 
 ```scrut
-$ for project in base "$at"; do cp -R "$project" "changed.$project" && perl -pi -e 's/& kit.kit/& { kit.a = 2 } $&/' "changed.$project/gens.ncl" && gens -C "changed.$project" sync; done; cmp changed.base/.gens/state.ncl "changed.$at/.gens/state.ncl"
+$ cp -R base changed && cp -R "$at" changed-older && for project in changed changed-older; do load "$project" && gens -C "$project" sync; done; cmp changed/.gens/state.ncl changed-older/.gens/state.ncl
 m.toml#a: 1 → 2, set in gens.ncl:3
 m.toml#a: 1 → 2, set in gens.ncl:3
 ```
@@ -422,39 +374,7 @@ m.toml#a: 1 → 2, set in gens.ncl:3
 Up to 0.4.7 it recorded a table of a keyed list as one value:
 
 ```scrut
-$ cp -R base whole && cat > whole/.gens/state.ncl <<'NCL'
-> # Written by gens sync: what it wrote into each file, and where each value came from.
-> {
->   "m.toml" = {
->     record = {
->       scheme = 'meros-1,
->       entries = {
->         a = { owned = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
->         "names[=\"x\"]" = { owned = "ba2df4903a2c14e86dc3bcca58911b44ac1d2514b7227bf6eb08cfb978f55a1b" },
->         "rules[id=\"one\"]" = { owned = "65be9cdcd5b786426b266b180d17be57f37d4afc0855d5b4978d8e78d11f80a6" },
->         "t.c" = { owned = "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce" },
->       },
->       containers = [
->         "names",
->         "rules",
->         "t",
->       ],
->     },
->     origins = {
->       a = "kit/kit.a",
->       "names[=\"x\"]" = "kit/kit.names",
->       "rules[id=\"one\"]" = "kit/kit.outputs.\"m.toml\".rules.one",
->       "t.c" = "kit/kit.c",
->     },
->     registries = {
->       kit = {
->         registry = "kit",
->       },
->     },
->     created = true,
->   },
-> }
-> NCL
+$ cp -R base whole && load whole
 ```
 
 A trace reads its fields as the next sync records them, those that still hold what gens wrote:
@@ -475,13 +395,13 @@ $ cp -R whole synced && gens -C synced sync && cmp base/.gens/state.ncl synced/.
 ```
 
 ```scrut
-$ cp -R whole grown && perl -pi -e 's/^id = "one"/$&\nnote = "mine"/' grown/m.toml && gens -C grown sync && cmp base/.gens/state.ncl grown/.gens/state.ncl
+$ cp -R whole grown && load grown && gens -C grown sync && cmp base/.gens/state.ncl grown/.gens/state.ncl
 ```
 
 An edited one conflicts as edited:
 
 ```scrut
-$ cp -R whole denied && perl -pi -e 's/"warn"/"deny"/' denied/m.toml && gens -C denied sync
+$ cp -R whole denied && load denied && gens -C denied sync
 m.toml#rules[id="one"].level: conflict, edited to "deny" since gens wrote it; gens would write "warn", kit default; --replace replaces it
 [1]
 ```
@@ -509,7 +429,7 @@ error: edited.25/.gens/state.ncl: Deser(Other("hash is not 64 hex digits"))
 A file is recorded as written whole or by its values, never both:
 
 ```scrut
-$ mkdir -p both/.gens && echo '{ own.outputs."m.toml" = "a = 1\n" }' > both/gens.ncl && gens -C both sync && cp both/.gens/state.ncl whole.ncl
+$ mkdir -p both/.gens && load both && gens -C both sync && cp both/.gens/state.ncl whole.ncl
 m.toml: created, from no registry entry
 ```
 

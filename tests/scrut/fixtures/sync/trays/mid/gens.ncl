@@ -1,0 +1,1 @@
+{ registries.base.path = "base" }

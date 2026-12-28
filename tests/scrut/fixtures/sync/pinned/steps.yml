@@ -1,0 +1,3 @@
+steps:
+  - uses: jdx/mise-action@222 # v5.4.0
+  - uses: actions/checkout@aaa # v4

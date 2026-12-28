@@ -1,0 +1,10 @@
+[[bans.deny]]
+crate = "regex" # by hand
+
+[[bans.deny]]
+crate = "openssl"
+wrappers = ["native-tls"]
+
+[[bans.deny]]
+crate = "redb"
+wrappers = ["store"]

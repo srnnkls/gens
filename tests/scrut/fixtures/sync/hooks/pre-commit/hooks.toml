@@ -1,0 +1,5 @@
+["https://ruff.test"]
+rev = "v0.14.0"
+[ "https://ruff.test".hooks.check ]
+args = ["--fix"]
+[ "https://ruff.test".hooks.format ]

@@ -1,0 +1,8 @@
+[[bans.deny]]
+crate = "atty"
+version = "1"
+
+[[bans.deny]]
+crate = "redb"
+version = "1"
+reason = "one writer"

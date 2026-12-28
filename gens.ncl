@@ -79,8 +79,10 @@ let loqui = import loqui in
     registry = m%"$(cd "$TESTDIR/../../registry" && pwd -P)"%,
     version = m%"$(sed -n 's/^version = "\(.*\)"$/\1/p' "$TESTDIR/../../Cargo.toml" | head -n 1)"%,
     project = "$PWD/project",
+    fixtures = m%"$TESTDIR/fixtures/$(basename "$TESTFILE" .md)"%,
   },
   scrut.fixtures = {
     directories = m%"mkdir -p "$project""%,
+    load = m%"load() { mkdir -p "${1%%.*}" && cp -R "$fixtures/$1/." "${1%%.*}"; }; export -f load"%,
   },
 }
