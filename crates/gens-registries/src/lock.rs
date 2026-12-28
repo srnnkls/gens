@@ -4,6 +4,9 @@ use alloc::collections::{BTreeMap, BTreeSet, btree_map};
 use alloc::string::String;
 use core::fmt;
 
+use semver::Version;
+
+use crate::range::tagged;
 use crate::{
     Commit, GitUrl, Inside, Ref, Registry, RegistryKey, RegistryName, Revision, Source,
     VersionRange,
@@ -58,6 +61,17 @@ impl Resolution {
             }
             (Self::Ref(_), Revision::Version(_))
             | (Self::Version { range: _, tag: _ }, Revision::Ref(_)) => None,
+        }
+    }
+}
+
+impl Resolved {
+    /// The version it was taken at; none for a branch, a commit or a tag that names no version.
+    #[must_use]
+    pub fn version(&self) -> Option<Version> {
+        match &self.resolution {
+            Resolution::Version { range: _, tag } | Resolution::Ref(Ref::Tag(tag)) => tagged(tag),
+            Resolution::Ref(Ref::Default | Ref::Branch(_) | Ref::Commit(_)) => None,
         }
     }
 }
@@ -229,15 +243,36 @@ pub struct Moved {
     pub from: Option<Resolved>,
     /// What it is pinned to now.
     pub to: Resolved,
+    /// The tag of a newer version, which its declaration does not take.
+    pub newer: Option<String>,
+}
+
+impl Moved {
+    /// The same move, naming its repository's newest version if that is newer than the pin's.
+    #[must_use]
+    pub fn beside(self, newest: Option<String>) -> Self {
+        let pinned = self.to.version();
+        let newer = newest.filter(|tag| pinned.is_some() && tagged(tag) > pinned);
+        Self { newer, ..self }
+    }
 }
 
 impl fmt::Display for Moved {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { key, from, to } = self;
+        let Self {
+            key,
+            from,
+            to,
+            newer,
+        } = self;
         match from {
             None => write!(f, "{key}: pinned to {to}"),
             Some(from) if from.commit == to.commit => write!(f, "{key}: {to} is current"),
             Some(from) => write!(f, "{key}: {from} → {to}"),
+        }?;
+        match newer {
+            Some(tag) => write!(f, "; {tag} is available"),
+            None => Ok(()),
         }
     }
 }
@@ -346,8 +381,13 @@ mod tests {
     #[test]
     fn a_range_moves_from_one_tag_to_another() {
         let moved = |from, to| {
-            let key = "loqui".into();
-            Moved { key, from, to }.to_string()
+            Moved {
+                key: "loqui".into(),
+                from,
+                to,
+                newer: None,
+            }
+            .to_string()
         };
         let [old, new] = [("v0.2.0", "1"), ("v0.3.0", "2")]
             .map(|(tag, digit)| picked(">=0.2, <0.4", tag, digit));
@@ -370,6 +410,59 @@ mod tests {
         assert_eq!(
             moved(Some(old), followed),
             "loqui: 1111111 (v0.2.0) → 2222222"
+        );
+    }
+
+    #[test]
+    fn a_move_names_a_newer_version_than_the_one_pinned() {
+        let beside = |to: Resolved, newest: &str| {
+            let moved = Moved {
+                key: "loqui".into(),
+                from: Some(to.clone()),
+                to,
+                newer: None,
+            };
+            moved.beside(Some(newest.to_string())).newer
+        };
+        let newer = |tag: &str| Some(tag.to_string());
+        let ranged = || picked("0.2", "v0.2.10", "1");
+        assert_eq!(beside(ranged(), "v0.3.0"), newer("v0.3.0"));
+        assert_eq!(beside(ranged(), "0.2.11"), newer("0.2.11"));
+        assert_eq!(beside(ranged(), "v0.2.10"), None);
+        assert_eq!(beside(ranged(), "v0.2.9"), None);
+
+        let at = |named| Resolved {
+            resolution: Resolution::Ref(named),
+            commit: ranged().commit,
+        };
+        let tag = |name: &str| at(Ref::Tag(name.to_string()));
+        assert_eq!(beside(tag("v0.2.0"), "v0.3.0"), newer("v0.3.0"));
+        assert_eq!(beside(tag("nightly"), "v0.3.0"), None);
+        assert_eq!(beside(at(Ref::Default), "v0.3.0"), None);
+    }
+
+    #[test]
+    fn an_update_names_the_newer_version_after_the_move() {
+        let [old, new] =
+            [("v0.2.0", "1"), ("v0.2.1", "2")].map(|(tag, digit)| picked("0.2", tag, digit));
+        let printed = |from, to| {
+            let newer = Some("v0.3.0".to_string());
+            let key = "loqui".into();
+            Moved {
+                key,
+                from,
+                to,
+                newer,
+            }
+            .to_string()
+        };
+        assert_eq!(
+            printed(Some(old.clone()), old.clone()),
+            "loqui: 1111111 (v0.2.0) is current; v0.3.0 is available"
+        );
+        assert_eq!(
+            printed(Some(old), new),
+            "loqui: 1111111 (v0.2.0) → 2222222 (v0.2.1); v0.3.0 is available"
         );
     }
 

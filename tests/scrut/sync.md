@@ -3095,7 +3095,7 @@ $ sed -n '/registries/,$p' fixed/gens.lock
 ```
 
 A sync keeps the pin when the registry releases again; `update` takes the newest tag in the range,
-by version and not by date, and names both.
+by version and not by date, and names both, with the newest version outside the range.
 
 ```scrut
 $ resize 10 && release v0.1.10 && resize 9 && release v0.1.9 && resize 20 && release v0.2.0 && resize 11 && release v0.1.11-rc.1
@@ -3107,13 +3107,13 @@ $ cp fixed/gens.lock first.lock && gens -C fixed sync && cmp fixed/gens.lock fir
 
 ```scrut
 $ gens -C fixed update
-screws: [0-9a-f]{7} \(v0\.1\.0\) → [0-9a-f]{7} \(v0\.1\.10\) (regex)
+screws: [0-9a-f]{7} \(v0\.1\.0\) → [0-9a-f]{7} \(v0\.1\.10\); v0\.2\.0 is available (regex)
 ```
 
 ```scrut
 $ gens -C fixed sync && gens -C fixed update
 screws.toml#size: 1 → 10, screws default
-screws: [0-9a-f]{7} \(v0\.1\.10\) is current (regex)
+screws: [0-9a-f]{7} \(v0\.1\.10\) is current; v0\.2\.0 is available (regex)
 ```
 
 A range edited to one that still allows the tag keeps the pin, and the lock takes the new range.
@@ -3164,6 +3164,17 @@ $ gens -C fixed sync && grep -E 'version|tag' fixed/gens.lock
       tag = "v0.2.0",
 ```
 
+An update names a newer version beside a tag too, and none beside a branch or a tag that names no
+version.
+
+```scrut
+$ mkdir old && cp fixed/gens.ncl old/ && for revision in 'tag = "v0.1.0"' 'tag = "nightly"' 'branch = "main"' 'tag = "v0.2.0"'; do perl -pi -e "s/(tag|branch) = \".*?\"/$revision/" old/gens.ncl && gens -C old sync >/dev/null && gens -C old update; done
+screws: [0-9a-f]{7} is current; v0\.2\.0 is available (regex)
+screws: [0-9a-f]{7} is current (regex)
+screws: [0-9a-f]{7} is current (regex)
+screws: [0-9a-f]{7} is current (regex)
+```
+
 A registry is declared at one revision, and a range is written as in Cargo.
 
 ```scrut
@@ -3208,6 +3219,13 @@ drill.toml#size: created 10, drill default
       git = "*/screws", (glob)
       version = "0.1",
       tag = "v0.1.10",
+```
+
+Only the registry declaring it can take a newer version, so an update of the project names none.
+
+```scrut
+$ gens -C box update
+drill/screws: [0-9a-f]{7} \(v0\.1\.10\) is current (regex)
 ```
 
 ## A registry's own registries
