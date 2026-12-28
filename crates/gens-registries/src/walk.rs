@@ -1,19 +1,21 @@
 //! The walk from the registries a project declares to all it uses. One source, a repository and
 //! the directory in it, is fetched once: a registry `gens.ncl` declares serves every registry
-//! importing its source, whatever revision they ask for, and registries asking for one source at
-//! different revisions conflict.
+//! importing its source, whatever revision they ask for. Registries asking for one source in
+//! different ranges of versions get the newest version in all of them, for which the walk starts
+//! over; at other revisions that differ they conflict.
 
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque, btree_map};
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use semver::Version;
 
 use crate::{
     CORE, Commit, Contents, Dir, Entries, Found, GENERATED, GitUrl, Graph, Inside, LocalPath, Lock,
-    NeedsNewer, NotAVersion, Pin, Pins, Registry, RegistryKey, RegistryName, Reserved, Resolved,
-    Revision, Source, Unfit,
+    NeedsNewer, NotAVersion, Pin, Pins, Registry, RegistryKey, RegistryName, Reserved, Resolution,
+    Resolved, Revision, Source, Unfit, VersionRange,
 };
 
 /// The registries a walk starts from: those `gens.ncl` declares, and gens's core library.
@@ -182,9 +184,29 @@ pub enum WalkError {
         /// The other one's.
         asked: Box<Revision>,
     },
+    /// Registries import one source in ranges that share none of its versions.
+    #[error("{} import one source, and none of its versions fits them all", listed(.0))]
+    Ranges(Vec<Asker>),
     /// A path of a registry in a git repository leads out of it.
     #[error("registry {0}: `path` leaves the repository; a `git` registry names another")]
     LeavesRepository(RegistryKey),
+}
+
+/// A registry that another one imports in a range of versions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asker {
+    /// The registry.
+    pub key: RegistryKey,
+    /// The range.
+    pub range: VersionRange,
+}
+
+fn listed(askers: &[Asker]) -> String {
+    let askers: Vec<_> = askers
+        .iter()
+        .map(|Asker { key, range }| format!("{key} (version {range})"))
+        .collect();
+    format!("registries {}", askers.join(" and "))
 }
 
 fn generated(name: &RegistryName) -> String {
@@ -203,26 +225,95 @@ struct Served {
 struct Imported {
     key: RegistryKey,
     revision: Revision,
+    resolution: Resolution,
     dir: Dir,
 }
 
+/// What serves an import of a source.
+#[derive(Debug)]
+enum Serving {
+    /// The registry in a directory.
+    Dir(Dir),
+    /// Nothing yet.
+    Nothing,
+    /// A version outside the import's range, which the ranges of two registries led to.
+    Outside([Asker; 2]),
+}
+
 impl Served {
-    /// The directory that serves the import `key` of a source, none when its place is new.
-    fn find(&self, source: &Source, key: &RegistryKey) -> Result<Option<&Dir>, WalkError> {
+    /// What serves the import `key` of a source.
+    fn find(&self, source: &Source, key: &RegistryKey) -> Result<Serving, WalkError> {
         let place = place(source);
         if let Some(dir) = self.declared.get(&place) {
-            return Ok(Some(dir));
+            return Ok(Serving::Dir(dir.clone()));
         }
-        match self.imported.get(&place) {
-            None => Ok(None),
-            Some(first) if first.revision == source.revision => Ok(Some(&first.dir)),
-            Some(first) => Err(WalkError::Revisions {
+        let Some(first) = self.imported.get(&place) else {
+            return Ok(Serving::Nothing);
+        };
+        if first.resolution.kept_for(&source.revision).is_some() {
+            return Ok(Serving::Dir(first.dir.clone()));
+        }
+        match (&first.revision, &source.revision) {
+            (Revision::Version(at), Revision::Version(asked)) => Ok(Serving::Outside(
+                [(&first.key, at), (key, asked)].map(|(key, range)| Asker {
+                    key: key.clone(),
+                    range: range.clone(),
+                }),
+            )),
+            (at, asked) => Err(WalkError::Revisions {
                 first: first.key.clone(),
                 second: key.clone(),
-                at: Box::new(first.revision.clone()),
-                asked: Box::new(source.revision.clone()),
+                at: Box::new(at.clone()),
+                asked: Box::new(asked.clone()),
             }),
         }
+    }
+}
+
+/// What a walk found out before it started over.
+#[derive(Debug, Default)]
+struct Learned {
+    resolved: Vec<(Source, Resolved)>,
+    askers: BTreeMap<Place, Vec<Asker>>,
+}
+
+impl Learned {
+    fn asked(&mut self, place: &Place, asker: Asker) {
+        let askers = self.askers.entry(place.clone()).or_default();
+        if !askers.contains(&asker) {
+            askers.push(asker);
+        }
+    }
+
+    /// Whether every registry known to import a source takes what it was resolved to.
+    fn suits(&self, source: &Source, resolved: &Resolved) -> bool {
+        let askers = self.askers.get(&place(source));
+        askers.into_iter().flatten().all(|asker| {
+            let revision = Revision::Version(asker.range.clone());
+            resolved.resolution.kept_for(&revision).is_some()
+        })
+    }
+
+    /// The source in the range it shares with every registry known to import it.
+    fn shared(&self, source: &Source) -> Source {
+        let revision = match (&source.revision, self.askers.get(&place(source))) {
+            (Revision::Version(_), Some(askers)) => {
+                let ranges = askers.iter().map(|asker| &asker.range);
+                Revision::Version(VersionRange::shared(ranges))
+            }
+            (revision, _) => revision.clone(),
+        };
+        Source {
+            revision,
+            ..source.clone()
+        }
+    }
+
+    fn resolved(&self, source: &Source) -> Option<Resolved> {
+        let mut resolved = self.resolved.iter();
+        resolved
+            .find(|(known, _)| known == source)
+            .map(|(_, resolved)| resolved.clone())
     }
 }
 
@@ -275,15 +366,21 @@ impl Roots {
     /// # Errors
     /// A registry that must be pinned is not.
     pub fn walk(self, project: Project) -> Result<Step, WalkError> {
+        self.walk_knowing(Learned::default(), project)
+    }
+
+    fn walk_knowing(self, learned: Learned, project: Project) -> Result<Step, WalkError> {
         let walk = Walk {
             lock: Lock::default(),
             graph: Graph {
                 core: project.core.clone(),
                 registries: BTreeMap::new(),
-                declared: self.declared,
+                declared: self.declared.clone(),
             },
             served: Served::default(),
             queue: VecDeque::new(),
+            learned,
+            roots: self.clone(),
             project,
         };
         walk.locate_roots(self.by_name.into_iter())
@@ -292,7 +389,9 @@ impl Roots {
 
 #[derive(Debug)]
 struct Walk {
+    roots: Roots,
     project: Project,
+    learned: Learned,
     lock: Lock,
     graph: Graph,
     served: Served,
@@ -423,7 +522,9 @@ impl Walk {
 
     fn fetch(self, wanted: Wanted) -> Result<Step, WalkError> {
         let written = self.project.written.as_ref();
-        let pinned = written.and_then(|lock| lock.resolved(&wanted.key, &wanted.source));
+        let pinned = written
+            .and_then(|lock| lock.resolved(&wanted.key, &wanted.source))
+            .filter(|pinned| self.learned.suits(&wanted.source, pinned));
         match (&self.project.pins, pinned) {
             (Pins::Move(scope), Some(_)) if scope.covers(&wanted.key) => Ok(self.resolve(wanted)),
             (Pins::Keep | Pins::Locked | Pins::Move(_), Some(resolved)) => {
@@ -442,12 +543,48 @@ impl Walk {
         }
     }
 
-    fn resolve(self, wanted: Wanted) -> Step {
-        Step::Resolve {
-            key: wanted.key.clone(),
-            source: wanted.source.clone(),
-            next: Resolving { walk: self, wanted },
+    fn resolve(mut self, wanted: Wanted) -> Step {
+        let place = place(&wanted.source);
+        if let Revision::Version(range) = &wanted.source.revision
+            && self.learned.askers.contains_key(&place)
+        {
+            let asker = Asker {
+                key: wanted.key.clone(),
+                range: range.clone(),
+            };
+            self.learned.asked(&place, asker);
         }
+        let source = self.learned.shared(&wanted.source);
+        match self.learned.resolved(&source) {
+            Some(resolved) => self.resolved(wanted, resolved),
+            None => Step::Resolve {
+                key: wanted.key.clone(),
+                source: source.clone(),
+                next: Resolving {
+                    walk: self,
+                    wanted,
+                    source,
+                },
+            },
+        }
+    }
+
+    /// Checks out what a registry resolves to, and pins it for the revision its importer declares.
+    fn resolved(self, wanted: Wanted, resolved: Resolved) -> Step {
+        let Resolved { resolution, commit } = resolved;
+        let resolution = resolution
+            .kept_for(&wanted.source.revision)
+            .unwrap_or(resolution);
+        self.check_out(wanted, Resolved { resolution, commit })
+    }
+
+    /// Starts over, knowing of two registries that ask for one source in different ranges.
+    fn again(self, place: &Place, askers: [Asker; 2]) -> Result<Step, WalkError> {
+        let mut learned = self.learned;
+        for asker in askers {
+            learned.asked(place, asker);
+        }
+        self.roots.walk_knowing(learned, self.project)
     }
 
     fn check_out(self, wanted: Wanted, resolved: Resolved) -> Step {
@@ -481,6 +618,7 @@ impl Walk {
                 resolved: resolved.clone(),
             }),
         };
+        let resolution = resolved.resolution.clone();
         let place = place(&source);
         let Source {
             url,
@@ -502,6 +640,7 @@ impl Walk {
                 let first = Imported {
                     key: key.clone(),
                     revision,
+                    resolution,
                     dir: dir.clone(),
                 };
                 self.served.imported.insert(place, first);
@@ -530,13 +669,14 @@ impl Walk {
                     self = self.queue(&visit, key, located);
                     dir
                 }
-                Registry::Git(source) => {
-                    let Some(dir) = self.served.find(&source, &key)?.cloned() else {
+                Registry::Git(source) => match self.served.find(&source, &key)? {
+                    Serving::Dir(dir) => dir,
+                    Serving::Nothing => {
                         let by = Importer::Registry { visit, name };
                         return self.fetch(Wanted { key, source, by });
-                    };
-                    dir
-                }
+                    }
+                    Serving::Outside(askers) => return self.again(&place(&source), askers),
+                },
             };
             visit.found.imports.insert(name, dir);
         }
@@ -573,12 +713,26 @@ impl Walk {
 pub struct Resolving {
     walk: Walk,
     wanted: Wanted,
+    source: Source,
 }
 
 impl Resolving {
     /// Goes on with what it resolves to.
     pub fn resolved(self, resolved: Resolved) -> Step {
-        self.walk.check_out(self.wanted, resolved)
+        let Self {
+            mut walk,
+            wanted,
+            source,
+        } = self;
+        walk.learned.resolved.push((source, resolved.clone()));
+        walk.resolved(wanted, resolved)
+    }
+
+    /// Why no version of the source is in its range, if that range is one several registries share.
+    #[must_use]
+    pub fn unmatched(&self) -> Option<WalkError> {
+        let askers = self.walk.learned.askers.get(&place(&self.source))?;
+        Some(WalkError::Ranges(askers.clone()))
     }
 }
 

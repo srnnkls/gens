@@ -3228,6 +3228,51 @@ $ gens -C box update
 drill/screws: [0-9a-f]{7} \(v0\.1\.10\) is current (regex)
 ```
 
+Registries importing one source in different ranges share the newest version in all of them, here
+v0.1.10 though `axe` alone would take v0.2.0.
+
+```scrut
+$ mkdir axe bench && echo "{ registries.screws = { git = \"$PWD/screws\", version = \">=0.1, <0.3\" } }" > axe/gens.ncl && sed 's/drill/axe/g' drill/main.ncl > axe/main.ncl
+```
+
+```scrut
+$ cat > bench/gens.ncl <<NCL
+> let axe = import axe in
+> let drill = import drill in
+> { registries = { axe.path = "../axe", drill.path = "../drill" } }
+> & axe.axe
+> & drill.drill
+> NCL
+```
+
+```scrut
+$ gens -C bench sync && grep -E 'axe/|version|tag' bench/gens.lock
+axe.toml#size: created 10, axe default
+drill.toml#size: created 10, drill default
+    "axe/screws" = {
+      version = ">=0.1, <0.3",
+      tag = "v0.1.10",
+```
+
+```scrut
+$ cp bench/gens.lock bench.lock && gens -C bench sync --check && gens -C bench update && cmp bench/gens.lock bench.lock
+axe/screws: [0-9a-f]{7} \(v0\.1\.10\) is current (regex)
+```
+
+Ranges that share no version conflict, until `gens.ncl` declares the source.
+
+```scrut
+$ perl -pi -e 's/version = ".*?"/version = "0.2"/' axe/gens.ncl && gens -C bench sync 2>&1
+error: registries axe/screws (version 0.2) and drill/screws (version 0.1) import one source, and none of its versions fits them all
+[1]
+```
+
+```scrut
+$ cmp bench/gens.lock bench.lock && perl -pi -e "s{axe.path}{screws = { git = \"$PWD/screws\", version = \"0.2\" }, axe.path}" bench/gens.ncl && gens -C bench sync
+axe.toml#size: 10 → 20, axe default
+drill.toml#size: 10 → 20, drill default
+```
+
 ## A registry's own registries
 
 A registry's manifest, its `gens.ncl`, declares the registries it imports under names of its

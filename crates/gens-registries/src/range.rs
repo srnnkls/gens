@@ -2,6 +2,7 @@
 
 use alloc::borrow::ToOwned as _;
 use alloc::string::{String, ToString as _};
+use alloc::vec::Vec;
 use core::fmt;
 use core::str::FromStr;
 
@@ -33,6 +34,24 @@ impl VersionRange {
     #[must_use]
     pub fn allows(&self, tag: &str) -> bool {
         tagged(tag).is_some_and(|version| self.allowed.matches(&version))
+    }
+
+    /// The versions that are in every one of several ranges.
+    pub(crate) fn shared<'a>(ranges: impl IntoIterator<Item = &'a Self>) -> Self {
+        let mut comparators = Vec::new();
+        for comparator in ranges
+            .into_iter()
+            .flat_map(|range| &range.allowed.comparators)
+        {
+            if !comparators.contains(comparator) {
+                comparators.push(comparator.clone());
+            }
+        }
+        let allowed = VersionReq { comparators };
+        Self {
+            text: allowed.to_string(),
+            allowed,
+        }
     }
 }
 
@@ -97,6 +116,30 @@ mod tests {
                 assert!(!range.allows(tag), "`{text}` refuses {tag}");
             }
         }
+    }
+
+    #[test]
+    fn a_shared_range_allows_what_every_range_allows() {
+        let shared = |texts: &[&str]| {
+            let ranges: Vec<VersionRange> =
+                texts.iter().map(|text| text.parse().unwrap()).collect();
+            VersionRange::shared(&ranges)
+        };
+        let both = shared(&[">=0.2, <0.4", "0.3"]);
+        assert_eq!(both.as_str(), ">=0.2, <0.4, ^0.3");
+        assert!(both.allows("v0.3.9"));
+        assert!(!both.allows("v0.2.9"));
+        assert!(!both.allows("v0.4.0"));
+
+        assert!(!shared(&["0.2", "0.3"]).allows("v0.3.0"));
+        assert_eq!(shared(&["0.3", "*", "0.3"]).as_str(), "^0.3");
+        assert_eq!(shared(&["*", "*"]).as_str(), "*");
+        assert!(
+            shared(&[">=0.3.0-rc.1", "0.3"])
+                .as_str()
+                .parse::<VersionRange>()
+                .is_ok()
+        );
     }
 
     #[test]

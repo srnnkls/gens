@@ -109,6 +109,8 @@ struct World {
     pins: Pins,
     /// The commit every revision of a repository names now.
     heads: BTreeMap<&'static str, &'static str>,
+    /// The version tags of a repository and their commits, oldest first.
+    tags: BTreeMap<&'static str, Vec<(&'static str, &'static str)>>,
     /// Whether each commit has a checkout before the walk.
     checked_out: bool,
     /// The manifest of each registry; any other directory holds one without imports.
@@ -123,6 +125,7 @@ impl World {
             written: None,
             pins: Pins::Keep,
             heads: BTreeMap::new(),
+            tags: BTreeMap::new(),
             checked_out: false,
             manifests: BTreeMap::new(),
         }
@@ -130,6 +133,20 @@ impl World {
 
     fn head(mut self, repository: &'static str, id: &'static str) -> Self {
         self.heads.insert(repository, id);
+        self
+    }
+
+    fn tagged<const N: usize>(
+        mut self,
+        repository: &'static str,
+        tags: [(&'static str, &'static str); N],
+    ) -> Self {
+        self.tags.insert(repository, tags.to_vec());
+        self
+    }
+
+    fn declaring(mut self, name: &str, registry: Registry) -> Self {
+        self.declared.insert(name.into(), registry);
         self
     }
 
@@ -180,8 +197,19 @@ impl World {
             step = match step {
                 Step::Resolve { key, source, next } => {
                     asked.push(format!("resolve {key}"));
-                    let head = self.heads[source.url.repository()];
-                    next.resolved(at(source.revision, head))
+                    let repository = source.url.repository();
+                    let tagged = match (&source.revision, self.tags.get(repository)) {
+                        (Revision::Version(range), Some(tags)) => {
+                            let Some((_, id)) = tags.iter().rfind(|(tag, _)| range.allows(tag))
+                            else {
+                                return Err(next.unmatched().unwrap());
+                            };
+                            Some(*id)
+                        }
+                        _ => None,
+                    };
+                    let id = tagged.unwrap_or_else(|| self.heads[repository]);
+                    next.resolved(at(source.revision, id))
                 }
                 Step::CheckOut {
                     key, commit, next, ..
@@ -536,23 +564,132 @@ fn a_pin_that_may_not_move_holds_for_a_range_allowing_its_tag() {
     }
 }
 
-#[test]
-fn registries_importing_a_source_agree_on_its_range() {
-    let world = |other| {
-        World::new([("a", path("../a")), ("b", path("../b"))])
-            .importing("/a", [("shared", version("shared", "0.2"))])
-            .importing("/b", [("shared", version("shared", other))])
-            .head("shared", OLD)
-    };
-    let (_, resolved) = world("0.2").walk();
-    let lock = pinned([("a/shared", version("shared", "0.2"), OLD)]);
-    assert_eq!(resolved.unwrap().lock, LockChange::Replace(lock));
+/// Registries `a`, `b` and so on, importing one source in a range each.
+fn sharing<const N: usize>(ranges: [(&'static str, &str); N]) -> World {
+    let declared = ranges.map(|(name, _)| (name, path(&format!("../{name}"))));
+    let world = World::new(declared).tagged("shared", [("v0.2.0", OLD), ("v0.3.0", NEW)]);
+    ranges.into_iter().fold(world, |world, (name, range)| {
+        let importing = match name {
+            "a" => "/a",
+            "b" => "/b",
+            _ => "/c",
+        };
+        world.importing(importing, [("shared", version("shared", range))])
+    })
+}
 
-    let (_, refused) = world(">=0.2, <0.4").walk();
+#[test]
+fn registries_share_the_newest_version_in_their_ranges() {
+    let (asked, resolved) = sharing([("a", ">=0.2, <0.4"), ("b", "0.2")]).walk();
+    assert_eq!(
+        asked,
+        [
+            "read /a",
+            "resolve a/shared",
+            "check out a/shared 1111111",
+            "read /b",
+            "read /a",
+            "resolve a/shared",
+            "check out a/shared 0000000",
+            "read /b",
+            "read /core",
+            "read /store/0",
+        ]
+    );
+    let resolved = resolved.unwrap();
+    assert_eq!(
+        imports(&resolved),
+        triples([("/a", "shared", "/store/0"), ("/b", "shared", "/store/0")])
+    );
+    let lock = pinned([("a/shared", version("shared", ">=0.2, <0.4"), OLD)]);
+    assert_eq!(resolved.lock, LockChange::Replace(lock));
+
+    for ranges in [
+        [("a", "0.2"), ("b", ">=0.2, <0.4")],
+        [("a", "0.2"), ("b", "*")],
+    ] {
+        let (asked, resolved) = sharing(ranges).walk();
+        assert_eq!(asked.iter().filter(|step| *step == "read /a").count(), 1);
+        let lock = pinned([("a/shared", version("shared", "0.2"), OLD)]);
+        assert_eq!(resolved.unwrap().lock, LockChange::Replace(lock));
+    }
+}
+
+#[test]
+fn a_range_found_late_narrows_those_found_before() {
+    let (_, resolved) = sharing([("a", "*"), ("b", ">=0.2, <0.4"), ("c", "<0.3")]).walk();
+    let lock = pinned([("a/shared", version("shared", "*"), OLD)]);
+    assert_eq!(resolved.unwrap().lock, LockChange::Replace(lock));
+}
+
+#[test]
+fn ranges_sharing_no_version_are_a_conflict() {
+    let refused = |world: World| world.walk().1.unwrap_err().to_string();
+    assert_eq!(
+        refused(sharing([("a", "0.2"), ("b", "0.3")])),
+        "registries a/shared (version 0.2) and b/shared (version 0.3) import one source, and \
+         none of its versions fits them all"
+    );
+    assert_eq!(
+        refused(sharing([
+            ("a", ">=0.2"),
+            ("b", ">=0.2, <0.3"),
+            ("c", "0.3")
+        ])),
+        "registries a/shared (version >=0.2) and b/shared (version >=0.2, <0.3) and c/shared \
+         (version 0.3) import one source, and none of its versions fits them all"
+    );
+}
+
+#[test]
+fn a_range_and_a_branch_are_two_revisions() {
+    let (_, refused) = sharing([("a", "0.2")])
+        .declaring("b", path("../b"))
+        .importing("/b", [("shared", branch("shared", "next"))])
+        .walk();
     assert_eq!(
         refused.unwrap_err().to_string(),
         "registries a/shared and b/shared are one source at different revisions, \
-         version 0.2 and version >=0.2, <0.4"
+         version 0.2 and branch next"
+    );
+}
+
+#[test]
+fn a_pin_holds_while_it_is_in_every_range() {
+    let ranges = [("a", ">=0.2, <0.4"), ("b", "0.2")];
+    let at = |id| pinned([("a/shared", version("shared", ">=0.2, <0.4"), id)]);
+    let unresolved = |asked: &[String]| !asked.iter().any(|step| step.starts_with("resolve"));
+
+    for pins in [Pins::Keep, Pins::Locked] {
+        let (asked, resolved) = sharing(ranges).written(at(OLD)).pins(pins).walk();
+        assert!(unresolved(&asked), "{asked:?}");
+        resolved.unwrap();
+    }
+
+    let (_, resolved) = sharing(ranges).written(at(NEW)).walk();
+    assert_eq!(resolved.unwrap().lock, LockChange::Replace(at(OLD)));
+
+    let locked = sharing(ranges).written(at(NEW)).pins(Pins::Locked);
+    let (asked, refused) = locked.walk();
+    assert!(unresolved(&asked), "{asked:?}");
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "registry a/shared is not pinned in gens.lock; a sync pins it"
+    );
+}
+
+#[test]
+fn a_walk_starting_over_resolves_no_revision_twice() {
+    let (mut asked, resolved) = sharing([("a", ">=0.2, <0.4"), ("b", "0.2")])
+        .declaring("other", git("other"))
+        .head("other", NEW)
+        .pins(Pins::Move(Scope::Every))
+        .walk();
+    resolved.unwrap();
+    asked.retain(|step| step.starts_with("resolve"));
+    assert_eq!(
+        asked,
+        ["resolve other", "resolve a/shared", "resolve a/shared"]
     );
 }
 

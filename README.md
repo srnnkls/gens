@@ -269,9 +269,10 @@ an older one refuses it. `registries` are the registry's own, imported under its
 the registry finds them, `import base` in the project does not. A `path` there is relative to the
 registry and stays in its checkout. Every registry imports `gens` without declaring it. The
 project's `gens.lock` pins every registry, its own and those registries import; a registry
-`gens.ncl` declares serves every registry importing the same repository and directory, and two
-registries asking for one at different revisions conflict, as two ranges are, even where they
-overlap.
+`gens.ncl` declares serves every registry importing the same repository and directory. Registries
+asking for one in different ranges of versions share the newest version in all of them; where there
+is none, or they name different branches, tags or commits, they conflict until `gens.ncl` declares
+it.
 
 The same `gens.ncl` is a project's declaration once evaluated, so a registry's repository can
 use its own packages: it imports itself by its own name, `let loqui = import loqui in { name =
