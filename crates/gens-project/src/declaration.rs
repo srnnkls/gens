@@ -110,8 +110,8 @@ pub struct Cleared {
 }
 
 impl Cleared {
-    /// The text a project holds without the fields at `spans`, each with the comma and the line
-    /// end after it.
+    /// The text a project holds without the fields at `spans`, each with the comma after it and,
+    /// when it is alone on its line, with the line.
     ///
     /// # Errors
     /// The text holds no characters at one of the spans.
@@ -128,8 +128,14 @@ impl Cleared {
                 return Err(Misplaced(span));
             };
             let after = after.trim_start_matches([',', ' ']);
-            let after = after.strip_prefix('\n').unwrap_or(after);
-            text = format!("{before}{after}");
+            text = match after.strip_prefix('\n') {
+                Some(next) => {
+                    let before = before.trim_end_matches([' ', '\t']);
+                    let alone = before.is_empty() || before.ends_with('\n');
+                    format!("{before}{}", if alone { next } else { after })
+                }
+                None => format!("{before}{after}"),
+            };
         }
         Ok(Self { held, text })
     }
@@ -443,7 +449,7 @@ mod tests {
     fn values_filled_again_leave_their_lines_and_come_back_in_one_record() {
         let spans = vec![at("format.width = 80"), at("format.keep = 1")];
         let mut draft = Draft::of(held(spans), &top(), None, &[]).unwrap();
-        let cut = "let tools = import tools in\n{ registries.tools.path = \"../tools\" }\n& tools.format\n& {\n  format.tabs = true,\n  }\n\n";
+        let cut = "let tools = import tools in\n{ registries.tools.path = \"../tools\" }\n& tools.format\n& {\n  format.tabs = true,\n}\n\n";
         assert_eq!(draft.text().as_deref(), Some(cut));
         let path: FieldPath = "format.width".parse().unwrap();
         draft.set(path.clone(), Term::Integer(90)).unwrap();
@@ -458,6 +464,21 @@ mod tests {
             draft.set(path, Term::Integer(91)).unwrap_err().to_string(),
             "--set format.width: set twice, or inside another value set"
         );
+    }
+
+    #[test]
+    fn a_value_filled_again_takes_its_line_along_only_when_alone_on_it() {
+        let (width, tabs) = (at("format.width = 80"), at("format.tabs = true"));
+        for (spans, left) in [
+            (
+                vec![tabs.clone()],
+                "& {\n  format.width = 80,\n  format.keep = 1,\n}\n",
+            ),
+            (vec![width, tabs], "& {\n  format.keep = 1,\n}\n"),
+        ] {
+            let cleared = held(spans);
+            assert!(cleared.text().contains(left), "{}", cleared.text());
+        }
     }
 
     #[test]
