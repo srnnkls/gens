@@ -17,7 +17,7 @@
     registries = {
       arbitre = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     sources = {
@@ -31,27 +31,49 @@
       entries = {
         "actions.can_approve_pull_request_reviews" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "actions.default_workflow_permissions" = { owned = "6f3658822a73dc4c1d09ba64a062d0d1ef89fb250f5f5923c3a1755c2f63b1db" },
-        rulesets = { owned = "a920e78c0d2a6056500d006a4aa81ede8dda5744d66a8d3b0995b9748e61ca69" },
+        "rulesets[name=\"ci\"]" = { owned = "eb8b0f0d421f689aaf2b268ea54e0b012830c0842b61c8cbc4820f84e5c29d8e" },
+        "rulesets[name=\"ci\"].bypass_actors" = { owned = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945" },
+        "rulesets[name=\"ci\"].conditions" = { owned = "e7cd9f1f298c8048e74d304de6f73be077701353caa4cc0c01bd19e0ce5a376a" },
+        "rulesets[name=\"ci\"].enforcement" = { owned = "db0fb2bf5ebc424454c3e11b5ee8bfb43af24a52e561aa49e94143831dc6fd93" },
+        "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"]" = { owned = "93cb6910f51f24cd3c4bdc4cb25a543fd547c677da98fceb6dcaf50df9148536" },
+        "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"].parameters" = { owned = "876041c54d86c314e72d1c49bac0d85d625538e617b3cb2276bee135a687c4f5" },
+        "rulesets[name=\"ci\"].target" = { owned = "fcce49047e714afffc4f1581b5ce472263ed7631521c9c8d5bcded98d3988d6d" },
         version = { owned = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b" },
       },
       containers = [
         "actions",
+        "rulesets",
+        "rulesets[name=\"ci\"]",
+        "rulesets[name=\"ci\"].rules",
+        "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"]",
       ],
     },
     origins = {
       "actions.can_approve_pull_request_reviews" = "gh-settings/gh-settings.actions.can_approve_pull_request_reviews",
       "actions.default_workflow_permissions" = "gh-settings/gh-settings.actions.default_workflow_permissions",
-      rulesets = "gh-settings/gh-settings.rulesets",
+      "rulesets[name=\"ci\"]" = "gh-settings/gh-settings.rulesets.ci",
+      "rulesets[name=\"ci\"].bypass_actors" = "gh-settings/gh-settings.rulesets.ci.bypass_actors",
+      "rulesets[name=\"ci\"].conditions" = "gh-settings/gh-settings.rulesets.ci.conditions",
+      "rulesets[name=\"ci\"].enforcement" = "gh-settings/gh-settings.rulesets.ci.enforcement",
+      "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"]" = "gh-settings/gh-settings.rulesets.ci.rules.required_status_checks",
+      "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"].parameters" = "gh-settings/gh-settings.rulesets.ci.rules.required_status_checks.parameters",
+      "rulesets[name=\"ci\"].target" = "gh-settings/gh-settings.rulesets.ci.target",
       version = "gh-settings/gh-settings.version",
     },
     registries = {
       gh-settings = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     adopted = [
-      "rulesets",
+      "rulesets[name=\"ci\"]",
+      "rulesets[name=\"ci\"].bypass_actors",
+      "rulesets[name=\"ci\"].conditions",
+      "rulesets[name=\"ci\"].enforcement",
+      "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"]",
+      "rulesets[name=\"ci\"].rules[type=\"required_status_checks\"].parameters",
+      "rulesets[name=\"ci\"].target",
     ],
     created = true,
   },
@@ -65,7 +87,7 @@
         "jobs.gate.env.MISE_LOCKED" = { owned = "391552c099c101b131feaf24c5795a6a15bc8ec82015424e0d2b4274a369a0bf" },
         "jobs.gate.env.MISE_LOCKED_SCOPES" = { owned = "471cacee86a419f75111098ba664eeb1e7db51b9436a9821c23851df5ed52c15" },
         "jobs.gate.runs-on" = { owned = "143aa7b7add26b5b9dac6a97b3c390d5c93105c52bf6bb961bd28bc38176114a" },
-        "jobs.gate.steps" = { owned = "42de7dcb112638e81f58441b2fd397b554528bf2156b1facbf8ce962e9375e74" },
+        "jobs.gate.steps" = { owned = "dad1fb175240308d71dadccb208de2240aaeb10dfda469e50db5c1c5d6f8c503" },
         "jobs.gate.strategy" = { owned = "374cdd68982bd66d31a13c4a339c6e2ed382affc8dab5c95ccdf65ad1e418890" },
         "jobs.gate.timeout-minutes" = { owned = "624b60c58c9d8bfb6ff1886c2fd605d2adeb6ea4da576068201b6c6958ce93f4" },
         name = { owned = "ef173e6ef1eadabebf697a84c0c819b54cd6176f87a2d15098eb6316e5d84b12" },
@@ -113,7 +135,7 @@
     registries = {
       github-actions = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     sources = {
@@ -127,7 +149,7 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     text = {
@@ -240,7 +262,7 @@
     registries = {
       cargo = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     sources = {
@@ -267,7 +289,7 @@
     registries = {
       license = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     text = {
@@ -281,7 +303,7 @@
     registries = {
       license = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     text = {
@@ -295,7 +317,7 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     text = {
@@ -511,7 +533,7 @@
     registries = {
       clippy = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     sources = {
@@ -631,7 +653,7 @@
     registries = {
       cargo = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     sources = {
@@ -653,15 +675,24 @@
         "advisories.unmaintained" = { owned = "1871de04d1a88117af90b3e8bb6f40ad1047eadb38e21078e89c0913d8d8807b" },
         "advisories.yanked" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
         "bans.allow-wildcard-paths" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
-        "bans.deny[crate=\"gens\"]" = { owned = "8909507c0bd9995d2988cf65369f8224956c8cd25bbffc9a47d298365705019c" },
-        "bans.deny[crate=\"gens-editor\"]" = { owned = "f76860f9f2172ca4853fc3f1ffd9943dbf1c61baba603de03ffbf261a4c4e039" },
-        "bans.deny[crate=\"gens-files\"]" = { owned = "13e6f85f2d2bfb96a4d6f2266c248af9d7d8a349ebbf02f556a4f5aaae770a37" },
-        "bans.deny[crate=\"gens-formats\"]" = { owned = "4b6f773a31438ab03d32e480ad6398de640a29049b35e3c69155cba79b71e952" },
-        "bans.deny[crate=\"gens-git\"]" = { owned = "bb296e3ba6a86f60df51bfb591a5422e1ef59ec6a541fd99676e523a611c8543" },
-        "bans.deny[crate=\"gens-nickel\"]" = { owned = "d302ae98274c527e21c5b566bc4b5182f34b054848cd7459c69dfb0c8f03dfc0" },
-        "bans.deny[crate=\"gens-outputs\"]" = { owned = "c160b07386a034ec9c6996e5b2fb4d9d32749a673acc2c39a629d491b65936ce" },
-        "bans.deny[crate=\"gens-project\"]" = { owned = "0ef7b2c68bd569a437a0c8062280685e2614d94a4e2c8f8f14290d84f9e1a936" },
-        "bans.deny[crate=\"gens-registries\"]" = { owned = "2dcb575b6d9520dbd5fd6381148ea366876773a5aa12d49486a2e39b13a8f535" },
+        "bans.deny[crate=\"gens\"]" = { owned = "3aec6b993f67a2bca520d9941a0d3a8b0f02d56c13bc5a481f89a965a1619396" },
+        "bans.deny[crate=\"gens\"].wrappers" = { owned = "8ae876769f4b4a3e445938a6b8353498f21c7d8f420289cab538bafa7c76355d" },
+        "bans.deny[crate=\"gens-editor\"]" = { owned = "a2f1f64ff069a5c6f013f6625d61236c40cb65d0a8d387cf3a3e52b26ec54a0c" },
+        "bans.deny[crate=\"gens-editor\"].wrappers" = { owned = "57d25584b09e6d04ce584c97171661b59812702a5fa46e29639ae2946978cac0" },
+        "bans.deny[crate=\"gens-files\"]" = { owned = "dd062df10c0525dac9383821d1c98d6294b25506dbeba20cfcadd2c626c06d82" },
+        "bans.deny[crate=\"gens-files\"].wrappers" = { owned = "8ae876769f4b4a3e445938a6b8353498f21c7d8f420289cab538bafa7c76355d" },
+        "bans.deny[crate=\"gens-formats\"]" = { owned = "78b0ddb2ac285e65a15c1262cca12afcc61ba17c3895fca7bc0e1091a5703b49" },
+        "bans.deny[crate=\"gens-formats\"].wrappers" = { owned = "8ae876769f4b4a3e445938a6b8353498f21c7d8f420289cab538bafa7c76355d" },
+        "bans.deny[crate=\"gens-git\"]" = { owned = "1657e7c412f8c6b9bc685378ebe4390e57ad72570b48d6c513b3dfcc46575e8e" },
+        "bans.deny[crate=\"gens-git\"].wrappers" = { owned = "8ae876769f4b4a3e445938a6b8353498f21c7d8f420289cab538bafa7c76355d" },
+        "bans.deny[crate=\"gens-nickel\"]" = { owned = "cb0cb68ec40e94617f5d926ae5d82a9111ca30f5814932f592599eaaa00462f7" },
+        "bans.deny[crate=\"gens-nickel\"].wrappers" = { owned = "8ae876769f4b4a3e445938a6b8353498f21c7d8f420289cab538bafa7c76355d" },
+        "bans.deny[crate=\"gens-outputs\"]" = { owned = "542601be511b72432098ce42b6051712a8e03fe87b82a07a5f7a80e181cb46b9" },
+        "bans.deny[crate=\"gens-outputs\"].wrappers" = { owned = "3a46b53c897fba6fb3a3cc4d760a6aa0c79878941493a67c8b784d05a90d8ba9" },
+        "bans.deny[crate=\"gens-project\"]" = { owned = "408e141318b2541fbb1a5d486c7512f2dd8da9e2a555e556ddf9248b61fb3835" },
+        "bans.deny[crate=\"gens-project\"].wrappers" = { owned = "4e931a04445c4ec87c0c05aee1280c03a30bf764c7ddf7d62cad8d5578d05b98" },
+        "bans.deny[crate=\"gens-registries\"]" = { owned = "112371aeccaf0b884b32080e154567079504a3350ba414c46871d26699efde95" },
+        "bans.deny[crate=\"gens-registries\"].wrappers" = { owned = "399a36cf0366d7029a9228494e9ce21b6060efc4a625c1cc21a83e77090c3f06" },
         "bans.multiple-versions" = { owned = "044ac6d152a5f0dfe71dc47ff67627c16a1a8b97cac0b441c6c2eec6682246d0" },
         "bans.wildcards" = { owned = "d2a00b488ac374247aa72cf83ed3a7637985deb3f6f282a4c420af0cc45c5277" },
         "graph.all-features" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
@@ -684,6 +715,15 @@
         "advisories",
         "bans",
         "bans.deny",
+        "bans.deny[crate=\"gens\"]",
+        "bans.deny[crate=\"gens-editor\"]",
+        "bans.deny[crate=\"gens-files\"]",
+        "bans.deny[crate=\"gens-formats\"]",
+        "bans.deny[crate=\"gens-git\"]",
+        "bans.deny[crate=\"gens-nickel\"]",
+        "bans.deny[crate=\"gens-outputs\"]",
+        "bans.deny[crate=\"gens-project\"]",
+        "bans.deny[crate=\"gens-registries\"]",
         "graph",
         "licenses",
         "licenses.allow",
@@ -698,14 +738,23 @@
       "advisories.yanked" = "cargo-deny/cargo-deny.advisories.yanked",
       "bans.allow-wildcard-paths" = "cargo-deny/cargo-deny.bans.allow-wildcard-paths",
       "bans.deny[crate=\"gens\"]" = "cargo-deny/cargo-deny.bans.deny.gens",
+      "bans.deny[crate=\"gens\"].wrappers" = "cargo-deny/cargo-deny.bans.deny.gens.wrappers",
       "bans.deny[crate=\"gens-editor\"]" = "cargo-deny/cargo-deny.bans.deny.gens-editor",
+      "bans.deny[crate=\"gens-editor\"].wrappers" = "cargo-deny/cargo-deny.bans.deny.gens-editor.wrappers",
       "bans.deny[crate=\"gens-files\"]" = "cargo-deny/cargo-deny.bans.deny.gens-files",
+      "bans.deny[crate=\"gens-files\"].wrappers" = "cargo-deny/cargo-deny.bans.deny.gens-files.wrappers",
       "bans.deny[crate=\"gens-formats\"]" = "cargo-deny/cargo-deny.bans.deny.gens-formats",
+      "bans.deny[crate=\"gens-formats\"].wrappers" = "cargo-deny/cargo-deny.bans.deny.gens-formats.wrappers",
       "bans.deny[crate=\"gens-git\"]" = "cargo-deny/cargo-deny.bans.deny.gens-git",
+      "bans.deny[crate=\"gens-git\"].wrappers" = "cargo-deny/cargo-deny.bans.deny.gens-git.wrappers",
       "bans.deny[crate=\"gens-nickel\"]" = "cargo-deny/cargo-deny.bans.deny.gens-nickel",
+      "bans.deny[crate=\"gens-nickel\"].wrappers" = "cargo-deny/cargo-deny.bans.deny.gens-nickel.wrappers",
       "bans.deny[crate=\"gens-outputs\"]" = "cargo-deny/cargo-deny.bans.deny.gens-outputs",
+      "bans.deny[crate=\"gens-outputs\"].wrappers" = "cargo-deny/cargo-deny.bans.deny.gens-outputs.wrappers",
       "bans.deny[crate=\"gens-project\"]" = "cargo-deny/cargo-deny.bans.deny.gens-project",
+      "bans.deny[crate=\"gens-project\"].wrappers" = "cargo-deny/cargo-deny.bans.deny.gens-project.wrappers",
       "bans.deny[crate=\"gens-registries\"]" = "cargo-deny/cargo-deny.bans.deny.gens-registries",
+      "bans.deny[crate=\"gens-registries\"].wrappers" = "cargo-deny/cargo-deny.bans.deny.gens-registries.wrappers",
       "bans.multiple-versions" = "cargo-deny/cargo-deny.bans.multiple-versions",
       "bans.wildcards" = "cargo-deny/cargo-deny.bans.wildcards",
       "graph.all-features" = "cargo-deny/cargo-deny.graph.all-features",
@@ -727,7 +776,7 @@
     registries = {
       cargo-deny = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     sources = {
@@ -799,7 +848,7 @@
     registries = {
       cargo-dist = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     sources = {
@@ -811,7 +860,7 @@
     registries = {
       hk = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     text = {
@@ -829,19 +878,32 @@
         allow-panic-in-tests = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         allow-print-in-tests = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         allow-unwrap-in-tests = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
-        "disallowed-macros[path=\"log::debug\"]" = { owned = "2b676099a60a2700584757b1d16d01790f5b99c888bb8bdb94b7e30dc3ff0158" },
-        "disallowed-macros[path=\"log::error\"]" = { owned = "7d00fbbc6b1ff4a4d8c6fc9d49c810002e794205389b3bf5b819d70e09e599b0" },
-        "disallowed-macros[path=\"log::info\"]" = { owned = "267412ad945c1381b37576bd98e608ec87e637994b64792942468f5f49869164" },
-        "disallowed-macros[path=\"log::log\"]" = { owned = "243fa3ab6933b55c29c1836f512766dc5caa6ab7b15a552801034f2cb5349462" },
-        "disallowed-macros[path=\"log::trace\"]" = { owned = "610e9dc57ac587c6af873d0a72b57463bd54f83454e69f77ca3679b5d7ea3f9c" },
-        "disallowed-macros[path=\"log::warn\"]" = { owned = "a34c37b3d931060f9e62758dd83cd5be74d6738f45aba60551d1781ad035021b" },
-        "disallowed-macros[path=\"tracing::debug\"]" = { owned = "8d9b04275b6af5bab5b8105b9f61433de3052a48c1b6553d26ab4b8556fce0ae" },
-        "disallowed-macros[path=\"tracing::error\"]" = { owned = "5d0920ab824f6fbdc284d1fc734d9b48947bfc9979c39d9e988f6663dfda88c6" },
-        "disallowed-macros[path=\"tracing::event\"]" = { owned = "3dc14958e77794f7f74f7d803716345b96ba7ecd52dd015664140a7608542151" },
-        "disallowed-macros[path=\"tracing::info\"]" = { owned = "856b16b8f247d6c4ca17c2189467b55a9e28d031394c786ef45b467131220a52" },
-        "disallowed-macros[path=\"tracing::span\"]" = { owned = "8675588a9fc97a643b18be1fccabe49e4a6f46f034796607775d09036b35799e" },
-        "disallowed-macros[path=\"tracing::trace\"]" = { owned = "25e8f5b4ccdce5864c54b99057a25ee32576065eeb51b70d7bc0f96ed15fd31f" },
-        "disallowed-macros[path=\"tracing::warn\"]" = { owned = "fff9d7f4d172c8783e3a47d0b6df50630ed024160e7df4da987f4751bf810876" },
+        "disallowed-macros[path=\"log::debug\"]" = { owned = "d879896dfe24e63411abcb7b7f87607c9d26ce53d02441bf88b192bec11f7aca" },
+        "disallowed-macros[path=\"log::debug\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "disallowed-macros[path=\"log::error\"]" = { owned = "1b9f7716e57a5176f5ec555582d8432b17f402de3d579237e3b3da7939fcc19b" },
+        "disallowed-macros[path=\"log::error\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "disallowed-macros[path=\"log::info\"]" = { owned = "cb98111ea2f59961cff89ddf4e9bf580110776a2b2181c34082d9fccce50ce9c" },
+        "disallowed-macros[path=\"log::info\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "disallowed-macros[path=\"log::log\"]" = { owned = "10e140e03c8fb0c57fd3376c035dbde3b363e1af1663efa0bc20e5e271af7625" },
+        "disallowed-macros[path=\"log::log\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "disallowed-macros[path=\"log::trace\"]" = { owned = "db01e40250dce09a2b5a5a8ed4e6ece70f40faba0bd60f6c9c54c438851fc59d" },
+        "disallowed-macros[path=\"log::trace\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "disallowed-macros[path=\"log::warn\"]" = { owned = "d6af8a1d2262ef7aa7ce499569f48f6ed8ab19731c36fcff03ef8d4666ebde6c" },
+        "disallowed-macros[path=\"log::warn\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "disallowed-macros[path=\"tracing::debug\"]" = { owned = "cdeec150015139c26234011ade07505b1e90af42a68615a21006a6aadf9a1d07" },
+        "disallowed-macros[path=\"tracing::debug\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "disallowed-macros[path=\"tracing::error\"]" = { owned = "234e9d1165001948271be9e8742a0598dc5fe5c763e36076e30f279235ef741d" },
+        "disallowed-macros[path=\"tracing::error\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "disallowed-macros[path=\"tracing::event\"]" = { owned = "e830765ba1f38df23201c43d44d082dfa831af4d69840492de0eb296c6be795a" },
+        "disallowed-macros[path=\"tracing::event\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "disallowed-macros[path=\"tracing::info\"]" = { owned = "e0c58c8e194df504d31162196c0d1faa91a422de0cf98000d264792d108c906c" },
+        "disallowed-macros[path=\"tracing::info\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "disallowed-macros[path=\"tracing::span\"]" = { owned = "1044b3eee4f56d835e9b5d2f261326dbb15b330bd39654b03321664b2a83a6ac" },
+        "disallowed-macros[path=\"tracing::span\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "disallowed-macros[path=\"tracing::trace\"]" = { owned = "0e51b22e86c71fb7815223dee55a16bbdfeb305ea6540d6ef4271e78c0b53654" },
+        "disallowed-macros[path=\"tracing::trace\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
+        "disallowed-macros[path=\"tracing::warn\"]" = { owned = "d3a2ab8bf180d1af25ab003abb02bbf36cb28cb89ac53d2844a802438d3a10de" },
+        "disallowed-macros[path=\"tracing::warn\"].allow-invalid" = { owned = "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b" },
         "disallowed-methods[=\"alloc::string::String::with_capacity\"]" = { owned = "9f7ba3db5edead943166b4483f409853515466b9be394ea4baf25ac7be136243" },
         "disallowed-methods[=\"alloc::vec::Vec::reserve\"]" = { owned = "67c83cbc00e259832a61450fbb41bc8ed96d5d8bf862ed9d9bd975449ca537d4" },
         "disallowed-methods[=\"alloc::vec::Vec::with_capacity\"]" = { owned = "faa2ce64e6b0067206e8d8dc93e1dfa8f1016d683ba9a773dbaa9e822fc423ed" },
@@ -963,6 +1025,19 @@
       },
       containers = [
         "disallowed-macros",
+        "disallowed-macros[path=\"log::debug\"]",
+        "disallowed-macros[path=\"log::error\"]",
+        "disallowed-macros[path=\"log::info\"]",
+        "disallowed-macros[path=\"log::log\"]",
+        "disallowed-macros[path=\"log::trace\"]",
+        "disallowed-macros[path=\"log::warn\"]",
+        "disallowed-macros[path=\"tracing::debug\"]",
+        "disallowed-macros[path=\"tracing::error\"]",
+        "disallowed-macros[path=\"tracing::event\"]",
+        "disallowed-macros[path=\"tracing::info\"]",
+        "disallowed-macros[path=\"tracing::span\"]",
+        "disallowed-macros[path=\"tracing::trace\"]",
+        "disallowed-macros[path=\"tracing::warn\"]",
         "disallowed-methods",
         "disallowed-types",
       ],
@@ -974,18 +1049,31 @@
       allow-print-in-tests = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".allow-print-in-tests",
       allow-unwrap-in-tests = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".allow-unwrap-in-tests",
       "disallowed-macros[path=\"log::debug\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"log::debug\"",
+      "disallowed-macros[path=\"log::debug\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"log::debug\".allow-invalid",
       "disallowed-macros[path=\"log::error\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"log::error\"",
+      "disallowed-macros[path=\"log::error\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"log::error\".allow-invalid",
       "disallowed-macros[path=\"log::info\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"log::info\"",
+      "disallowed-macros[path=\"log::info\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"log::info\".allow-invalid",
       "disallowed-macros[path=\"log::log\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"log::log\"",
+      "disallowed-macros[path=\"log::log\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"log::log\".allow-invalid",
       "disallowed-macros[path=\"log::trace\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"log::trace\"",
+      "disallowed-macros[path=\"log::trace\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"log::trace\".allow-invalid",
       "disallowed-macros[path=\"log::warn\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"log::warn\"",
+      "disallowed-macros[path=\"log::warn\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"log::warn\".allow-invalid",
       "disallowed-macros[path=\"tracing::debug\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::debug\"",
+      "disallowed-macros[path=\"tracing::debug\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::debug\".allow-invalid",
       "disallowed-macros[path=\"tracing::error\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::error\"",
+      "disallowed-macros[path=\"tracing::error\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::error\".allow-invalid",
       "disallowed-macros[path=\"tracing::event\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::event\"",
+      "disallowed-macros[path=\"tracing::event\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::event\".allow-invalid",
       "disallowed-macros[path=\"tracing::info\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::info\"",
+      "disallowed-macros[path=\"tracing::info\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::info\".allow-invalid",
       "disallowed-macros[path=\"tracing::span\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::span\"",
+      "disallowed-macros[path=\"tracing::span\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::span\".allow-invalid",
       "disallowed-macros[path=\"tracing::trace\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::trace\"",
+      "disallowed-macros[path=\"tracing::trace\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::trace\".allow-invalid",
       "disallowed-macros[path=\"tracing::warn\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::warn\"",
+      "disallowed-macros[path=\"tracing::warn\"].allow-invalid" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-macros.\"tracing::warn\".allow-invalid",
       "disallowed-methods[=\"alloc::string::String::with_capacity\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-methods",
       "disallowed-methods[=\"alloc::vec::Vec::reserve\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-methods",
       "disallowed-methods[=\"alloc::vec::Vec::with_capacity\"]" = "clippy-core/clippy-core.outputs.\"lints/core/clippy.toml\".disallowed-methods",
@@ -1108,7 +1196,7 @@
     registries = {
       clippy-core = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     sources = {
@@ -1118,18 +1206,31 @@
       allow-print-in-tests = 'project,
       allow-unwrap-in-tests = 'project,
       "disallowed-macros[path=\"log::debug\"]" = 'project,
+      "disallowed-macros[path=\"log::debug\"].allow-invalid" = 'project,
       "disallowed-macros[path=\"log::error\"]" = 'project,
+      "disallowed-macros[path=\"log::error\"].allow-invalid" = 'project,
       "disallowed-macros[path=\"log::info\"]" = 'project,
+      "disallowed-macros[path=\"log::info\"].allow-invalid" = 'project,
       "disallowed-macros[path=\"log::log\"]" = 'project,
+      "disallowed-macros[path=\"log::log\"].allow-invalid" = 'project,
       "disallowed-macros[path=\"log::trace\"]" = 'project,
+      "disallowed-macros[path=\"log::trace\"].allow-invalid" = 'project,
       "disallowed-macros[path=\"log::warn\"]" = 'project,
+      "disallowed-macros[path=\"log::warn\"].allow-invalid" = 'project,
       "disallowed-macros[path=\"tracing::debug\"]" = 'project,
+      "disallowed-macros[path=\"tracing::debug\"].allow-invalid" = 'project,
       "disallowed-macros[path=\"tracing::error\"]" = 'project,
+      "disallowed-macros[path=\"tracing::error\"].allow-invalid" = 'project,
       "disallowed-macros[path=\"tracing::event\"]" = 'project,
+      "disallowed-macros[path=\"tracing::event\"].allow-invalid" = 'project,
       "disallowed-macros[path=\"tracing::info\"]" = 'project,
+      "disallowed-macros[path=\"tracing::info\"].allow-invalid" = 'project,
       "disallowed-macros[path=\"tracing::span\"]" = 'project,
+      "disallowed-macros[path=\"tracing::span\"].allow-invalid" = 'project,
       "disallowed-macros[path=\"tracing::trace\"]" = 'project,
+      "disallowed-macros[path=\"tracing::trace\"].allow-invalid" = 'project,
       "disallowed-macros[path=\"tracing::warn\"]" = 'project,
+      "disallowed-macros[path=\"tracing::warn\"].allow-invalid" = 'project,
       "disallowed-methods[=\"alloc::string::String::with_capacity\"]" = 'project,
       "disallowed-methods[=\"alloc::vec::Vec::reserve\"]" = 'project,
       "disallowed-methods[=\"alloc::vec::Vec::with_capacity\"]" = 'project,
@@ -1314,15 +1415,15 @@
     registries = {
       gh-settings = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
       hk = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
       mise = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     sources = {
@@ -1355,7 +1456,7 @@
     registries = {
       release-plz = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     created = true,
@@ -1382,7 +1483,7 @@
     registries = {
       cargo = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     sources = {
@@ -1408,7 +1509,7 @@
     registries = {
       rustfmt = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
   },
@@ -1416,11 +1517,11 @@
     registries = {
       scrut = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     text = {
-      hash = "b170890e4da57c4b375d6b8dd8317b0200bc8e3d2e48dd5edc63a0a0e4d893aa",
+      hash = "9774d6f64fcae6efd6e648fa48b5853bc1583fd5aae8863a94beaa881cb8a289",
       origin = "scrut/scrut.outputs.\"tests/scrut/fixture\"",
       source = 'project,
     },
@@ -1429,7 +1530,7 @@
     registries = {
       scrut = {
         registry = "loqui",
-        commit = "9a8402588d3ea84b6e66a3d5b35cf9adc2126cc7",
+        commit = "003becd662f1c7e7a78886002478942f189cfec9",
       },
     },
     text = {
